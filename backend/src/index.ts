@@ -1937,7 +1937,9 @@ app.post('/api/workflows/:id/action', async (req, res) => {
   let verifiedAssignee: UserProfile | null = null;
   if (
     req.body.assigneeUid &&
-    (req.body.action === 'dmm_assign_to_jr_dmm' || req.body.action === 'assign_strategy_to_jr_dmm')
+    (req.body.action === 'dmm_assign_to_jr_dmm' ||
+      req.body.action === 'assign_strategy_to_jr_dmm' ||
+      req.body.action === 'pm_assign_to_sr_dmm')
   ) {
     const candidate = await store.getUser(String(req.body.assigneeUid));
     if (!candidate || !candidate.active) {

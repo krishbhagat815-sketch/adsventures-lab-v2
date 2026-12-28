@@ -276,9 +276,19 @@ export function applyWorkflowAction(
       if (item.stage !== 'post_client_pm_handoff') return deny('Item is not awaiting post-client Sr. PM handoff.');
       if (!roleIs('sr_pm')) return deny('Only Sr. PM or Admin can assign approved item to Sr. DMM.');
       item.pmPostClientAssigned = true;
+      item.assignedJuniorUid = input.assigneeUid || null;
+      item.assignedJuniorName = input.assigneeName || null;
       item.stage = 'post_client_dmm_handoff';
-      item.currentOwnerRole = 'sr_dmm';
-      addEvent(item, actor, 'Sr. PM reviewed client approval & assigned task to Sr. DMM', 'YES', comment);
+      item.currentOwnerRole = input.assigneeRole || 'sr_dmm';
+      addEvent(
+        item,
+        actor,
+        input.assigneeName
+          ? `Sr. PM reviewed client approval & assigned task to ${input.assigneeName}`
+          : 'Sr. PM reviewed client approval & assigned task to Sr. DMM',
+        'YES',
+        comment
+      );
       break;
 
     case 'dmm_assign_to_jr_dmm':

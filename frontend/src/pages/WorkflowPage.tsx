@@ -122,6 +122,18 @@ export function WorkflowPage() {
     };
   }, [loadWorkflows]);
 
+  const dmmOptions = useMemo(() => {
+    return users
+      .filter((u) => u.active && u.role !== 'client' && u.role !== 'hr_manager' && u.role !== 'admin')
+      .sort((a, b) => {
+        if (a.role === 'sr_dmm' && b.role !== 'sr_dmm') return -1;
+        if (b.role === 'sr_dmm' && a.role !== 'sr_dmm') return 1;
+        if (a.role === 'jr_dmm' && b.role !== 'jr_dmm') return -1;
+        if (b.role === 'jr_dmm' && a.role !== 'jr_dmm') return 1;
+        return a.displayName.localeCompare(b.displayName);
+      });
+  }, [users]);
+
   const juniorOptions = useMemo(() => {
     const jrRoles = new Set(['jr_dmm', 'jr_gd', 'jr_ve', 'jr_vg']);
     const canCrossDept = user?.role === 'admin' || user?.role === 'sr_pm';
@@ -411,6 +423,11 @@ export function WorkflowPage() {
               juniorOptions[0]?.uid ||
               '';
             const selectedJrUser = juniorOptions.find((u) => u.uid === selectedJrUid) || null;
+            const selectedDmmUid =
+              jrAssignees[`dmm_${wf.id}`] ||
+              dmmOptions[0]?.uid ||
+              '';
+            const selectedDmmUser = dmmOptions.find((u) => u.uid === selectedDmmUid) || null;
             const canActOnStage = user?.role === 'admin' || isMyTurn;
             const canDirectSubmitToPm = Boolean(
               user &&
@@ -461,7 +478,14 @@ export function WorkflowPage() {
                         return (
                           <>
                             <span className="inline-flex items-center gap-1 rounded-full border border-[#d6e2ec] bg-[#f4f8fb] px-2 py-0.5 text-[11px] font-semibold text-[#2d4a63]">
-                              Assigned by: <strong>{nameOf(lastEvt.actorUid, lastEvt.actorRole)}</strong> ({ROLE_META[lastEvt.actorRole].short})
+                              {(() => {
+                                const actorName = nameOf(lastEvt.actorUid, lastEvt.actorRole);
+                                const shortLabel = ROLE_META[lastEvt.actorRole].short;
+                                const suffix = actorName.toLowerCase().includes(`(${shortLabel.toLowerCase()})`)
+                                  ? ''
+                                  : ` (${shortLabel})`;
+                                return <>Assigned by: <strong>{actorName}</strong>{suffix}</>;
+                              })()}
                             </span>
                             {firstEvt.actorUid !== lastEvt.actorUid && (
                               <span className="text-[11px] text-slate-400">
@@ -778,14 +802,45 @@ export function WorkflowPage() {
                     )}
 
                     {wf.stage === 'post_client_pm_handoff' && (
-                      <button
-                        type="button"
-                        disabled={busyId === wf.id}
-                        onClick={() => runAction(wf.id, { action: 'pm_assign_to_sr_dmm', comment }, 'Sr. PM assigned approved item to Sr. DMM.')}
-                        className="btn-primary w-full text-xs"
-                      >
-                        Sr. PM → Assign to Sr. DMM
-                      </button>
+                      <div className="space-y-2">
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Select Employee to Assign
+                        </label>
+                        <select
+                          value={selectedDmmUid}
+                          onChange={(e) => setJrAssignees((p) => ({ ...p, [`dmm_${wf.id}`]: e.target.value }))}
+                          className="field-input text-xs"
+                        >
+                          {dmmOptions.length === 0 ? (
+                            <option value="">No active employees found</option>
+                          ) : (
+                            dmmOptions.map((u) => (
+                              <option key={u.uid} value={u.uid}>
+                                {u.displayName} ({ROLE_META[u.role].short})
+                              </option>
+                            ))
+                          )}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={busyId === wf.id || (dmmOptions.length > 0 && !selectedDmmUid)}
+                          onClick={() =>
+                            runAction(
+                              wf.id,
+                              {
+                                action: 'pm_assign_to_sr_dmm',
+                                assigneeUid: selectedDmmUid || undefined,
+                                comment,
+                              },
+                              `Sr. PM assigned approved item to ${selectedDmmUser?.displayName || 'Sr. DMM'} — moved out of your queue.`
+                            )
+                          }
+                          className="btn-primary w-full text-xs"
+                        >
+                          <Send className="h-3.5 w-3.5" /> Sr. PM → Assign to{' '}
+                          {selectedDmmUser ? `${selectedDmmUser.displayName} (${ROLE_META[selectedDmmUser.role].short})` : 'Sr. DMM'}
+                        </button>
+                      </div>
                     )}
 
                     {wf.stage === 'post_client_dmm_handoff' && (
