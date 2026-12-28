@@ -7,6 +7,7 @@ import {
   Paperclip,
   RefreshCw,
   Send,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -48,19 +49,36 @@ export function TaskSyncBoard({
   const [empTab, setEmpTab] = useState<EmployeeTab>('myPending');
   const [mgrTab, setMgrTab] = useState<ManagerTab>('pendingReviews');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [commentTask, setCommentTask] = useState<{ task: TaskItem; decision: 'request_changes' | 'reject' } | null>(null);
   const [reviewNote, setReviewNote] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (manual = false) => {
     if (!user || user.role === 'client') return;
+    if (manual) {
+      setSyncing(true);
+      setFeedback(null);
+    }
     try {
       const data = await api.tasksSync();
       setSync(data);
-    } catch {
-      // silent background polling
+      if (manual) {
+        setFeedback({ kind: 'ok', text: `Synced at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.` });
+      }
+    } catch (err) {
+      if (manual) {
+        setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Sync failed. Please try again.' });
+      }
+    } finally {
+      if (manual) setSyncing(false);
     }
   }, [user]);
+
+  const handleManualSync = async () => {
+    await load(true);
+    broadcastTaskSync();
+  };
 
   // Default to Manager view for Admin / Sr. PM / Jr. PM on initial load
   useEffect(() => {
@@ -71,14 +89,15 @@ export function TaskSyncBoard({
     }
   }, [user?.uid, user?.role]);
 
-  // Live automatic sync: 4-second polling + instant cross-tab BroadcastChannel!
+  // Load on mount & update only when a user performs an action or clicks Sync (no background auto-polling)
   useEffect(() => {
-    load();
-    const unsub = subscribeTaskSync(load);
-    const interval = setInterval(load, 4000);
+    void load(false);
+    const onLocalSync = () => {
+      void load(false);
+    };
+    const unsub = subscribeTaskSync(onLocalSync);
     return () => {
       unsub();
-      clearInterval(interval);
     };
   }, [load]);
 
@@ -118,6 +137,26 @@ export function TaskSyncBoard({
       await load();
     } catch (err) {
       setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Could not approve task.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (task: TaskItem) => {
+    if (!user || task.assignedByUid !== user.uid) return;
+    const ok = window.confirm(
+      `Delete "${task.title}"?\n\nThis will remove it from both your list and the assigned employee's page.`
+    );
+    if (!ok) return;
+    setBusyId(task.id);
+    setFeedback(null);
+    try {
+      await api.deleteTask(task.id);
+      setFeedback({ kind: 'ok', text: `Deleted "${task.title}" from both your page and the assignee's page.` });
+      broadcastTaskSync();
+      await load(false);
+    } catch (err) {
+      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Could not delete task.' });
     } finally {
       setBusyId(null);
     }
@@ -179,9 +218,8 @@ export function TaskSyncBoard({
           <h3 className="text-[14px] font-bold text-[#16232e]">
             {mode === 'manager' ? 'Project Manager Task Tracker' : 'My Task Workspace'}
           </h3>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#e4f3ea] px-2.5 py-0.5 text-[10px] font-bold text-[#157547]">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#157547]" />
-            Auto-Sync Live
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#eef3f6] px-2.5 py-0.5 text-[10px] font-bold text-[#3b5973]">
+            Manual Sync
           </span>
         </div>
 
@@ -210,11 +248,13 @@ export function TaskSyncBoard({
           )}
           <button
             type="button"
-            onClick={load}
-            title="Sync now"
-            className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#4c5e6d] hover:bg-[#f4f7f9]"
+            disabled={syncing}
+            onClick={handleManualSync}
+            title="Refresh & sync tasks now"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#4c5e6d] transition hover:bg-[#f4f7f9] active:scale-95 disabled:opacity-60"
           >
-            <RefreshCw className="h-3 w-3" /> Sync
+            <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin text-[#1a73e8]' : ''}`} />
+            {syncing ? 'Syncing…' : 'Sync'}
           </button>
         </div>
       </div>
@@ -389,6 +429,16 @@ export function TaskSyncBoard({
                           <XCircle className="h-3 w-3" /> Reject
                         </button>
                       </>
+                    )}
+                    {t.assignedByUid === user.uid && (
+                      <button
+                        type="button"
+                        disabled={busyId === t.id}
+                        onClick={() => handleDelete(t)}
+                        className="ml-auto inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" /> Delete
+                      </button>
                     )}
                   </div>
                 </div>

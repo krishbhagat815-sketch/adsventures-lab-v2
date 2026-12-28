@@ -367,6 +367,11 @@ export const api = {
       `/api/tasks/${encodeURIComponent(id)}/review`,
       { method: 'POST', body: JSON.stringify({ decision, comment }) }
     ),
+  deleteTask: (id: string) =>
+    request<{ ok: boolean; deletedId: string }>(
+      `/api/tasks/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
   notifications: {
     list: (scope?: 'all') =>
       request<{ notifications: NotificationRecord[]; unreadCount: number }>(

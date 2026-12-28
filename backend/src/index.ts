@@ -390,10 +390,20 @@ app.post('/api/auth/forgot-password', async (req, res) => {
       expiresInMinutes: RECOVERY_TTL_MINUTES,
     });
   } catch (err) {
-    console.error('Failed to send recovery email:', err instanceof Error ? err.message : err);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    console.error('Failed to send recovery email:', rawMsg);
+    const provider = getActiveMailProviderName();
+    let safeReason = `Email delivery failed (${provider}).`;
+    if (/SMTP port blocked|timed out|ETIMEDOUT|ECONNREFUSED/i.test(rawMsg)) {
+      safeReason = 'SMTP port is blocked on Render Free Tier. Set MAIL_PROVIDER=brevo and BREVO_API_KEY in Render Environment.';
+    } else if (/401|unauthorized|unrecognised IP|IP address/i.test(rawMsg)) {
+      safeReason = 'Brevo rejected the API key or IP (check BREVO_API_KEY starts with xkeysib- and disable IP blocking in Brevo Security → Authorized IPs).';
+    } else if (/sender|400/i.test(rawMsg)) {
+      safeReason = 'Brevo rejected MAIL_FROM sender. Verify MAIL_FROM email in Brevo → Senders.';
+    }
     res.status(502).json({
       exists: true,
-      error: 'Unable to send recovery email right now. Please check your SMTP settings in backend/.env.',
+      error: safeReason,
     });
     return;
   }
@@ -1846,6 +1856,41 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
   appendTaskHistory(task, actor, `Status updated to ${parsed.data.status.replace(/_/g, ' ')}`, parsed.data.status);
   await store.saveTask(task);
   res.json({ task });
+});
+
+// Delete Task — STRICTLY ONLY the user who personally assigned it can delete it!
+// Removes the task from BOTH the assigner's and the assignee's pages (+ cleans linked notifications).
+app.delete('/api/tasks/:id', async (req, res) => {
+  const actor = req.user!;
+  const taskId = String(req.params.id);
+  const task = await store.getTask(taskId);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  if (task.assignedByUid !== actor.uid) {
+    res.status(403).json({
+      error: 'Only the person who assigned this task can delete it. You cannot delete tasks assigned by someone else.',
+    });
+    return;
+  }
+  const deleted = await store.deleteTask(taskId);
+  if (!deleted) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: task.assigneeUid,
+    message: `${actor.displayName} deleted task "${task.title}" (removed for assignee ${ROLE_META[task.assigneeRole].short} too).`,
+  });
+  res.json({ ok: true, deletedId: taskId });
 });
 
 // Workflows (Diagram 5 exact pipeline)

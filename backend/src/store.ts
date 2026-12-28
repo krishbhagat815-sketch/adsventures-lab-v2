@@ -612,6 +612,32 @@ export const store = {
     return mem.tasks.find((t) => t.id === id) || null;
   },
 
+  async deleteTask(id: string): Promise<boolean> {
+    if (useFirestore && db) {
+      const ref = db.collection('tasks').doc(id);
+      const snap = await ref.get();
+      if (!snap.exists) return false;
+      await ref.delete();
+      const notifSnap = await db.collection('notifications').where('taskId', '==', id).get();
+      if (!notifSnap.empty) {
+        const batch = db.batch();
+        notifSnap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+      return true;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const res = await mdb.collection('tasks').deleteOne({ _id: id as any });
+      await mdb.collection('notifications').deleteMany({ taskId: id });
+      return res.deletedCount > 0;
+    }
+    const before = mem.tasks.length;
+    mem.tasks = mem.tasks.filter((t) => t.id !== id);
+    mem.notifications = mem.notifications.filter((n) => n.taskId !== id);
+    return mem.tasks.length < before;
+  },
+
   async listWorkflows(): Promise<WorkflowItem[]> {
     if (useFirestore && db) {
       const snap = await db.collection('workflows').orderBy('updatedAt', 'desc').get();

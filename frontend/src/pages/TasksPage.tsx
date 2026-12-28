@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Clock, Eye, Search, ShieldAlert, X, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Eye, Search, ShieldAlert, Trash2, X, XCircle } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
@@ -92,8 +92,8 @@ export function TasksPage({
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState('');
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [tk, wf, cl] = await Promise.all([
         api.tasks(),
@@ -104,17 +104,19 @@ export function TasksPage({
       setWorkflows(wf.workflows);
       setClients(cl.clients.filter((c) => c.status === 'Active'));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load tasks.');
+      if (!silent) {
+        setError(err instanceof Error ? err.message : 'Unable to load tasks.');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [user?.role]);
 
   useEffect(() => {
-    loadData();
+    void loadData(false);
   }, [loadData]);
 
-  // Listen for Notification Bell actions ("View Task", "Review Work", "Request Changes") & live refreshes
+  // Listen for Notification Bell actions ("View Task", "Review Work", "Request Changes") & silent live refreshes
   useEffect(() => {
     const pendingId = sessionStorage.getItem('avl_pending_task_id');
     if (pendingId) {
@@ -132,16 +134,16 @@ export function TasksPage({
         setModalError('');
         setReviewComment('');
         setCompleteNote('');
-        loadData();
+        void loadData(true);
       }
     };
-    const unsub = subscribeTaskSync(loadData);
+    const unsub = subscribeTaskSync(() => {
+      void loadData(true);
+    });
     window.addEventListener('avl:open-task', onOpenTask);
-    const poll = setInterval(loadData, 5000);
     return () => {
       unsub();
       window.removeEventListener('avl:open-task', onOpenTask);
-      clearInterval(poll);
     };
   }, [loadData]);
 
@@ -320,6 +322,31 @@ export function TasksPage({
     }
   };
 
+  const handleDeleteTask = async (task: TaskItem) => {
+    if (task.assignedByUid !== user?.uid) return;
+    const confirmed = window.confirm(
+      `Delete "${task.title}"?\n\nThis will permanently remove this task from both your page and the assigned employee's page.`
+    );
+    if (!confirmed) return;
+    setError('');
+    setSuccess('');
+    setModalError('');
+    setActionBusy(true);
+    try {
+      await api.deleteTask(task.id);
+      setTasks((prev) => prev.filter((t) => t.id !== task.id));
+      if (selectedTaskId === task.id) setSelectedTaskId(null);
+      setSuccess(`Deleted "${task.title}". Removed from both your page and the assignee's page.`);
+      broadcastTaskSync();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to delete task.';
+      setModalError(msg);
+      setError(msg);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const selectedTask = useMemo(
     () => (selectedTaskId ? tasks.find((t) => t.id === selectedTaskId) || null : null),
     [tasks, selectedTaskId]
@@ -441,7 +468,7 @@ export function TasksPage({
                   <th className="px-3 py-3">Client</th>
                   <th className="px-3 py-3">Department</th>
                   <th className="px-3 py-3">Assigned by</th>
-                  <th className="px-3 py-3">Team member</th>
+                  <th className="px-3 py-3">Assigned to</th>
                   <th className="px-3 py-3">Internal status</th>
                   <th className="px-3 py-3">Client status</th>
                   <th className="px-3 py-3 text-center">Round</th>
@@ -453,6 +480,10 @@ export function TasksPage({
                 {filtered.map(({ task, clientName, contentType, assignee, assignedBy, clientStatus, round }) => {
                   const badge = INTERNAL_STATUS_BADGE[task.status];
                   const deptLabel = (task.department as Department).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                  const assignedByLabel =
+                    assignedBy?.displayName || task.assignedByName || ROLE_META[task.assignedByRole].short;
+                  const assignedToLabel =
+                    assignee?.displayName || ROLE_META[task.assigneeRole].short;
                   return (
                     <tr key={task.id} className="hover:bg-[#f8fafb]">
                       <td className="px-4 py-3"><input type="checkbox" aria-label={`Select ${task.title}`} className="rounded border-[#cfd8e0]" /></td>
@@ -461,15 +492,22 @@ export function TasksPage({
                           <span className={`h-2 w-2 rounded-full ${DOT_COLORS[task.priority]}`} />
                           <span className="truncate max-w-[230px]">{task.title}</span>
                         </div>
-                        <div className="pl-3.5 text-[11px] text-[#7c8c99]">{contentType}</div>
+                        <div className="truncate max-w-[240px] pl-3.5 text-[11px] text-[#7c8c99]">
+                          {contentType}{task.description ? ` · ${task.description}` : ''}
+                        </div>
                       </td>
                       <td className="px-3 py-3 text-[#2f4252]">{clientName}</td>
                       <td className="px-3 py-3 text-[#2f4252]">{deptLabel === 'Digital Marketing' ? 'Social Media' : deptLabel}</td>
                       <td className="px-3 py-3">
-                        <div className="font-medium text-[#16232e]">{assignedBy?.displayName || ROLE_META[task.assignedByRole].short}</div>
+                        <div className="font-medium text-[#16232e]">{assignedByLabel}</div>
                         <div className="text-[10.5px] text-[#7c8c99]">{ROLE_META[task.assignedByRole].short}</div>
                       </td>
-                      <td className="px-3 py-3 text-[#2f4252]">{assignee?.displayName || ROLE_META[task.assigneeRole].short}</td>
+                      <td className="px-3 py-3">
+                        <div className="font-semibold text-[#16232e]">{assignedToLabel}</div>
+                        <div className="text-[10.5px] font-medium text-[#3b5973]">
+                          {ROLE_META[task.assigneeRole].short}
+                        </div>
+                      </td>
                       <td className="px-3 py-3">
                         <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}>
                           {badge.label}
@@ -532,6 +570,17 @@ export function TasksPage({
                                 Review
                               </button>
                             )}
+                          {task.assignedByUid === user?.uid && (
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => handleDeleteTask(task)}
+                              title="Delete task you assigned"
+                              className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" /> Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-[12px] text-[#3f5263]">{task.dueDate}</td>
@@ -735,6 +784,19 @@ export function TasksPage({
               )}
 
               {/* Activity & Review History Timeline */}
+              {selectedTask.assignedByUid === user?.uid && (
+                <div className="mt-4 flex justify-end border-t border-[#edf1f4] pt-3">
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleDeleteTask(selectedTask)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete Task (Remove for Assignee too)
+                  </button>
+                </div>
+              )}
+
               {(selectedTask.history || []).length > 0 && (
                 <div className="mt-4">
                   <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#738391]">

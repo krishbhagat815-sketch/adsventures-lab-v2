@@ -1275,3 +1275,52 @@ test('Dynamic Dept 20: Non-PMs strictly own department only; PM assigns all exce
   });
   assert.equal(pmToHr.status, 403);
 });
+
+test('Dynamic Dept 21: Assigner can delete ONLY their own assigned task (removed for assignee too; others blocked 403)', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const jrDmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srDmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Sr. DMM assigns a task to Jr. DMM
+  const created = await req('/api/tasks', {
+    method: 'POST',
+    token: srDmmToken,
+    body: { title: 'Delete Ownership Test', assigneeUid: 'u_jr_dmm', dueDate: '2026-12-31' },
+  });
+  assert.equal(created.status, 201);
+  const taskId = created.data.task.id as string;
+
+  // Assignee (Jr. DMM) sees it before deletion
+  const beforeAssignee = (await req('/api/tasks/sync', { token: jrDmmToken })).data;
+  assert.ok(beforeAssignee.employee.myAssigned.some((t: any) => t.id === taskId));
+
+  // Others (Sr. PM, Admin, Assignee Jr. DMM) are ALL BLOCKED from deleting Sr. DMM's task (403)
+  assert.equal((await req(`/api/tasks/${taskId}`, { method: 'DELETE', token: jrDmmToken })).status, 403);
+  assert.equal((await req(`/api/tasks/${taskId}`, { method: 'DELETE', token: srPmToken })).status, 403);
+  assert.equal((await req(`/api/tasks/${taskId}`, { method: 'DELETE', token: adminToken })).status, 403);
+
+  // Original assigner (Sr. DMM) CAN delete it (200)
+  const delRes = await req(`/api/tasks/${taskId}`, { method: 'DELETE', token: srDmmToken });
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.data.deletedId, taskId);
+
+  // Immediately removed from BOTH assigner's and assignee's pages!
+  const afterAssigner = (await req('/api/tasks/sync', { token: srDmmToken })).data;
+  const afterAssignee = (await req('/api/tasks/sync', { token: jrDmmToken })).data;
+  assert.equal(afterAssigner.manager.assignedByMe.some((t: any) => t.id === taskId), false);
+  assert.equal(afterAssignee.employee.myAssigned.some((t: any) => t.id === taskId), false);
+  assert.equal((await req('/api/tasks', { token: jrDmmToken })).data.tasks.some((t: any) => t.id === taskId), false);
+});
