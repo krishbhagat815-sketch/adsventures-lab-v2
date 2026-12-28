@@ -1,0 +1,591 @@
+import {
+  AttendanceRecord,
+  AuditLog,
+  ChatGroup,
+  ChatMessage,
+  ClientRecord,
+  ROLE_META,
+  SystemSettings,
+  TaskItem,
+  UserProfile,
+  WorkflowItem,
+} from '../../shared/types.js';
+import { db, useFirestore } from './config.js';
+import { defaultPermissionsForRole } from './rbac.js';
+
+const nowIso = () => new Date().toISOString();
+
+function seedUsers(): UserProfile[] {
+  const ts = nowIso();
+  const mk = (
+    uid: string,
+    email: string,
+    displayName: string,
+    role: UserProfile['role'],
+    seniorUid: string | null = null,
+    jrPmCanAssignProduction = false
+  ): UserProfile => ({
+    uid,
+    email,
+    displayName,
+    role,
+    department: ROLE_META[role].department,
+    active: true,
+    portalAccess: role === 'admin' ? ['admin'] : ['user'],
+    isAdminAuthorized: role === 'admin',
+    seniorUid,
+    jrPmCanAssignProduction,
+    permissions: defaultPermissionsForRole(role),
+    createdAt: ts,
+    updatedAt: ts,
+  });
+
+  return [
+    mk('u_admin', 'admin@adsventureslab.local', 'Admin / Super Admin', 'admin'),
+    mk('u_sr_dmm', 'sr.dmm@adsventureslab.local', 'Sr. DMM Lead', 'sr_dmm', 'u_admin'),
+    mk('u_jr_dmm', 'jr.dmm@adsventureslab.local', 'Jr. DMM Specialist', 'jr_dmm', 'u_sr_dmm'),
+    mk('u_sr_pm', 'sr.pm@adsventureslab.local', 'Sr. Project Manager', 'sr_pm', 'u_admin'),
+    mk('u_jr_pm', 'jr.pm@adsventureslab.local', 'Jr. Project Manager', 'jr_pm', 'u_sr_pm', false),
+    mk('u_sr_gd', 'sr.gd@adsventureslab.local', 'Sr. Graphic Designer', 'sr_gd', 'u_sr_pm'),
+    mk('u_jr_gd', 'jr.gd@adsventureslab.local', 'Jr. Graphic Designer', 'jr_gd', 'u_sr_gd'),
+    mk('u_sr_ve', 'sr.ve@adsventureslab.local', 'Sr. Video Editor', 'sr_ve', 'u_sr_pm'),
+    mk('u_jr_ve', 'jr.ve@adsventureslab.local', 'Jr. Video Editor', 'jr_ve', 'u_sr_ve'),
+    mk('u_sr_vg', 'sr.vg@adsventureslab.local', 'Sr. Videographer', 'sr_vg', 'u_sr_pm'),
+    mk('u_jr_vg', 'jr.vg@adsventureslab.local', 'Jr. Videographer', 'jr_vg', 'u_sr_vg'),
+    mk('u_hr', 'hr@adsventureslab.local', 'HR Manager', 'hr_manager', 'u_admin'),
+    mk('u_client', 'client@lumina.example', 'Lumina Skincare (Client)', 'client', 'u_sr_pm'),
+  ];
+}
+
+function seedTasks(): TaskItem[] {
+  const ts = nowIso();
+  return [
+    {
+      id: 't_1',
+      title: 'January Hook Scripts (Batch A)',
+      description: 'Write 6 short-form reel scripts with strong 3-second hooks and CTA.',
+      department: 'digital_marketing',
+      assignedByUid: 'u_sr_dmm',
+      assignedByRole: 'sr_dmm',
+      assigneeUid: 'u_jr_dmm',
+      assigneeRole: 'jr_dmm',
+      priority: 'high',
+      status: 'in_progress',
+      dueDate: '2026-12-28',
+      workflowId: 'wf_1',
+      attachments: [],
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    {
+      id: 't_2',
+      title: 'Color Grade Festive Serum Reel v2',
+      description: 'Tighten pacing at 0:12, warm highlights, and keep captions in safe zone.',
+      department: 'creative_production',
+      assignedByUid: 'u_sr_ve',
+      assignedByRole: 'sr_ve',
+      assigneeUid: 'u_jr_ve',
+      assigneeRole: 'jr_ve',
+      priority: 'urgent',
+      status: 'under_review',
+      dueDate: '2026-12-27',
+      workflowId: 'wf_2',
+      attachments: [],
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    {
+      id: 't_3',
+      title: 'Product Carousel Cover Thumbnails',
+      description: 'Design 3 high-contrast IG carousel covers matching brand palette.',
+      department: 'creative_production',
+      assignedByUid: 'u_sr_gd',
+      assignedByRole: 'sr_gd',
+      assigneeUid: 'u_jr_gd',
+      assigneeRole: 'jr_gd',
+      priority: 'medium',
+      status: 'assigned',
+      dueDate: '2026-12-30',
+      workflowId: 'wf_3',
+      attachments: [],
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    {
+      id: 't_4',
+      title: 'Q1 Onboarding Policy Review (HR Only)',
+      description: 'Confidential HR policy refresh — strictly hidden from PM/DM/Creative.',
+      department: 'hr',
+      assignedByUid: 'u_hr',
+      assignedByRole: 'hr_manager',
+      assigneeUid: 'u_hr',
+      assigneeRole: 'hr_manager',
+      priority: 'low',
+      status: 'in_progress',
+      dueDate: '2027-01-05',
+      attachments: [],
+      createdAt: ts,
+      updatedAt: ts,
+    },
+  ];
+}
+
+function seedWorkflows(): WorkflowItem[] {
+  const ts = nowIso();
+  return [
+    {
+      id: 'wf_1',
+      title: 'Winter Glow Serum Launch Reel',
+      clientName: 'Lumina Skincare',
+      clientUid: 'u_client',
+      contentType: 'Reel',
+      platform: 'Instagram',
+      stage: 'raw_footage_review',
+      currentOwnerRole: 'sr_pm',
+      revisionCount: 0,
+      internalApproved: false,
+      clientApproved: false,
+      pmPostClientAssigned: false,
+      dmmPostClientAssigned: false,
+      rawFootageBy: 'u_jr_vg',
+      strategyNotes: 'Target skincare enthusiasts aged 22-35; highlight niacinamide results.',
+      scriptText: 'Hook: "Stop layering 6 serums!" -> Demo drop -> 7-day result -> CTA.',
+      assets: [
+        {
+          id: 'ast_1',
+          version: 1,
+          kind: 'raw_footage',
+          fileName: 'lumina_serum_raw_take1.mp4',
+          url: 'https://example.com/assets/lumina_serum_raw_take1.mp4',
+          uploadedByUid: 'u_jr_vg',
+          uploadedByRole: 'jr_vg',
+          note: '4K vertical raw clips + crisp mic audio',
+          createdAt: ts,
+        },
+      ],
+      history: [
+        { id: 'h_1', stage: 'strategy', action: 'Strategy created & assigned to Jr. DMM', actorUid: 'u_sr_dmm', actorRole: 'sr_dmm', decision: 'YES', timestamp: ts },
+        { id: 'h_2', stage: 'shooting', action: 'Raw footage uploaded & sent to Sr. PM', actorUid: 'u_jr_vg', actorRole: 'jr_vg', decision: 'YES', timestamp: ts },
+      ],
+      dueDate: '2026-12-29',
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    {
+      id: 'wf_2',
+      title: 'Holiday Routine Promo Video',
+      clientName: 'Lumina Skincare',
+      clientUid: 'u_client',
+      contentType: 'Promo Video',
+      platform: 'YouTube',
+      stage: 'client_review',
+      currentOwnerRole: 'client',
+      revisionCount: 1,
+      internalApproved: true,
+      clientApproved: false,
+      pmPostClientAssigned: false,
+      dmmPostClientAssigned: false,
+      assignedCreativeLead: 'sr_ve',
+      assignedCreativeJunior: 'jr_ve',
+      strategyNotes: 'Festive gifting bundle conversion push.',
+      scriptText: '3-step routine in 30 seconds with bundle discount code.',
+      assets: [
+        {
+          id: 'ast_2',
+          version: 2,
+          kind: 'video_draft',
+          fileName: 'lumina_holiday_promo_v2.mp4',
+          url: 'https://example.com/assets/lumina_holiday_promo_v2.mp4',
+          uploadedByUid: 'u_sr_ve',
+          uploadedByRole: 'sr_ve',
+          note: 'Passed 1st & 2nd internal QA',
+          createdAt: ts,
+        },
+      ],
+      history: [
+        { id: 'h_3', stage: 'first_review', action: '1st-Level Review Approved', actorUid: 'u_jr_pm', actorRole: 'jr_pm', decision: 'YES', timestamp: ts },
+        { id: 'h_4', stage: 'second_review', action: '2nd-Level Review Approved → sent to Client', actorUid: 'u_sr_pm', actorRole: 'sr_pm', decision: 'YES', timestamp: ts },
+      ],
+      dueDate: '2026-12-28',
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    {
+      id: 'wf_3',
+      title: 'Hydration Myth-Busters Carousel',
+      clientName: 'Lumina Skincare',
+      clientUid: 'u_client',
+      contentType: 'Carousel',
+      platform: 'Instagram',
+      stage: 'first_review',
+      currentOwnerRole: 'jr_pm',
+      revisionCount: 0,
+      internalApproved: false,
+      clientApproved: false,
+      pmPostClientAssigned: false,
+      dmmPostClientAssigned: false,
+      assignedCreativeLead: 'sr_gd',
+      assignedCreativeJunior: 'jr_gd',
+      assets: [
+        {
+          id: 'ast_3',
+          version: 1,
+          kind: 'poster_draft',
+          fileName: 'hydration_myths_carousel_v1.png',
+          url: 'https://example.com/assets/hydration_myths_carousel_v1.png',
+          uploadedByUid: 'u_jr_gd',
+          uploadedByRole: 'jr_gd',
+          createdAt: ts,
+        },
+      ],
+      history: [
+        { id: 'h_5', stage: 'creative_production', action: 'Carousel v1 submitted to Jr. PM', actorUid: 'u_sr_gd', actorRole: 'sr_gd', decision: 'YES', timestamp: ts },
+      ],
+      dueDate: '2026-12-30',
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    {
+      id: 'wf_4',
+      title: 'Morning Cleanser Quick Tips',
+      clientName: 'Lumina Skincare',
+      clientUid: 'u_client',
+      contentType: 'Reel',
+      platform: 'Instagram',
+      stage: 'reported',
+      currentOwnerRole: 'sr_dmm',
+      revisionCount: 1,
+      internalApproved: true,
+      clientApproved: true,
+      pmPostClientAssigned: true,
+      dmmPostClientAssigned: true,
+      assignedCreativeLead: 'sr_ve',
+      publishedUrl: 'https://instagram.com/reel/lumina-cleanser-tips',
+      metrics: { reach: 48200, likes: 3840, leads: 112, conversions: 29 },
+      assets: [],
+      history: [
+        { id: 'h_6', stage: 'published', action: 'Content published & logged', actorUid: 'u_jr_dmm', actorRole: 'jr_dmm', decision: 'YES', timestamp: ts },
+        { id: 'h_7', stage: 'reported', action: 'Performance report generated', actorUid: 'u_sr_dmm', actorRole: 'sr_dmm', decision: 'YES', timestamp: ts },
+      ],
+      dueDate: '2026-12-20',
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    {
+      id: 'wf_5',
+      title: 'SPF Reapplication Reel',
+      clientName: 'Lumina Skincare',
+      clientUid: 'u_client',
+      contentType: 'Reel',
+      platform: 'Facebook',
+      stage: 'post_client_pm_handoff',
+      currentOwnerRole: 'sr_pm',
+      revisionCount: 0,
+      internalApproved: true,
+      clientApproved: true,
+      pmPostClientAssigned: false,
+      dmmPostClientAssigned: false,
+      assignedCreativeLead: 'sr_ve',
+      assets: [],
+      history: [
+        { id: 'h_8', stage: 'client_review', action: 'Client Approved → sent to Sr. PM', actorUid: 'u_client', actorRole: 'client', decision: 'YES', timestamp: ts },
+      ],
+      dueDate: '2026-12-29',
+      createdAt: ts,
+      updatedAt: ts,
+    },
+  ];
+}
+
+// Memory backing store (always used when DEMO_MODE or Firestore isn't configured yet)
+class LocalStore {
+  users: UserProfile[] = seedUsers();
+  tasks: TaskItem[] = seedTasks();
+  workflows: WorkflowItem[] = seedWorkflows();
+  auditLogs: AuditLog[] = [
+    {
+      id: 'log_1',
+      category: 'security',
+      actorUid: 'u_admin',
+      actorRole: 'admin',
+      message: 'Initialized AdsVentures Lab V2 with strict HR firewall & 8-level ceiling rules.',
+      timestamp: nowIso(),
+    },
+  ];
+  attendance: AttendanceRecord[] = [];
+  clients: ClientRecord[] = [
+    {
+      id: 'c_lumina',
+      name: 'Lumina Skincare',
+      city: 'Surat',
+      pointOfContact: 'Brand Lead',
+      status: 'Active',
+      cycleCount: 2,
+      taskCount: 3,
+      createdAt: nowIso(),
+    },
+    {
+      id: 'c_archived_1',
+      name: 'Archive Demo Brand A',
+      city: 'Surat',
+      pointOfContact: 'Client Desk',
+      status: 'Archived',
+      archivedAt: '2026-12-05T10:00:00.000Z',
+      archivedBy: 'Sr. Project Manager',
+      archiveReason: 'Contract ended',
+      previousStatus: 'Active',
+      cycleCount: 1,
+      taskCount: 4,
+      createdAt: nowIso(),
+    },
+  ];
+  chatGroups: ChatGroup[] = [
+    {
+      id: 'grp_production',
+      name: 'Production Sync',
+      memberUids: ['u_sr_pm', 'u_jr_pm', 'u_sr_ve', 'u_sr_gd', 'u_sr_vg'],
+      createdByUid: 'u_sr_pm',
+      createdAt: nowIso(),
+    },
+  ];
+  chatMessages: ChatMessage[] = [
+    {
+      id: 'msg_seed_1',
+      threadId: 'dm_u_sr_dmm__u_sr_pm',
+      senderUid: 'u_sr_dmm',
+      senderName: 'Sr. DMM Lead',
+      senderRole: 'sr_dmm',
+      text: 'Content floor plan ready for review.',
+      timestamp: nowIso(),
+    },
+  ];
+  settings: SystemSettings = {
+    agencyName: 'AdsVentures Lab',
+    sessionTtlHours: 8,
+    strictPortalSeparation: true,
+    enforceHrFirewall: true,
+    requireClientApprovalBeforePublish: true,
+    updatedAt: nowIso(),
+    updatedByUid: 'u_admin',
+  };
+}
+
+const mem = new LocalStore();
+
+export const store = {
+  isFirestore: () => useFirestore && db !== null,
+
+  async listUsers(): Promise<UserProfile[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('users').get();
+      if (!snap.empty) return snap.docs.map((d) => d.data() as UserProfile);
+    }
+    return mem.users;
+  },
+
+  async getUser(uid: string): Promise<UserProfile | null> {
+    if (useFirestore && db) {
+      const doc = await db.collection('users').doc(uid).get();
+      if (doc.exists) return doc.data() as UserProfile;
+    }
+    return mem.users.find((u) => u.uid === uid) || null;
+  },
+
+  async updateUser(uid: string, patch: Partial<UserProfile>): Promise<UserProfile | null> {
+    const existing = await this.getUser(uid);
+    if (!existing) return null;
+    const updated: UserProfile = { ...existing, ...patch, updatedAt: nowIso() };
+    if (useFirestore && db) {
+      await db.collection('users').doc(uid).set(updated, { merge: true });
+    } else {
+      mem.users = mem.users.map((u) => (u.uid === uid ? updated : u));
+    }
+    return updated;
+  },
+
+  async listTasks(): Promise<TaskItem[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('tasks').orderBy('createdAt', 'desc').get();
+      return snap.docs.map((d) => d.data() as TaskItem);
+    }
+    return mem.tasks;
+  },
+
+  async saveTask(task: TaskItem): Promise<TaskItem> {
+    if (useFirestore && db) {
+      await db.collection('tasks').doc(task.id).set(task);
+    } else {
+      const idx = mem.tasks.findIndex((t) => t.id === task.id);
+      if (idx >= 0) mem.tasks[idx] = task;
+      else mem.tasks.unshift(task);
+    }
+    return task;
+  },
+
+  async getTask(id: string): Promise<TaskItem | null> {
+    if (useFirestore && db) {
+      const doc = await db.collection('tasks').doc(id).get();
+      return doc.exists ? (doc.data() as TaskItem) : null;
+    }
+    return mem.tasks.find((t) => t.id === id) || null;
+  },
+
+  async listWorkflows(): Promise<WorkflowItem[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('workflows').orderBy('updatedAt', 'desc').get();
+      return snap.docs.map((d) => d.data() as WorkflowItem);
+    }
+    return mem.workflows;
+  },
+
+  async getWorkflow(id: string): Promise<WorkflowItem | null> {
+    if (useFirestore && db) {
+      const doc = await db.collection('workflows').doc(id).get();
+      return doc.exists ? (doc.data() as WorkflowItem) : null;
+    }
+    return mem.workflows.find((w) => w.id === id) || null;
+  },
+
+  async saveWorkflow(wf: WorkflowItem): Promise<WorkflowItem> {
+    if (useFirestore && db) {
+      await db.collection('workflows').doc(wf.id).set(wf);
+    } else {
+      const idx = mem.workflows.findIndex((w) => w.id === wf.id);
+      if (idx >= 0) mem.workflows[idx] = wf;
+      else mem.workflows.unshift(wf);
+    }
+    return wf;
+  },
+
+  async addAudit(entry: Omit<AuditLog, 'id' | 'timestamp'>): Promise<void> {
+    const log: AuditLog = {
+      ...entry,
+      id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: nowIso(),
+    };
+    if (useFirestore && db) {
+      await db.collection('auditLogs').doc(log.id).set(log);
+    } else {
+      mem.auditLogs.unshift(log);
+      if (mem.auditLogs.length > 200) mem.auditLogs.pop();
+    }
+  },
+
+  async listAudit(): Promise<AuditLog[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('auditLogs').orderBy('timestamp', 'desc').limit(100).get();
+      return snap.docs.map((d) => d.data() as AuditLog);
+    }
+    return mem.auditLogs;
+  },
+
+  async getAttendance(uid: string, date: string): Promise<AttendanceRecord | null> {
+    const id = `${uid}_${date}`;
+    if (useFirestore && db) {
+      const doc = await db.collection('attendance').doc(id).get();
+      return doc.exists ? (doc.data() as AttendanceRecord) : null;
+    }
+    return mem.attendance.find((r) => r.id === id) || null;
+  },
+
+  async saveAttendance(record: AttendanceRecord): Promise<AttendanceRecord> {
+    if (useFirestore && db) {
+      await db.collection('attendance').doc(record.id).set(record);
+    } else {
+      const idx = mem.attendance.findIndex((r) => r.id === record.id);
+      if (idx >= 0) mem.attendance[idx] = record;
+      else mem.attendance.unshift(record);
+    }
+    return record;
+  },
+
+  async listAttendanceForUser(uid: string): Promise<AttendanceRecord[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('attendance').where('uid', '==', uid).get();
+      return snap.docs.map((d) => d.data() as AttendanceRecord);
+    }
+    return mem.attendance.filter((r) => r.uid === uid).sort((a, b) => b.date.localeCompare(a.date));
+  },
+
+  async listAllAttendance(date?: string): Promise<AttendanceRecord[]> {
+    if (useFirestore && db) {
+      const col = db.collection('attendance');
+      const snap = date ? await col.where('date', '==', date).get() : await col.get();
+      return snap.docs.map((d) => d.data() as AttendanceRecord);
+    }
+    const items = date ? mem.attendance.filter((r) => r.date === date) : mem.attendance;
+    return items.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  },
+
+  async listClients(): Promise<ClientRecord[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('clients').get();
+      if (!snap.empty) return snap.docs.map((d) => d.data() as ClientRecord);
+    }
+    return mem.clients;
+  },
+
+  async saveClient(c: ClientRecord): Promise<ClientRecord> {
+    if (useFirestore && db) {
+      await db.collection('clients').doc(c.id).set(c);
+    } else {
+      const idx = mem.clients.findIndex((x) => x.id === c.id);
+      if (idx >= 0) mem.clients[idx] = c;
+      else mem.clients.unshift(c);
+    }
+    return c;
+  },
+
+  async listChatGroups(): Promise<ChatGroup[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('chatGroups').get();
+      if (!snap.empty) return snap.docs.map((d) => d.data() as ChatGroup);
+    }
+    return mem.chatGroups;
+  },
+
+  async saveChatGroup(g: ChatGroup): Promise<ChatGroup> {
+    if (useFirestore && db) {
+      await db.collection('chatGroups').doc(g.id).set(g);
+    } else {
+      mem.chatGroups.unshift(g);
+    }
+    return g;
+  },
+
+  async listChatMessages(threadId?: string): Promise<ChatMessage[]> {
+    if (useFirestore && db) {
+      const col = db.collection('chatMessages');
+      const snap = threadId ? await col.where('threadId', '==', threadId).get() : await col.get();
+      return snap.docs.map((d) => d.data() as ChatMessage).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    }
+    const items = threadId ? mem.chatMessages.filter((m) => m.threadId === threadId) : mem.chatMessages;
+    return items.slice().sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  },
+
+  async saveChatMessage(m: ChatMessage): Promise<ChatMessage> {
+    if (useFirestore && db) {
+      await db.collection('chatMessages').doc(m.id).set(m);
+    } else {
+      mem.chatMessages.push(m);
+    }
+    return m;
+  },
+
+  async getSettings(): Promise<SystemSettings> {
+    if (useFirestore && db) {
+      const doc = await db.collection('settings').doc('global').get();
+      if (doc.exists) return doc.data() as SystemSettings;
+    }
+    return mem.settings;
+  },
+
+  async saveSettings(next: SystemSettings): Promise<SystemSettings> {
+    if (useFirestore && db) {
+      await db.collection('settings').doc('global').set(next, { merge: true });
+    } else {
+      mem.settings = next;
+    }
+    return next;
+  },
+};

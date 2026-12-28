@@ -1,0 +1,29 @@
+rules_version = '2';
+
+// AdsVentures Lab V2 — Firebase Storage Rules
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+
+    // Workflow assets (raw footage, edited reels, posters, thumbnails)
+    match /workflows/{workflowId}/{allPaths=**} {
+      allow read: if signedIn();
+      allow write: if signedIn()
+                   && request.resource.size < 250 * 1024 * 1024
+                   && (request.resource.contentType.matches('video/.*')
+                       || request.resource.contentType.matches('image/.*')
+                       || request.resource.contentType == 'application/pdf');
+    }
+
+    // Task attachments
+    match /tasks/{taskId}/{allPaths=**} {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.resource.size < 50 * 1024 * 1024;
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

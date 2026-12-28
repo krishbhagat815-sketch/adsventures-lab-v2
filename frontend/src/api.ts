@@ -1,0 +1,519 @@
+import type {
+  AssetVersion,
+  AttendanceAction,
+  AttendanceRecord,
+  AuditLog,
+  ChatGroup,
+  ChatMessage,
+  ClientRecord,
+  Department,
+  DepartmentRecord,
+  EmployeeReportPeriod,
+  EmployeeReportResponse,
+  HrRequestRecord,
+  HrRequestStatus,
+  HrRequestType,
+  ModulePermissionMap,
+  NotificationRecord,
+  PortalType,
+  Role,
+  SystemSettings,
+  TaskItem,
+  TaskPriority,
+  TaskStatus,
+  TaskSyncResponse,
+  UserProfile,
+  WorkflowItem,
+} from '../../shared/types';
+import { auth, isFirebaseConfigured } from './firebase';
+
+const API_BASE = import.meta.env.VITE_API_URL || '';
+
+// Separate session token storage keys per portal (never reused across portals!)
+const TOKEN_KEYS: Record<PortalType, string> = {
+  admin: 'avl_admin_token',
+  user: 'avl_user_token',
+};
+
+export function getPortalToken(portal: PortalType): string | null {
+  return localStorage.getItem(TOKEN_KEYS[portal]);
+}
+
+export function setPortalToken(portal: PortalType, token: string | null) {
+  if (token) localStorage.setItem(TOKEN_KEYS[portal], token);
+  else localStorage.removeItem(TOKEN_KEYS[portal]);
+}
+
+function activePortalFromLocation(): PortalType {
+  return window.location.pathname.startsWith('/admin') ? 'admin' : 'user';
+}
+
+async function authHeaders(portalOverride?: PortalType): Promise<Record<string, string>> {
+  const portal = portalOverride || activePortalFromLocation();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getPortalToken(portal);
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  } else if (isFirebaseConfigured && auth?.currentUser) {
+    headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
+  }
+  return headers;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, portal?: PortalType): Promise<T> {
+  const headers = await authHeaders(portal);
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: { ...headers, ...(init.headers || {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export interface AnalyticsResponse {
+  kpis: {
+    totalEmployees: number;
+    activeTasks: number;
+    activeWorkflows: number;
+    awaitingClient: number;
+    publishedCount: number;
+    totalReach: number;
+    totalLeads: number;
+    totalConversions: number;
+  };
+  workflowByStage: { name: string; count: number }[];
+  tasksByDepartment: { department: string; count: number }[];
+  tasksByStatus: { name: string; value: number }[];
+  recentAudits: AuditLog[];
+}
+
+export interface HrOverviewResponse {
+  pillars: { id: number; group: string; title: string; status: string }[];
+  headcount: number;
+}
+
+export interface DemoAccount {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: Role;
+  department: Department;
+  departmentSlug?: string;
+  designation?: string;
+  portalAccess: PortalType[];
+}
+
+export interface DynamicDepartmentSummary extends DepartmentRecord {
+  members: number;
+  tasks: number;
+  open: number;
+}
+
+export interface DepartmentWorkspaceResponse {
+  department: DepartmentRecord;
+  ownDepartmentSlug: string;
+  authorizedDepartments: string[];
+  attendanceStatus: AttendanceRecord['status'];
+  stats: {
+    tasksOpen: number;
+    tasksCompleted: number;
+    overdue: number;
+    projectsCount: number;
+    uploadsCount: number;
+    revisionsCount: number;
+    approvedCount: number;
+    rawFootageCount: number;
+  };
+  members: { uid: string; displayName: string; role: Role; designation?: string; active: boolean }[];
+  tasks: TaskItem[];
+  projects: WorkflowItem[];
+  uploads: (AssetVersion & { projectTitle: string; clientName: string })[];
+  revisions: WorkflowItem[];
+  approved: WorkflowItem[];
+  rawFootage: (AssetVersion & { projectTitle: string; clientName: string })[];
+}
+
+export interface UserDashboardResponse {
+  portal: 'user';
+  stats: {
+    assignedTasks: number;
+    completedTasks: number;
+    overdueTasks: number;
+    activeProjects: number;
+    pendingReviews: number;
+  };
+  attendanceStatus: AttendanceRecord['status'];
+  upcomingTasks: TaskItem[];
+  recentProjects: WorkflowItem[];
+}
+
+export interface UserDepartmentResponse {
+  department: Department;
+  departmentLabel: string;
+  members: { uid: string; displayName: string; role: Role; active: boolean }[];
+  openTasksCount: number;
+  completedTasksCount: number;
+}
+
+export interface UserNotification {
+  id: string;
+  kind: 'task' | 'approval' | 'system';
+  title: string;
+  message: string;
+  timestamp: string;
+}
+
+export const api = {
+  health: () => fetch(`${API_BASE}/api/health`).then((r) => r.json()),
+  demoUsers: () => fetch(`${API_BASE}/api/demo/users`).then((r) => r.json()) as Promise<{ users: DemoAccount[] }>,
+
+  // Portal-specific auth endpoints
+  adminLogin: (body: { idToken?: string; email?: string; password?: string }) =>
+    fetch(`${API_BASE}/api/auth/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then(async (r) => {
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || `Admin login denied (${r.status})`);
+      return data as { portal: 'admin'; token: string; expiresAt: string; attendance: AttendanceRecord; user: UserProfile };
+    }),
+
+  userLogin: (body: { idToken?: string; email?: string; password?: string }) =>
+    fetch(`${API_BASE}/api/auth/user/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then(async (r) => {
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || `User login denied (${r.status})`);
+      return data as {
+        portal: 'user';
+        token: string;
+        expiresAt: string;
+        departmentSlug: string;
+        redirectPath: string;
+        departmentRecord: DepartmentRecord | null;
+        authorizedDepartments: string[];
+        attendance: AttendanceRecord;
+        user: UserProfile;
+      };
+    }),
+
+  logout: (portal: PortalType) => {
+    const token = getPortalToken(portal);
+    return fetch(`${API_BASE}/api/auth/logout`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }).catch(() => {});
+  },
+
+  forgotPassword: async (email: string, portal: PortalType) => {
+    const res = await fetch(`${API_BASE}/api/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, portal }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data } as {
+      ok: boolean;
+      status: number;
+      data: {
+        ok?: boolean;
+        exists?: boolean;
+        email?: string;
+        expiresInMinutes?: number;
+        message?: string;
+        error?: string;
+      };
+    };
+  },
+
+  verifyResetToken: async (token: string) => {
+    const res = await fetch(`${API_BASE}/api/auth/reset-password/verify?token=${encodeURIComponent(token)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Invalid or expired recovery link.');
+    return data as { valid: boolean; email: string; portal: PortalType };
+  },
+
+  resetPassword: async (body: { token: string; newPassword: string }) => {
+    const res = await fetch(`${API_BASE}/api/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not reset password.');
+    return data as { ok: boolean; portal: PortalType; message: string };
+  },
+
+  // Strict Admin Portal APIs
+  admin: {
+    me: () => request<{ portal: 'admin'; user: UserProfile }>('/api/admin/me', {}, 'admin'),
+    dashboard: () =>
+      request<{
+        portal: 'admin';
+        summary: {
+          totalEmployees: number;
+          totalClients: number;
+          totalProjects: number;
+          openTasks: number;
+          pendingApprovals: number;
+        };
+        settings: SystemSettings;
+        recentAudits: AuditLog[];
+      }>('/api/admin/dashboard', {}, 'admin'),
+    settings: () => request<{ settings: SystemSettings }>('/api/admin/settings', {}, 'admin'),
+    updateSettings: (body: Partial<SystemSettings>) =>
+      request<{ settings: SystemSettings }>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(body) }, 'admin'),
+    employees: () => request<{ employees: UserProfile[] }>('/api/admin/employees', {}, 'admin'),
+    createEmployee: (body: {
+      displayName: string;
+      email: string;
+      password?: string;
+      departmentSlug: string;
+      designation?: string;
+      role: Role;
+      seniorUid?: string | null;
+      allowedDepartments?: string[];
+      active?: boolean;
+    }) =>
+      request<{ employee: UserProfile }>('/api/admin/employees', { method: 'POST', body: JSON.stringify(body) }, 'admin'),
+    updateEmployee: (
+      uid: string,
+      body: {
+        displayName?: string;
+        departmentSlug?: string;
+        designation?: string;
+        role?: Role;
+        seniorUid?: string | null;
+        allowedDepartments?: string[];
+        active?: boolean;
+      }
+    ) =>
+      request<{ employee: UserProfile }>(`/api/admin/employees/${uid}`, { method: 'PUT', body: JSON.stringify(body) }, 'admin'),
+    departments: () => request<{ departments: DynamicDepartmentSummary[] }>('/api/admin/departments', {}, 'admin'),
+    createDepartment: (body: { name: string; code?: string; description?: string; customMenus?: string[] }) =>
+      request<{ department: DepartmentRecord }>('/api/admin/departments', { method: 'POST', body: JSON.stringify(body) }, 'admin'),
+    deleteDepartment: (slug: string) =>
+      request<{ ok: boolean; deletedSlug: string; reassignedCount?: number; fallbackSlug?: string }>(`/api/admin/departments/${encodeURIComponent(slug)}`, { method: 'DELETE' }, 'admin'),
+    deleteEmployee: (uid: string) =>
+      request<{ ok: boolean; deletedUid: string }>(`/api/admin/employees/${encodeURIComponent(uid)}`, { method: 'DELETE' }, 'admin'),
+    updatePortalAccess: (uid: string, portalAccess: PortalType[], isAdminAuthorized?: boolean) =>
+      request<{ user: UserProfile }>(
+        `/api/admin/employees/${uid}/portal-access`,
+        { method: 'PUT', body: JSON.stringify({ portalAccess, isAdminAuthorized }) },
+        'admin'
+      ),
+    audit: () => request<{ logs: AuditLog[] }>('/api/admin/audit', {}, 'admin'),
+  },
+
+  // Strict User Portal APIs
+  userPortal: {
+    me: () =>
+      request<{
+        portal: 'user';
+        user: UserProfile;
+        departmentSlug: string;
+        redirectPath: string;
+        departmentRecord: DepartmentRecord | null;
+        authorizedDepartments: string[];
+      }>('/api/user/me', {}, 'user'),
+    deptWorkspace: (slug: string) => request<DepartmentWorkspaceResponse>(`/api/user/dept/${encodeURIComponent(slug)}`, {}, 'user'),
+    dashboard: () => request<UserDashboardResponse>('/api/user/dashboard', {}, 'user'),
+    myTasks: () => request<{ tasks: TaskItem[] }>('/api/user/my-tasks', {}, 'user'),
+    updateMyTaskStatus: (id: string, status: TaskStatus) =>
+      request<{ task: TaskItem }>(`/api/user/my-tasks/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }, 'user'),
+    myProjects: () => request<{ projects: WorkflowItem[] }>('/api/user/my-projects', {}, 'user'),
+    myDepartment: () => request<UserDepartmentResponse>('/api/user/my-department', {}, 'user'),
+    notifications: () => request<{ notifications: UserNotification[] }>('/api/user/notifications', {}, 'user'),
+  },
+
+  // Shared domain endpoints (require valid portal bearer token; never fallback to admin)
+  me: (portal?: PortalType) => request<{ user: UserProfile }>('/api/auth/me', {}, portal),
+  users: (portal?: PortalType) => request<{ users: UserProfile[] }>('/api/users', {}, portal),
+  updatePermissions: (
+    targetUid: string,
+    permissions: Partial<ModulePermissionMap>,
+    jrPmCanAssignProduction?: boolean,
+    jrPmAssignableDepartments?: string[],
+    allowedSidebarKeys?: string[]
+  ) =>
+    request<{ user: UserProfile }>(`/api/permissions/${targetUid}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        permissions,
+        jrPmCanAssignProduction,
+        jrPmAssignableDepartments,
+        allowedSidebarKeys,
+      }),
+    }),
+  tasks: () => request<{ tasks: TaskItem[] }>('/api/tasks'),
+  tasksSync: () => request<TaskSyncResponse>('/api/tasks/sync'),
+  createTask: (body: { title: string; description: string; assigneeUid: string; priority: TaskPriority; dueDate: string; workflowId?: string | null }) =>
+    request<{ task: TaskItem }>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
+  updateTaskStatus: (id: string, status: TaskStatus) =>
+    request<{ task: TaskItem }>(`/api/tasks/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  completeTask: (id: string, comment?: string) =>
+    request<{ ok: boolean; duplicate: boolean; task: TaskItem; message: string }>(
+      `/api/tasks/${encodeURIComponent(id)}/complete`,
+      { method: 'POST', body: JSON.stringify({ comment }) }
+    ),
+  reviewTask: (id: string, decision: 'approve' | 'request_changes' | 'reject', comment?: string) =>
+    request<{ ok: boolean; task: TaskItem }>(
+      `/api/tasks/${encodeURIComponent(id)}/review`,
+      { method: 'POST', body: JSON.stringify({ decision, comment }) }
+    ),
+  notifications: {
+    list: (scope?: 'all') =>
+      request<{ notifications: NotificationRecord[]; unreadCount: number }>(
+        scope === 'all' ? '/api/notifications?scope=all' : '/api/notifications'
+      ),
+    markRead: (id: string) =>
+      request<{ notification: NotificationRecord }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
+        method: 'PATCH',
+      }),
+    markAllRead: () =>
+      request<{ ok: boolean; updated: number }>('/api/notifications/read-all', { method: 'POST' }),
+  },
+  workflows: () => request<{ workflows: WorkflowItem[] }>('/api/workflows'),
+  createWorkflow: (body: { title: string; description?: string; clientName: string; contentType: WorkflowItem['contentType']; platform: WorkflowItem['platform']; strategyNotes: string; dueDate: string }) =>
+    request<{ workflow: WorkflowItem }>('/api/workflows', { method: 'POST', body: JSON.stringify(body) }),
+  workflowAction: (id: string, body: Record<string, unknown>) =>
+    request<{ workflow: WorkflowItem }>(`/api/workflows/${id}/action`, { method: 'POST', body: JSON.stringify(body) }),
+  addAsset: (id: string, body: { kind: AssetVersion['kind']; fileName: string; url: string; note?: string }) =>
+    request<{ workflow: WorkflowItem; asset: AssetVersion }>(`/api/workflows/${id}/assets`, { method: 'POST', body: JSON.stringify(body) }),
+  analytics: () => request<AnalyticsResponse>('/api/analytics'),
+  employeeReports: (params: { period: EmployeeReportPeriod; date: string; departmentSlug?: string; uid?: string }) => {
+    const qs = new URLSearchParams({ period: params.period, date: params.date });
+    if (params.departmentSlug) qs.set('departmentSlug', params.departmentSlug);
+    if (params.uid) qs.set('uid', params.uid);
+    return request<EmployeeReportResponse>(`/api/reports/employees?${qs.toString()}`);
+  },
+  hrOverview: () => request<HrOverviewResponse>('/api/hr/overview'),
+  hr: {
+    departments: () => request<{ departments: DynamicDepartmentSummary[] }>('/api/hr/departments'),
+    employees: () => request<{ employees: UserProfile[] }>('/api/hr/employees'),
+    createEmployee: (body: {
+      displayName: string;
+      email: string;
+      password?: string;
+      departmentSlug: string;
+      designation?: string;
+      role: Role;
+      seniorUid?: string | null;
+      allowedDepartments?: string[];
+      active?: boolean;
+    }) => request<{ employee: UserProfile }>('/api/hr/employees', { method: 'POST', body: JSON.stringify(body) }),
+    updateEmployee: (
+      uid: string,
+      body: {
+        displayName?: string;
+        departmentSlug?: string;
+        designation?: string;
+        role?: Role;
+        seniorUid?: string | null;
+        allowedDepartments?: string[];
+        active?: boolean;
+      }
+    ) => request<{ employee: UserProfile }>(`/api/hr/employees/${uid}`, { method: 'PUT', body: JSON.stringify(body) }),
+    deleteEmployee: (uid: string) =>
+      request<{ ok: boolean; deletedUid: string }>(`/api/hr/employees/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
+  },
+  attendanceMe: () => request<{ today: AttendanceRecord; history: AttendanceRecord[] }>('/api/attendance/me'),
+  attendancePunch: (action: AttendanceAction) =>
+    request<{ today: AttendanceRecord }>('/api/attendance/punch', { method: 'POST', body: JSON.stringify({ action }) }),
+  attendanceOverview: (date?: string) =>
+    request<{ date: string; records: AttendanceRecord[] }>(
+      date ? `/api/attendance/overview?date=${encodeURIComponent(date)}` : '/api/attendance/overview'
+    ),
+  updateAttendance: (
+    uid: string,
+    date: string,
+    body: {
+      status: AttendanceRecord['status'];
+      inTime?: string | null;
+      outTime?: string | null;
+      loggedMinutes?: number;
+      autoCalc?: boolean;
+      note?: string | null;
+    }
+  ) =>
+    request<{ record: AttendanceRecord }>(`/api/attendance/${encodeURIComponent(uid)}/${encodeURIComponent(date)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  clients: () => request<{ clients: ClientRecord[] }>('/api/clients'),
+  createClient: (body: {
+    name: string;
+    city: string;
+    pointOfContact: string;
+    phone?: string;
+    email?: string;
+    industry?: string;
+    website?: string;
+    socialHandle?: string;
+    address?: string;
+    monthlyPackage?: string;
+    notes?: string;
+  }) => request<{ client: ClientRecord }>('/api/clients', { method: 'POST', body: JSON.stringify(body) }),
+  updateClient: (
+    id: string,
+    body: {
+      name?: string;
+      city?: string;
+      pointOfContact?: string;
+      phone?: string;
+      email?: string;
+      industry?: string;
+      website?: string;
+      socialHandle?: string;
+      address?: string;
+      monthlyPackage?: string;
+      notes?: string;
+    }
+  ) => request<{ client: ClientRecord }>(`/api/clients/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  restoreClient: (id: string) =>
+    request<{ client: ClientRecord }>(`/api/clients/${id}/restore`, { method: 'POST' }),
+  deleteClient: (id: string) =>
+    request<{ ok: boolean; deletedId: string }>(`/api/clients/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  chat: (threadId?: string) =>
+    request<{
+      chatEnabled: boolean;
+      canManageChat: boolean;
+      enabledMemberUids: string[];
+      groups: ChatGroup[];
+      messages: ChatMessage[];
+    }>(threadId ? `/api/chat?threadId=${encodeURIComponent(threadId)}` : '/api/chat'),
+  setChatMember: (uid: string, chatEnabled: boolean) =>
+    request<{ user: UserProfile }>(`/api/chat/members/${uid}`, {
+      method: 'PUT',
+      body: JSON.stringify({ chatEnabled }),
+    }),
+  createChatGroup: (body: { name: string; memberUids: string[] }) =>
+    request<{ group: ChatGroup }>('/api/chat/groups', { method: 'POST', body: JSON.stringify(body) }),
+  sendChatMessage: (body: { threadId: string; text: string }) =>
+    request<{ message: ChatMessage }>('/api/chat/messages', { method: 'POST', body: JSON.stringify(body) }),
+  hrRequests: {
+    me: () => request<{ requests: HrRequestRecord[] }>('/api/hr-requests/me'),
+    create: (body: {
+      type: HrRequestType;
+      date: string;
+      endDate?: string;
+      subType?: string;
+      requestedIn?: string;
+      requestedOut?: string;
+      hours?: number;
+      reason: string;
+    }) => request<{ request: HrRequestRecord }>('/api/hr-requests', { method: 'POST', body: JSON.stringify(body) }),
+    approvals: () => request<{ canApprove: boolean; requests: HrRequestRecord[] }>('/api/hr-requests/approvals'),
+    decide: (id: string, status: Exclude<HrRequestStatus, 'pending'>, reviewNote?: string) =>
+      request<{ request: HrRequestRecord }>(`/api/hr-requests/${id}/decision`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, reviewNote }),
+      }),
+  },
+};

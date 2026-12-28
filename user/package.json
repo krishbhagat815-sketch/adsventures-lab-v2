@@ -1,0 +1,12 @@
+{
+  "name": "adsventures-lab-v2-user",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone User / Employee Portal for AdsVentures Lab V2 (runs on http://localhost:5173)",
+  "scripts": {
+    "dev": "vite --config vite.config.ts",
+    "build": "vite build --config vite.config.ts",
+    "preview": "vite preview --config vite.config.ts --port 5173"
+  }
+}

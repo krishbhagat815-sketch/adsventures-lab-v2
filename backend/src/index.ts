@@ -1,0 +1,3346 @@
+import cors from 'cors';
+import crypto from 'crypto';
+import express from 'express';
+import { z } from 'zod';
+import {
+  ALL_MODULES,
+  AssetVersion,
+  AttendanceAction,
+  AttendanceRecord,
+  calcAttendanceBreakMinutes,
+  calcAttendanceDayStatus,
+  calcAttendanceLoggedMinutes,
+  ChatGroup,
+  ChatMessage,
+  ClientRecord,
+  Department,
+  DepartmentMenuItem,
+  DepartmentRecord,
+  EmployeeReportPeriod,
+  EmployeeReportResponse,
+  EmployeeReportRow,
+  HrRequestRecord,
+  ModulePermissionMap,
+  NotificationRecord,
+  NotificationType,
+  ROLE_META,
+  Role,
+  TaskHistoryEntry,
+  TaskItem,
+  TaskStatus,
+  TaskSyncResponse,
+  UserProfile,
+  WorkflowItem,
+} from '../../shared/types.js';
+import { ADMIN_PORTAL_URL, authAdmin, CORS_ORIGIN, DEMO_MODE, PORT, USER_PORTAL_URL } from './config.js';
+import {
+  canUserAccessDepartment,
+  defaultMenuItemsForDepartment,
+  departmentSlugToBaseDept,
+  resolveAuthorizedDepartments,
+  resolveUserDepartmentSlug,
+  slugifyDepartment,
+} from './departments.js';
+import { getActiveMailProviderName, isMailConfigured, sendPasswordRecoveryEmail } from './mailer.js';
+import { requireAdminPortal, requireAuth, requireUserPortal } from './middleware.js';
+import { closeMongo, initMongo } from './mongo.js';
+import { hashPassword, sanitizeUser, verifyPassword } from './password.js';
+import {
+  canAccessAdminPortal,
+  canAccessUserPortal,
+  issuePortalToken,
+  resolvePortalAccess,
+  revokePortalToken,
+} from './portal-auth.js';
+import {
+  canAssignTaskTo,
+  canManagePermissionsOf,
+  defaultPermissionsForRole,
+  hasModuleAccess,
+  validatePermissionUpdate,
+} from './rbac.js';
+import { store } from './store.js';
+import { applyWorkflowAction, WORKFLOW_STAGE_LABELS, WorkflowActionType } from './workflow.js';
+
+export const app = express();
+const allowedOrigins = CORS_ORIGIN === '*'
+  ? null
+  : CORS_ORIGIN.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
+app.use(
+  cors({
+    origin: (origin, cb) => {
+      if (!origin || !allowedOrigins) return cb(null, true);
+      const normalized = origin.replace(/\/+$/, '');
+      if (allowedOrigins.includes(normalized)) return cb(null, true);
+      return cb(new Error(`Origin ${origin} not allowed by CORS`));
+    },
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: '2mb' }));
+
+// Public health check
+app.get('/api/health', (_req, res) => {
+  const mode = store.getMode();
+  res.json({
+    ok: true,
+    service: 'adsventures-lab-v2-api',
+    mode,
+    database: mode === 'mongodb' ? store.getMongoDbName() : mode === 'firestore' ? 'firestore' : 'in-memory',
+    demoMode: DEMO_MODE,
+  });
+});
+
+// Public demo user roster (only exposed when DEMO_MODE=true for portal login testing)
+app.get('/api/demo/users', async (_req, res) => {
+  if (!DEMO_MODE) {
+    res.status(403).json({ error: 'Demo mode is disabled.' });
+    return;
+  }
+  const users = await store.listUsers();
+  res.json({
+    users: users.map((u) => ({
+      uid: u.uid,
+      displayName: u.displayName,
+      email: u.email,
+      role: u.role,
+      department: u.department,
+      departmentSlug: resolveUserDepartmentSlug(u),
+      designation: u.designation,
+      portalAccess: resolvePortalAccess(u),
+    })),
+  });
+});
+
+// Helper: Automatically mark employee attendance IN on successful login!
+async function autoMarkAttendanceIn(user: UserProfile): Promise<AttendanceRecord> {
+  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date().toISOString();
+  const existing = await store.getAttendance(user.uid, today);
+  if (existing && (existing.status === 'in' || existing.status === 'on_break')) {
+    return existing;
+  }
+  const rec: AttendanceRecord = existing || {
+    id: `${user.uid}_${today}`,
+    uid: user.uid,
+    displayName: user.displayName,
+    role: user.role,
+    department: user.department,
+    date: today,
+    status: 'not_marked',
+    inTime: null,
+    outTime: null,
+    loggedMinutes: 0,
+    punches: [],
+    updatedAt: now,
+  };
+  rec.status = 'in';
+  if (!rec.inTime) rec.inTime = now;
+  rec.outTime = null;
+  rec.manualLoggedOverride = false;
+  rec.punches.push({ action: 'in', timestamp: now });
+  rec.updatedAt = now;
+  const enriched = enrichAttendance(rec);
+  await store.saveAttendance(enriched);
+  return enriched;
+}
+
+// Helper: Resolve login user via Firebase ID token (prod) OR strictly verified Email + Password (DEMO_MODE)
+async function authenticatePortalCredentials(body: {
+  idToken?: string;
+  email?: string;
+  password?: string;
+}): Promise<{ ok: true; user: UserProfile } | { ok: false; status: number; error: string }> {
+  if (body.idToken && authAdmin) {
+    try {
+      const decoded = await authAdmin.verifyIdToken(body.idToken);
+      const user = await store.getUser(decoded.uid);
+      if (!user || !user.active) return { ok: false, status: 403, error: 'Account inactive or profile not found.' };
+      return { ok: true, user };
+    } catch {
+      return { ok: false, status: 401, error: 'Invalid Firebase ID token.' };
+    }
+  }
+
+  if (DEMO_MODE) {
+    if (!body.email || !body.password) {
+      return { ok: false, status: 401, error: 'Email and password are required to sign in.' };
+    }
+    const users = await store.listUsers();
+    const user = users.find((u) => u.email.toLowerCase() === body.email!.trim().toLowerCase());
+    if (!user || !verifyPassword(body.password, user.passwordHash)) {
+      return { ok: false, status: 401, error: 'Invalid email or password.' };
+    }
+    if (!user.active) return { ok: false, status: 403, error: 'Account is deactivated.' };
+    return { ok: true, user };
+  }
+
+  return { ok: false, status: 401, error: 'Valid Firebase authentication token is required.' };
+}
+
+// =========================================================================
+// SEPARATE PORTAL AUTHENTICATION ENDPOINTS (Admin Portal vs User Portal)
+// =========================================================================
+app.post('/api/auth/admin/login', async (req, res) => {
+  const schema = z.object({
+    idToken: z.string().optional(),
+    email: z.string().email().optional(),
+    password: z.string().min(1).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please enter a valid email and password.' });
+    return;
+  }
+  const authResult = await authenticatePortalCredentials(parsed.data);
+  if (!authResult.ok) {
+    res.status(authResult.status).json({ error: authResult.error });
+    return;
+  }
+  const { user } = authResult;
+
+  // STRICT ADMIN PORTAL VALIDATION: block employees, juniors, Sr. PM, HR, and clients
+  if (!canAccessAdminPortal(user)) {
+    await store.addAudit({
+      category: 'security',
+      actorUid: user.uid,
+      actorRole: user.role,
+      message: `ADMIN LOGIN BLOCKED (403): ${user.displayName} (${ROLE_META[user.role].short}) attempted Admin Portal sign-in.`,
+    });
+    res.status(403).json({
+      error: `Access denied: ${ROLE_META[user.role].label} accounts cannot sign in to the Admin Portal.`,
+    });
+    return;
+  }
+
+  const ONE_HOUR_MS = 60 * 60 * 1000;
+  const session = issuePortalToken(user, 'admin', ONE_HOUR_MS);
+  const attendance = await autoMarkAttendanceIn(user);
+
+  await store.addAudit({
+    category: 'security',
+    actorUid: user.uid,
+    actorRole: user.role,
+    message: `ADMIN LOGIN OK: ${user.displayName} signed in and was automatically marked IN.`,
+  });
+
+  res.json({
+    portal: 'admin',
+    token: session.token,
+    expiresAt: session.expiresAt,
+    attendance,
+    user: sanitizeUser({ ...user, portalAccess: resolvePortalAccess(user) }),
+  });
+});
+
+app.post('/api/auth/user/login', async (req, res) => {
+  const schema = z.object({
+    idToken: z.string().optional(),
+    email: z.string().email().optional(),
+    password: z.string().min(1).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please enter a valid email and password.' });
+    return;
+  }
+  const authResult = await authenticatePortalCredentials(parsed.data);
+  if (!authResult.ok) {
+    res.status(authResult.status).json({ error: authResult.error });
+    return;
+  }
+  const { user } = authResult;
+
+  // STRICT USER PORTAL VALIDATION: block Admin-only accounts unless explicitly granted 'user'
+  if (!canAccessUserPortal(user)) {
+    await store.addAudit({
+      category: 'security',
+      actorUid: user.uid,
+      actorRole: user.role,
+      message: `USER LOGIN BLOCKED (403): Admin-only account ${user.displayName} attempted User Portal sign-in.`,
+    });
+    res.status(403).json({
+      error: 'Access denied: Admin-only accounts cannot access the User Portal unless separately authorised.',
+    });
+    return;
+  }
+
+  const ONE_HOUR_MS = 60 * 60 * 1000;
+  const session = issuePortalToken(user, 'user', ONE_HOUR_MS);
+  const deptSlug = resolveUserDepartmentSlug(user);
+  const departmentRecord = await store.getDepartment(deptSlug);
+  const redirectPath = `/user/dept/${deptSlug}`;
+  const attendance = await autoMarkAttendanceIn(user);
+
+  await store.addAudit({
+    category: 'security',
+    actorUid: user.uid,
+    actorRole: user.role,
+    message: `USER LOGIN OK: ${user.displayName} (${ROLE_META[user.role].short}) auto-marked IN & redirected to ${redirectPath}.`,
+  });
+
+  res.json({
+    portal: 'user',
+    token: session.token,
+    expiresAt: session.expiresAt,
+    departmentSlug: deptSlug,
+    redirectPath,
+    departmentRecord,
+    authorizedDepartments: resolveAuthorizedDepartments(user),
+    attendance,
+    user: sanitizeUser({
+      ...user,
+      departmentSlug: deptSlug,
+      allowedDepartments: resolveAuthorizedDepartments(user),
+      portalAccess: resolvePortalAccess(user),
+    }),
+  });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith('Bearer ')) {
+    revokePortalToken(authHeader.slice(7).trim());
+  }
+  res.json({ ok: true });
+});
+
+// =========================================================================
+// FORGOT PASSWORD (Real Email Recovery Link — NEVER shown on screen!)
+// - Only emails present in DB receive a recovery email.
+// - Raw token is sent ONLY via email; DB stores only its SHA-256 hash.
+// - Clicking the email link opens /user/reset-password or /admin/reset-password.
+// =========================================================================
+const RECOVERY_TTL_MINUTES = 15;
+const hashResetToken = (rawToken: string) =>
+  crypto.createHash('sha256').update(rawToken).digest('hex');
+
+app.post('/api/auth/forgot-password', async (req, res) => {
+  const schema = z.object({
+    email: z.string().email(),
+    portal: z.enum(['admin', 'user']).default('user'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please enter a valid email address.' });
+    return;
+  }
+
+  const normalizedEmail = parsed.data.email.trim().toLowerCase();
+  const portal = parsed.data.portal;
+  const users = await store.listUsers();
+  const user = users.find((u) => u.email.toLowerCase() === normalizedEmail);
+
+  if (!user) {
+    res.status(404).json({
+      exists: false,
+      error:
+        portal === 'admin'
+          ? 'No Admin account found with this email address.'
+          : 'No account found with this email address.',
+    });
+    return;
+  }
+
+  if (portal === 'admin' && !canAccessAdminPortal(user)) {
+    res.status(403).json({
+      exists: true,
+      error: 'This email is not authorized for the Admin Portal. Use User Portal recovery instead.',
+    });
+    return;
+  }
+  if (portal === 'user' && !canAccessUserPortal(user)) {
+    res.status(403).json({
+      exists: true,
+      error: 'This Admin-only account must recover its password via the Admin Portal.',
+    });
+    return;
+  }
+
+  if (!isMailConfigured()) {
+    const provider = getActiveMailProviderName();
+    res.status(503).json({
+      exists: true,
+      error: `Email service (${provider}) is not configured yet. Set MAIL_PROVIDER and credentials in backend/.env (smtp, resend, brevo, or ethereal for local testing).`,
+    });
+    return;
+  }
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashResetToken(rawToken);
+  const baseUrl = portal === 'admin' ? ADMIN_PORTAL_URL : USER_PORTAL_URL;
+  const resetUrl = `${baseUrl}/${portal}/reset-password?token=${rawToken}`;
+
+  await store.savePasswordReset({
+    tokenHash,
+    uid: user.uid,
+    email: normalizedEmail,
+    portal,
+    expiresAt: Date.now() + RECOVERY_TTL_MINUTES * 60 * 1000,
+    used: false,
+    createdAt: new Date().toISOString(),
+  });
+
+  try {
+    await sendPasswordRecoveryEmail({
+      to: normalizedEmail,
+      displayName: user.displayName,
+      resetUrl,
+      portal,
+      expiresInMinutes: RECOVERY_TTL_MINUTES,
+    });
+  } catch (err) {
+    console.error('Failed to send recovery email:', err instanceof Error ? err.message : err);
+    res.status(502).json({
+      exists: true,
+      error: 'Unable to send recovery email right now. Please check your SMTP settings in backend/.env.',
+    });
+    return;
+  }
+
+  await store.addAudit({
+    category: 'security',
+    actorUid: user.uid,
+    actorRole: user.role,
+    message: `PASSWORD RECOVERY EMAIL sent to ${normalizedEmail} (${portal} portal).`,
+  });
+
+  // Security: NEVER return the recovery token, link, or code in the HTTP response!
+  res.json({
+    ok: true,
+    exists: true,
+    email: normalizedEmail,
+    expiresInMinutes: RECOVERY_TTL_MINUTES,
+    message: `Password recovery link has been sent to ${normalizedEmail}. Open your email inbox and click the link to change your password.`,
+  });
+});
+
+app.get('/api/auth/reset-password/verify', async (req, res) => {
+  const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  if (!token || token.length < 32) {
+    res.status(400).json({ valid: false, error: 'Invalid recovery link.' });
+    return;
+  }
+  const rec = await store.getPasswordReset(hashResetToken(token));
+  if (!rec) {
+    res.status(400).json({ valid: false, error: 'Invalid or unknown recovery link.' });
+    return;
+  }
+  if (rec.used) {
+    res.status(400).json({ valid: false, error: 'This recovery link has already been used.' });
+    return;
+  }
+  if (Date.now() > rec.expiresAt) {
+    res.status(400).json({ valid: false, error: 'This recovery link has expired. Please request a new one.' });
+    return;
+  }
+  res.json({ valid: true, email: rec.email, portal: rec.portal });
+});
+
+app.post('/api/auth/reset-password', async (req, res) => {
+  const schema = z.object({
+    token: z.string().min(32, 'Invalid recovery link.'),
+    newPassword: z.string().min(6, 'Password must be at least 6 characters.').max(120),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid reset request.' });
+    return;
+  }
+
+  const tokenHash = hashResetToken(parsed.data.token.trim());
+  const rec = await store.getPasswordReset(tokenHash);
+  if (!rec) {
+    res.status(400).json({ error: 'Invalid or unknown recovery link.' });
+    return;
+  }
+  if (rec.used) {
+    res.status(400).json({ error: 'This recovery link has already been used.' });
+    return;
+  }
+  if (Date.now() > rec.expiresAt) {
+    res.status(400).json({ error: 'This recovery link has expired. Please request a new one.' });
+    return;
+  }
+
+  const user = await store.getUser(rec.uid);
+  if (!user) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+
+  await store.updateUser(user.uid, {
+    passwordHash: hashPassword(parsed.data.newPassword),
+  });
+  await store.markPasswordResetUsed(tokenHash);
+
+  await store.addAudit({
+    category: 'security',
+    actorUid: user.uid,
+    actorRole: user.role,
+    message: `PASSWORD RESET OK: ${user.displayName} changed password via email recovery link (${rec.portal}).`,
+  });
+
+  res.json({
+    ok: true,
+    portal: rec.portal,
+    message: 'Password updated successfully! You can now log in with your new password.',
+  });
+});
+
+// =========================================================================
+// STRICT ADMIN PORTAL API (/api/admin/* — requires Admin Portal token + role)
+// =========================================================================
+const adminRouter = express.Router();
+adminRouter.use(requireAdminPortal);
+
+adminRouter.get('/me', (req, res) => {
+  res.json({ portal: 'admin', user: req.user, meta: ROLE_META[req.user!.role] });
+});
+
+adminRouter.get('/dashboard', async (_req, res) => {
+  const [users, tasks, workflows, clients, audits, settings] = await Promise.all([
+    store.listUsers(),
+    store.listTasks(),
+    store.listWorkflows(),
+    store.listClients(),
+    store.listAudit(),
+    store.getSettings(),
+  ]);
+  res.json({
+    portal: 'admin',
+    summary: {
+      totalEmployees: users.filter((u) => u.role !== 'client').length,
+      totalClients: clients.filter((c) => c.status === 'Active').length,
+      totalProjects: workflows.length,
+      openTasks: tasks.filter((t) => t.status !== 'completed').length,
+      pendingApprovals: workflows.filter((w) => w.stage === 'client_review' || w.stage === 'first_review' || w.stage === 'second_review').length,
+    },
+    settings,
+    recentAudits: audits.slice(0, 15),
+  });
+});
+
+adminRouter.get('/departments', async (_req, res) => {
+  const [depts, users, tasks] = await Promise.all([
+    store.listDepartments(),
+    store.listUsers(),
+    store.listTasks(),
+  ]);
+  const enriched = depts.map((d) => {
+    const members = users.filter((u) => resolveUserDepartmentSlug(u) === d.slug);
+    const memberIds = new Set(members.map((m) => m.uid));
+    const deptTasks = tasks.filter((t) => memberIds.has(t.assigneeUid));
+    return {
+      ...d,
+      members: members.length,
+      tasks: deptTasks.length,
+      open: deptTasks.filter((t) => t.status !== 'completed').length,
+    };
+  });
+  res.json({ departments: enriched });
+});
+
+adminRouter.post('/departments', async (req, res) => {
+  const schema = z.object({
+    name: z.string().min(2).max(80),
+    code: z.string().min(1).max(6).optional(),
+    description: z.string().max(300).default(''),
+    customMenus: z.array(z.string().min(2).max(50)).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid department payload.' });
+    return;
+  }
+  const slug = slugifyDepartment(parsed.data.name);
+  const existing = await store.getDepartment(slug);
+  if (existing) {
+    res.status(409).json({ error: `Department "${parsed.data.name}" already exists.` });
+    return;
+  }
+  const ts = new Date().toISOString();
+  const sections: DepartmentMenuItem['section'][] = ['tasks', 'projects', 'uploads', 'revisions', 'approved'];
+  const menuItems: DepartmentMenuItem[] = [
+    { key: 'dashboard', label: 'Dashboard', section: 'overview' },
+    ...(parsed.data.customMenus && parsed.data.customMenus.length > 0
+      ? parsed.data.customMenus.map((label, i) => ({
+          key: slugifyDepartment(label),
+          label: label.trim(),
+          section: sections[i % sections.length],
+        }))
+      : [
+          { key: 'tasks', label: `${parsed.data.name} Tasks`, section: 'tasks' as const },
+          { key: 'projects', label: 'Assigned Projects', section: 'projects' as const },
+          { key: 'uploads', label: 'Submissions', section: 'uploads' as const },
+          { key: 'revisions', label: 'Review & Revisions', section: 'revisions' as const },
+        ]),
+    { key: 'notifications', label: 'Notifications', section: 'notifications' },
+    { key: 'profile', label: 'My Profile', section: 'profile' },
+  ];
+  const dept: DepartmentRecord = {
+    slug,
+    code: (parsed.data.code || parsed.data.name.slice(0, 3)).toUpperCase(),
+    name: parsed.data.name.trim(),
+    description: parsed.data.description.trim(),
+    active: true,
+    isSystem: false,
+    menuItems,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await store.saveDepartment(dept);
+  await store.addAudit({
+    category: 'permission',
+    actorUid: req.user!.uid,
+    actorRole: req.user!.role,
+    message: `Admin created dynamic department "${dept.name}" (${dept.slug}).`,
+  });
+  res.status(201).json({ department: dept });
+});
+
+adminRouter.delete('/departments/:slug', async (req, res) => {
+  const slug = req.params.slug;
+  const existing = await store.getDepartment(slug);
+  if (!existing) {
+    res.status(404).json({ error: `Department "${slug}" not found.` });
+    return;
+  }
+
+  // Full Admin Access: Never block Admin from deleting a department!
+  // Safely reassign any assigned employees to a fallback department & preserve history.
+  const allDepts = await store.listDepartments();
+  const remaining = allDepts.filter((d) => d.slug !== slug);
+  const fallbackSlug =
+    remaining.find((d) => d.slug === 'project_management')?.slug ||
+    remaining[0]?.slug ||
+    'general';
+
+  const users = await store.listUsers();
+  let reassignedCount = 0;
+  for (const u of users) {
+    const primary = resolveUserDepartmentSlug(u);
+    const allowed = resolveAuthorizedDepartments(u);
+    const needsPrimaryMove = primary === slug;
+    const needsAllowedStrip = allowed.includes(slug);
+    if (!needsPrimaryMove && !needsAllowedStrip) continue;
+
+    const nextPrimary = needsPrimaryMove ? fallbackSlug : primary;
+    const nextAllowed = Array.from(
+      new Set([nextPrimary, ...allowed.filter((s) => s !== slug)])
+    );
+    const history = [...(u.previousDepartmentHistory || [])];
+    if (needsPrimaryMove) {
+      history.unshift({
+        fromSlug: slug,
+        toSlug: nextPrimary,
+        changedAt: new Date().toISOString(),
+        changedByUid: req.user!.uid,
+      });
+      reassignedCount += 1;
+    }
+    await store.updateUser(u.uid, {
+      departmentSlug: nextPrimary,
+      department: departmentSlugToBaseDept(nextPrimary),
+      allowedDepartments: nextAllowed,
+      previousDepartmentHistory: history,
+    });
+  }
+
+  await store.deleteDepartment(slug);
+  await store.addAudit({
+    category: 'security',
+    actorUid: req.user!.uid,
+    actorRole: req.user!.role,
+    message: `Admin force-deleted department "${existing.name}" (${slug}). Reassigned ${reassignedCount} employee(s) to "${fallbackSlug}".`,
+  });
+  res.json({ ok: true, deletedSlug: slug, reassignedCount, fallbackSlug });
+});
+
+adminRouter.get('/employees', async (_req, res) => {
+  const users = await store.listUsers();
+  res.json({
+    employees: users.map((u) =>
+      sanitizeUser({
+        ...u,
+        departmentSlug: resolveUserDepartmentSlug(u),
+        allowedDepartments: resolveAuthorizedDepartments(u),
+        portalAccess: resolvePortalAccess(u),
+      })
+    ),
+  });
+});
+
+adminRouter.post('/employees', async (req, res) => {
+  const schema = z.object({
+    displayName: z.string().min(2).max(120),
+    email: z.string().email(),
+    password: z.string().min(6).max(120).optional(),
+    departmentSlug: z.string().min(2).max(80),
+    designation: z.string().min(2).max(120).optional(),
+    role: z.enum([
+      'admin', 'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client',
+    ]),
+    seniorUid: z.string().nullable().optional(),
+    allowedDepartments: z.array(z.string()).optional(),
+    active: z.boolean().default(true),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid employee data.', details: parsed.error.flatten() });
+    return;
+  }
+  const existingUsers = await store.listUsers();
+  if (existingUsers.some((u) => u.email.toLowerCase() === parsed.data.email.toLowerCase())) {
+    res.status(409).json({ error: 'An account with this email already exists.' });
+    return;
+  }
+  const dept = await store.getDepartment(parsed.data.departmentSlug);
+  if (!dept && parsed.data.role !== 'client') {
+    res.status(400).json({ error: `Department "${parsed.data.departmentSlug}" does not exist.` });
+    return;
+  }
+
+  const ts = new Date().toISOString();
+  const role = parsed.data.role as Role;
+  const uid = `u_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+  const allowed = Array.from(new Set([parsed.data.departmentSlug, ...(parsed.data.allowedDepartments || [])]));
+  const newUser: UserProfile = {
+    uid,
+    displayName: parsed.data.displayName.trim(),
+    email: parsed.data.email.trim().toLowerCase(),
+    passwordHash: hashPassword(parsed.data.password || 'User@123'),
+    role,
+    department: departmentSlugToBaseDept(parsed.data.departmentSlug),
+    departmentSlug: parsed.data.departmentSlug,
+    designation: parsed.data.designation?.trim() || ROLE_META[role].label,
+    allowedDepartments: role !== 'admin' && role !== 'hr_manager' ? allowed.filter((s) => s !== 'hr') : allowed,
+    previousDepartmentHistory: [],
+    active: parsed.data.active,
+    chatEnabled: role === 'hr_manager' || role === 'admin',
+    portalAccess: role === 'admin' ? ['admin'] : ['user'],
+    isAdminAuthorized: role === 'admin',
+    seniorUid: parsed.data.seniorUid ?? null,
+    jrPmCanAssignProduction: false,
+    permissions: defaultPermissionsForRole(role),
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await store.createUser(newUser);
+  await store.addAudit({
+    category: 'permission',
+    actorUid: req.user!.uid,
+    actorRole: req.user!.role,
+    targetUid: newUser.uid,
+    message: `Admin created employee "${newUser.displayName}" → ${newUser.departmentSlug} (${ROLE_META[newUser.role].short}).`,
+  });
+  res.status(201).json({ employee: sanitizeUser(newUser) });
+});
+
+adminRouter.put('/employees/:uid', async (req, res) => {
+  const target = await store.getUser(req.params.uid);
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  const schema = z.object({
+    displayName: z.string().min(2).max(120).optional(),
+    departmentSlug: z.string().min(2).max(80).optional(),
+    designation: z.string().min(2).max(120).optional(),
+    role: z.enum([
+      'admin', 'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client',
+    ]).optional(),
+    seniorUid: z.string().nullable().optional(),
+    allowedDepartments: z.array(z.string()).optional(),
+    active: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid employee update payload.' });
+    return;
+  }
+
+  const prevSlug = resolveUserDepartmentSlug(target);
+  const nextSlug = parsed.data.departmentSlug || prevSlug;
+  const history = [...(target.previousDepartmentHistory || [])];
+  const deptChanged = nextSlug !== prevSlug;
+
+  if (deptChanged) {
+    const targetDept = await store.getDepartment(nextSlug);
+    if (!targetDept && parsed.data.role !== 'client') {
+      res.status(400).json({ error: `Department "${nextSlug}" does not exist.` });
+      return;
+    }
+    history.unshift({
+      fromSlug: prevSlug,
+      toSlug: nextSlug,
+      changedAt: new Date().toISOString(),
+      changedByUid: req.user!.uid,
+    });
+  }
+
+  const nextRole = (parsed.data.role as Role) || target.role;
+  // When Admin changes department, strip old department access UNLESS explicitly provided in allowedDepartments!
+  let nextAllowed = parsed.data.allowedDepartments
+    ? Array.from(new Set([nextSlug, ...parsed.data.allowedDepartments]))
+    : deptChanged
+      ? [nextSlug]
+      : resolveAuthorizedDepartments(target);
+  if (nextRole !== 'admin' && nextRole !== 'hr_manager') {
+    nextAllowed = nextAllowed.filter((s) => s !== 'hr');
+  }
+
+  const patch: Partial<UserProfile> = {
+    displayName: parsed.data.displayName?.trim() || target.displayName,
+    role: nextRole,
+    departmentSlug: nextSlug,
+    department: departmentSlugToBaseDept(nextSlug),
+    designation: parsed.data.designation?.trim() || target.designation,
+    allowedDepartments: nextAllowed,
+    previousDepartmentHistory: history,
+    seniorUid: parsed.data.seniorUid !== undefined ? parsed.data.seniorUid : target.seniorUid,
+    active: parsed.data.active !== undefined ? parsed.data.active : target.active,
+  };
+  if (parsed.data.role && parsed.data.role !== target.role) {
+    patch.permissions = defaultPermissionsForRole(nextRole);
+  }
+
+  const updated = await store.updateUser(target.uid, patch);
+  await store.addAudit({
+    category: 'security',
+    actorUid: req.user!.uid,
+    actorRole: req.user!.role,
+    targetUid: target.uid,
+    message: deptChanged
+      ? `DEPARTMENT REASSIGNED: ${target.displayName} moved ${prevSlug} → ${nextSlug} (old dept access revoked; history preserved).`
+      : `Admin updated employee "${target.displayName}".`,
+  });
+  res.json({ employee: sanitizeUser(updated!) });
+});
+
+adminRouter.delete('/employees/:uid', async (req, res) => {
+  const targetUid = req.params.uid;
+  if (targetUid === req.user!.uid) {
+    res.status(400).json({ error: 'You cannot delete your own active Admin account.' });
+    return;
+  }
+  const target = await store.getUser(targetUid);
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  await store.deleteUser(targetUid);
+  await store.addAudit({
+    category: 'security',
+    actorUid: req.user!.uid,
+    actorRole: req.user!.role,
+    targetUid,
+    message: `Admin deleted employee "${target.displayName}" (${target.email}). Historical records preserved.`,
+  });
+  res.json({ ok: true, deletedUid: targetUid });
+});
+
+adminRouter.put('/employees/:uid/portal-access', async (req, res) => {
+  const target = await store.getUser(req.params.uid);
+  if (!target) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+  const schema = z.object({
+    portalAccess: z.array(z.enum(['admin', 'user'])).min(1),
+    isAdminAuthorized: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid portal access payload.' });
+    return;
+  }
+  const updated = await store.updateUser(target.uid, {
+    portalAccess: Array.from(new Set(parsed.data.portalAccess)),
+    isAdminAuthorized: parsed.data.isAdminAuthorized ?? (target.role === 'admin' || parsed.data.portalAccess.includes('admin')),
+  });
+  await store.addAudit({
+    category: 'permission',
+    actorUid: req.user!.uid,
+    actorRole: req.user!.role,
+    targetUid: target.uid,
+    message: `Updated portal access for ${target.displayName} → [${parsed.data.portalAccess.join(', ')}]`,
+  });
+  res.json({ user: updated });
+});
+
+adminRouter.get('/clients', async (_req, res) => {
+  res.json({ clients: await store.listClients() });
+});
+
+adminRouter.get('/projects', async (_req, res) => {
+  res.json({ projects: await store.listWorkflows() });
+});
+
+adminRouter.get('/tasks', async (_req, res) => {
+  res.json({ tasks: await store.listTasks() });
+});
+
+adminRouter.get('/settings', async (_req, res) => {
+  res.json({ settings: await store.getSettings() });
+});
+
+adminRouter.put('/settings', async (req, res) => {
+  const schema = z.object({
+    agencyName: z.string().min(2).max(100).optional(),
+    sessionTtlHours: z.number().int().min(1).max(1).optional(),
+    strictPortalSeparation: z.boolean().optional(),
+    enforceHrFirewall: z.boolean().optional(),
+    requireClientApprovalBeforePublish: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid settings payload.' });
+    return;
+  }
+  const current = await store.getSettings();
+  const next = {
+    ...current,
+    ...parsed.data,
+    updatedAt: new Date().toISOString(),
+    updatedByUid: req.user!.uid,
+  };
+  await store.saveSettings(next);
+  await store.addAudit({
+    category: 'security',
+    actorUid: req.user!.uid,
+    actorRole: req.user!.role,
+    message: 'Admin updated global system & security settings.',
+  });
+  res.json({ settings: next });
+});
+
+adminRouter.get('/audit', async (_req, res) => {
+  res.json({ logs: await store.listAudit() });
+});
+
+app.use('/api/admin', adminRouter);
+
+// =========================================================================
+// STRICT USER PORTAL API (/api/user/* — requires User Portal token)
+// =========================================================================
+const userRouter = express.Router();
+userRouter.use(requireUserPortal);
+
+userRouter.get('/me', async (req, res) => {
+  const actor = req.user!;
+  const deptSlug = resolveUserDepartmentSlug(actor);
+  const departmentRecord = await store.getDepartment(deptSlug);
+  const authorized = resolveAuthorizedDepartments(actor);
+  res.json({
+    portal: 'user',
+    user: sanitizeUser({ ...actor, departmentSlug: deptSlug, allowedDepartments: authorized }),
+    meta: ROLE_META[actor.role],
+    departmentSlug: deptSlug,
+    redirectPath: `/user/dept/${deptSlug}`,
+    departmentRecord,
+    authorizedDepartments: authorized,
+  });
+});
+
+// STRICT DYNAMIC DEPARTMENT WORKSPACE ENDPOINT
+// Never trusts frontend department param — validates live DB assignment on every request!
+userRouter.get('/dept/:slug', async (req, res) => {
+  const actor = req.user!;
+  const slug = req.params.slug;
+
+  if (!canUserAccessDepartment(actor, slug)) {
+    const ownSlug = resolveUserDepartmentSlug(actor);
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      message: `CROSS-DEPT BLOCKED (403): ${actor.displayName} (${ownSlug}) tried to access /user/dept/${slug}.`,
+    });
+    res.status(403).json({
+      error: `Access denied: You are assigned to "${ownSlug}" and cannot access "${slug}".`,
+      ownDepartmentSlug: ownSlug,
+      redirectPath: `/user/dept/${ownSlug}`,
+    });
+    return;
+  }
+
+  const [dept, allUsers, allTasks, allWorkflows, attendance] = await Promise.all([
+    store.getDepartment(slug),
+    store.listUsers(),
+    store.listTasks(),
+    slug === 'hr' ? Promise.resolve([]) : store.listWorkflows(),
+    store.getAttendance(actor.uid, todayDateKey()),
+  ]);
+
+  if (!dept) {
+    res.status(404).json({ error: `Department "${slug}" not found.` });
+    return;
+  }
+
+  const members = allUsers.filter((u) => resolveUserDepartmentSlug(u) === slug);
+  const memberIds = new Set(members.map((m) => m.uid));
+  const tasks = allTasks.filter((t) =>
+    slug === 'hr'
+      ? t.department === 'hr'
+      : t.department !== 'hr' && (memberIds.has(t.assigneeUid) || t.assigneeUid === actor.uid || t.assignedByUid === actor.uid)
+  );
+  const projects = slug === 'hr' ? [] : allWorkflows;
+  const uploads = projects.flatMap((p) => p.assets.map((a) => ({ ...a, projectTitle: p.title, clientName: p.clientName })));
+  const revisions = projects.filter((p) => p.revisionCount > 0 || p.stage === 'first_review' || p.stage === 'second_review' || p.stage === 'creative_production');
+  const approved = projects.filter((p) => p.internalApproved || p.clientApproved || p.stage === 'published' || p.stage === 'reported');
+  const rawFootage = uploads.filter((a) => a.kind === 'raw_footage');
+  const todayStr = todayDateKey();
+
+  res.json({
+    department: dept,
+    ownDepartmentSlug: resolveUserDepartmentSlug(actor),
+    authorizedDepartments: resolveAuthorizedDepartments(actor),
+    attendanceStatus: attendance?.status || 'not_marked',
+    stats: {
+      tasksOpen: tasks.filter((t) => t.status !== 'completed').length,
+      tasksCompleted: tasks.filter((t) => t.status === 'completed').length,
+      overdue: tasks.filter((t) => t.status !== 'completed' && t.dueDate < todayStr).length,
+      projectsCount: projects.length,
+      uploadsCount: uploads.length,
+      revisionsCount: revisions.length,
+      approvedCount: approved.length,
+      rawFootageCount: rawFootage.length,
+    },
+    members: members.map((m) => ({
+      uid: m.uid,
+      displayName: m.displayName,
+      role: m.role,
+      designation: m.designation,
+      active: m.active,
+    })),
+    tasks,
+    projects,
+    uploads,
+    revisions,
+    approved,
+    rawFootage,
+  });
+});
+
+userRouter.get('/dashboard', async (req, res) => {
+  const actor = req.user!;
+  const [allTasks, allWorkflows, attendance] = await Promise.all([
+    store.listTasks(),
+    actor.role === 'hr_manager' ? Promise.resolve([]) : store.listWorkflows(),
+    store.getAttendance(actor.uid, todayDateKey()),
+  ]);
+
+  const myTasks = allTasks.filter((t) =>
+    actor.role === 'hr_manager'
+      ? t.department === 'hr'
+      : t.department !== 'hr' && (t.assigneeUid === actor.uid || t.assignedByUid === actor.uid || actor.role === 'sr_pm' || actor.role === 'jr_pm')
+  );
+  const myProjects = actor.role === 'client'
+    ? allWorkflows.filter((w) => w.clientUid === actor.uid)
+    : allWorkflows;
+
+  const todayStr = todayDateKey();
+  res.json({
+    portal: 'user',
+    stats: {
+      assignedTasks: myTasks.filter((t) => t.status !== 'completed').length,
+      completedTasks: myTasks.filter((t) => t.status === 'completed').length,
+      overdueTasks: myTasks.filter((t) => t.status !== 'completed' && t.dueDate < todayStr).length,
+      activeProjects: myProjects.filter((w) => w.stage !== 'reported').length,
+      pendingReviews: myProjects.filter((w) => w.currentOwnerRole === actor.role).length,
+    },
+    attendanceStatus: attendance?.status || 'not_marked',
+    upcomingTasks: myTasks.filter((t) => t.status !== 'completed').slice(0, 6),
+    recentProjects: myProjects.slice(0, 4),
+  });
+});
+
+userRouter.get('/my-tasks', async (req, res) => {
+  const actor = req.user!;
+  const all = await store.listTasks();
+  const tasks = actor.role === 'client'
+    ? []
+    : actor.role === 'hr_manager'
+      ? all.filter((t) => t.department === 'hr')
+      : all.filter((t) => t.department !== 'hr' && (t.assigneeUid === actor.uid || t.assignedByUid === actor.uid || actor.role === 'sr_pm' || actor.role === 'jr_pm'));
+  res.json({ tasks });
+});
+
+userRouter.patch('/my-tasks/:id/status', async (req, res) => {
+  const actor = req.user!;
+  const task = await store.getTask(req.params.id);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && actor.role !== 'hr_manager') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  if (task.assigneeUid !== actor.uid && task.assignedByUid !== actor.uid && actor.role !== 'sr_pm') {
+    res.status(403).json({ error: 'You can only update your own assigned tasks.' });
+    return;
+  }
+  const schema = z.object({
+    status: z.enum(['new', 'assigned', 'in_progress', 'under_review', 'revision_required', 'approved', 'completed']),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid status.' });
+    return;
+  }
+  task.status = parsed.data.status;
+  task.updatedAt = new Date().toISOString();
+  await store.saveTask(task);
+  res.json({ task });
+});
+
+userRouter.get('/my-projects', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role === 'hr_manager') {
+    res.json({ projects: [] });
+    return;
+  }
+  const all = await store.listWorkflows();
+  const projects = actor.role === 'client' ? all.filter((w) => w.clientUid === actor.uid) : all;
+  res.json({ projects });
+});
+
+userRouter.get('/my-department', async (req, res) => {
+  const actor = req.user!;
+  const [users, allTasks] = await Promise.all([store.listUsers(), store.listTasks()]);
+  const peers = actor.role === 'client'
+    ? []
+    : users
+        .filter((u) => u.department === actor.department)
+        .map((u) => ({ uid: u.uid, displayName: u.displayName, role: u.role, active: u.active }));
+  const deptTasks = actor.role === 'client'
+    ? []
+    : allTasks.filter((t) => t.department === actor.department);
+  res.json({
+    department: actor.department,
+    departmentLabel: ROLE_META[actor.role].departmentLabel,
+    members: peers,
+    openTasksCount: deptTasks.filter((t) => t.status !== 'completed').length,
+    completedTasksCount: deptTasks.filter((t) => t.status === 'completed').length,
+  });
+});
+
+userRouter.get('/profile', (req, res) => {
+  res.json({ user: req.user, meta: ROLE_META[req.user!.role] });
+});
+
+userRouter.get('/notifications', async (req, res) => {
+  const actor = req.user!;
+  const [tasks, workflows] = await Promise.all([
+    store.listTasks(),
+    actor.role === 'hr_manager' ? Promise.resolve([]) : store.listWorkflows(),
+  ]);
+  const notes: { id: string; kind: 'task' | 'approval' | 'system'; title: string; message: string; timestamp: string }[] = [];
+  for (const t of tasks) {
+    if (t.assigneeUid === actor.uid && t.status !== 'completed') {
+      notes.push({
+        id: `nt_${t.id}`,
+        kind: 'task',
+        title: `Assigned: ${t.title}`,
+        message: `Due ${t.dueDate} · Status: ${t.status.replace(/_/g, ' ')}`,
+        timestamp: t.updatedAt,
+      });
+    }
+  }
+  for (const w of workflows) {
+    if (w.currentOwnerRole === actor.role && w.stage !== 'reported') {
+      notes.push({
+        id: `nw_${w.id}`,
+        kind: 'approval',
+        title: `Action needed: ${w.title}`,
+        message: `Stage: ${WORKFLOW_STAGE_LABELS[w.stage]} · Client: ${w.clientName}`,
+        timestamp: w.updatedAt,
+      });
+    }
+  }
+  res.json({ notifications: notes });
+});
+
+app.use('/api/user', userRouter);
+
+// Authenticated shared operational routes (valid bearer token required; NO silent admin fallback)
+app.use('/api', requireAuth);
+
+// Current user + directory
+app.get('/api/auth/me', (req, res) => {
+  res.json({ user: req.user, meta: ROLE_META[req.user!.role] });
+});
+
+app.get('/api/users', async (req, res) => {
+  const actor = req.user!;
+  const all = await store.listUsers();
+  if (actor.role === 'client') {
+    res.json({ users: all.filter((u) => u.uid === actor.uid) });
+    return;
+  }
+  res.json({ users: all });
+});
+
+// Manager-Controlled 8-Level Access Permissions (Diagram 3)
+app.put('/api/permissions/:targetUid', async (req, res) => {
+  const actor = req.user!;
+  const target = await store.getUser(req.params.targetUid);
+  if (!target) {
+    res.status(404).json({ error: 'Target user not found.' });
+    return;
+  }
+
+  const schema = z.object({
+    permissions: z.record(z.number().int().min(0).max(7)).optional().default({}),
+    jrPmCanAssignProduction: z.boolean().optional(),
+    jrPmAssignableDepartments: z.array(z.string()).optional(),
+    allowedSidebarKeys: z.array(z.string()).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid permissions payload.', details: parsed.error.flatten() });
+    return;
+  }
+
+  const check = validatePermissionUpdate(actor, target, parsed.data.permissions as Partial<ModulePermissionMap>);
+  if (!check.ok) {
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      targetUid: target.uid,
+      message: `BLOCKED permission change on ${ROLE_META[target.role].short}: ${check.error}`,
+    });
+    res.status(403).json({ error: check.error });
+    return;
+  }
+
+  const nextPerms: ModulePermissionMap = { ...target.permissions };
+  for (const [k, v] of Object.entries(parsed.data.permissions)) {
+    nextPerms[k as keyof ModulePermissionMap] = v as ModulePermissionMap[keyof ModulePermissionMap];
+  }
+
+  const patch: Partial<typeof target> = { permissions: nextPerms };
+  if (target.role === 'jr_pm') {
+    if (Array.isArray(parsed.data.jrPmAssignableDepartments)) {
+      if (!canManagePermissionsOf(actor, target)) {
+        res.status(403).json({ error: 'Only Sr. PM or Admin can configure Jr. PM department task assignment.' });
+        return;
+      }
+      // HR is ALWAYS excluded from Jr. PM task assignment!
+      const cleaned = Array.from(new Set(parsed.data.jrPmAssignableDepartments.filter((s) => s !== 'hr')));
+      patch.jrPmAssignableDepartments = cleaned;
+      patch.jrPmCanAssignProduction = cleaned.length > 0;
+      if (cleaned.length > 0 && nextPerms.tasks < 4) nextPerms.tasks = 4;
+    } else if (typeof parsed.data.jrPmCanAssignProduction === 'boolean') {
+      if (!canManagePermissionsOf(actor, target)) {
+        res.status(403).json({ error: 'Only Sr. PM or Admin can toggle Jr. PM task assignment.' });
+        return;
+      }
+      patch.jrPmCanAssignProduction = parsed.data.jrPmCanAssignProduction;
+      if (parsed.data.jrPmCanAssignProduction && nextPerms.tasks < 4) nextPerms.tasks = 4;
+    }
+  }
+
+  if (Array.isArray(parsed.data.allowedSidebarKeys)) {
+    const cleanedKeys = Array.from(
+      new Set(
+        parsed.data.allowedSidebarKeys
+          .map((k) => k.trim())
+          .filter(Boolean)
+          .filter((k) => {
+            if (target.role !== 'hr_manager' && actor.role !== 'admin') {
+              return k !== 'hr_employees' && k !== 'hr_attendance_sheet';
+            }
+            return true;
+          })
+      )
+    );
+    patch.allowedSidebarKeys = cleanedKeys;
+  }
+
+  const updated = await store.updateUser(target.uid, patch);
+  await store.addAudit({
+    category: 'permission',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: target.uid,
+    message: `Updated permissions for ${target.displayName} (${ROLE_META[target.role].short}).`,
+  });
+  res.json({ user: sanitizeUser(updated!) });
+});
+
+// Tasks (Diagram 4 — Sr. PM all non-HR, Jr. PM conditional, every Sr. -> Jr., HR isolated)
+app.get('/api/tasks', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role === 'client') {
+    res.json({ tasks: [] });
+    return;
+  }
+  const all = await store.listTasks();
+  if (actor.role === 'admin') {
+    res.json({ tasks: all });
+    return;
+  }
+  if (actor.role === 'hr_manager') {
+    res.json({ tasks: all.filter((t) => t.department === 'hr') });
+    return;
+  }
+  // All non-HR roles strictly excluded from HR tasks
+  res.json({ tasks: all.filter((t) => t.department !== 'hr') });
+});
+
+// Single-source-of-truth automatic task synchronisation buckets (zero duplicate records!)
+app.get('/api/tasks/sync', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role === 'client') {
+    const empty: TaskSyncResponse = {
+      uid: actor.uid,
+      role: actor.role,
+      isManagerView: false,
+      employee: { myAssigned: [], myPending: [], submitted: [], revisionRequired: [], completed: [] },
+      manager: { assignedByMe: [], pendingReviews: [], approved: [], revisionRequests: [], rejected: [] },
+      syncedAt: new Date().toISOString(),
+    };
+    res.json(empty);
+    return;
+  }
+
+  const allRaw = await store.listTasks();
+  const visible =
+    actor.role === 'admin'
+      ? allRaw
+      : actor.role === 'hr_manager'
+        ? allRaw.filter((t) => t.department === 'hr')
+        : allRaw.filter((t) => t.department !== 'hr');
+
+  const sortRecent = (list: TaskItem[]) =>
+    list.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  // Employee buckets — strictly tasks assigned TO this exact user
+  const myTasks = visible.filter((t) => t.assigneeUid === actor.uid);
+  const employee = {
+    myAssigned: sortRecent(myTasks.filter((t) => t.status !== 'rejected')),
+    myPending: sortRecent(
+      myTasks.filter((t) => ['new', 'assigned', 'in_progress', 'revision_required'].includes(t.status))
+    ),
+    submitted: sortRecent(
+      myTasks.filter((t) => ['completed_pending_review', 'under_review'].includes(t.status))
+    ),
+    revisionRequired: sortRecent(myTasks.filter((t) => t.status === 'revision_required')),
+    completed: sortRecent(myTasks.filter((t) => ['approved', 'completed'].includes(t.status))),
+  };
+
+  // Manager / PM buckets:
+  // - Admin sees all tasks
+  // - BOTH Sr. PM & Jr. PM see ALL submitted (completed_pending_review / under_review) non-HR tasks!
+  // - Other seniors see tasks they assigned
+  const isPmRole = actor.role === 'sr_pm' || actor.role === 'jr_pm';
+  const mgrTasks = actor.role === 'admin' ? visible : visible.filter((t) => t.assignedByUid === actor.uid);
+  const reviewedOrAssigned =
+    actor.role === 'admin'
+      ? visible
+      : isPmRole
+        ? visible.filter((t) => t.assignedByUid === actor.uid || t.reviewedByUid === actor.uid)
+        : mgrTasks;
+  const pendingReviewSource = actor.role === 'admin' || isPmRole ? visible : mgrTasks;
+  const manager = {
+    assignedByMe: sortRecent(mgrTasks),
+    pendingReviews: sortRecent(
+      pendingReviewSource.filter((t) => ['completed_pending_review', 'under_review'].includes(t.status))
+    ),
+    approved: sortRecent(reviewedOrAssigned.filter((t) => ['approved', 'completed'].includes(t.status))),
+    revisionRequests: sortRecent(reviewedOrAssigned.filter((t) => t.status === 'revision_required')),
+    rejected: sortRecent(reviewedOrAssigned.filter((t) => t.status === 'rejected')),
+  };
+
+  const isManagerView =
+    actor.role === 'admin' ||
+    actor.role === 'sr_pm' ||
+    actor.role === 'jr_pm' ||
+    ROLE_META[actor.role].isSenior ||
+    manager.assignedByMe.length > 0;
+
+  const payload: TaskSyncResponse = {
+    uid: actor.uid,
+    role: actor.role,
+    isManagerView,
+    employee,
+    manager,
+    syncedAt: new Date().toISOString(),
+  };
+  res.json(payload);
+});
+
+// Helper: Create deduped, persisted Notification (never duplicates on rapid clicks!)
+async function createNotificationSafe(input: {
+  recipientUid: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  taskId?: string | null;
+  taskTitle?: string | null;
+  departmentSlug?: string | null;
+  assignedByUid?: string | null;
+  assignedByName?: string | null;
+  completedByUid?: string | null;
+  completedByName?: string | null;
+  taskStatus?: TaskStatus | null;
+  dedupeKey?: string | null;
+}): Promise<NotificationRecord> {
+  if (input.dedupeKey) {
+    const existing = await store.findNotificationByDedupeKey(input.recipientUid, input.dedupeKey);
+    if (existing) return existing;
+  }
+  const rec: NotificationRecord = {
+    id: `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    recipientUid: input.recipientUid,
+    type: input.type,
+    title: input.title,
+    message: input.message,
+    taskId: input.taskId ?? null,
+    taskTitle: input.taskTitle ?? null,
+    departmentSlug: input.departmentSlug ?? null,
+    assignedByUid: input.assignedByUid ?? null,
+    assignedByName: input.assignedByName ?? null,
+    completedByUid: input.completedByUid ?? null,
+    completedByName: input.completedByName ?? null,
+    taskStatus: input.taskStatus ?? null,
+    dedupeKey: input.dedupeKey ?? null,
+    read: false,
+    readAt: null,
+    createdAt: new Date().toISOString(),
+  };
+  await store.saveNotification(rec);
+  return rec;
+}
+
+function appendTaskHistory(
+  task: TaskItem,
+  actor: UserProfile,
+  action: string,
+  status: TaskStatus,
+  comment?: string
+) {
+  const entry: TaskHistoryEntry = {
+    id: `th_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    action,
+    actorUid: actor.uid,
+    actorName: actor.displayName,
+    actorRole: actor.role,
+    status,
+    comment,
+    timestamp: new Date().toISOString(),
+  };
+  task.history = [...(task.history || []), entry];
+}
+
+app.get('/api/notifications', async (req, res) => {
+  const actor = req.user!;
+  const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+
+  // Auto-generate approaching deadline notifications for the user's own open tasks (deduped daily)
+  if (actor.role !== 'client') {
+    const allTasks = await store.listTasks();
+    const myDueSoon = allTasks.filter(
+      (t) =>
+        t.assigneeUid === actor.uid &&
+        ['new', 'assigned', 'in_progress', 'revision_required'].includes(t.status) &&
+        (t.dueDate === today || t.dueDate === tomorrow)
+    );
+    for (const t of myDueSoon) {
+      await createNotificationSafe({
+        recipientUid: actor.uid,
+        type: 'deadline_approaching',
+        title: 'Deadline Approaching',
+        message: `Task "${t.title}" is due ${t.dueDate === today ? 'today' : 'tomorrow'} (${t.dueDate}).`,
+        taskId: t.id,
+        taskTitle: t.title,
+        departmentSlug: t.assigneeDepartmentSlug || t.department,
+        assignedByUid: t.assignedByUid,
+        assignedByName: t.assignedByName,
+        taskStatus: t.status,
+        dedupeKey: `deadline:${t.id}:${today}`,
+      });
+    }
+  }
+
+  const scopeAll = req.query.scope === 'all' && actor.role === 'admin';
+  const notifications = scopeAll
+    ? await store.listAllNotifications()
+    : await store.listNotificationsForUser(actor.uid);
+  const unreadCount = notifications.filter((n) => !n.read).length;
+  res.json({ notifications, unreadCount });
+});
+
+app.patch('/api/notifications/:id/read', async (req, res) => {
+  const actor = req.user!;
+  const id = String(req.params.id);
+  const existing = await store.getNotification(id);
+  if (!existing) {
+    res.status(404).json({ error: 'Notification not found.' });
+    return;
+  }
+  if (existing.recipientUid !== actor.uid && actor.role !== 'admin') {
+    res.status(403).json({ error: 'You cannot modify another user\'s notification.' });
+    return;
+  }
+  if (!existing.read) {
+    existing.read = true;
+    existing.readAt = new Date().toISOString();
+    await store.saveNotification(existing);
+  }
+  res.json({ notification: existing });
+});
+
+app.post('/api/notifications/read-all', async (req, res) => {
+  const actor = req.user!;
+  const updated = await store.markAllNotificationsRead(actor.uid);
+  res.json({ ok: true, updated });
+});
+
+app.post('/api/tasks', async (req, res) => {
+  const actor = req.user!;
+  const schema = z.object({
+    title: z.string().min(2).max(160),
+    description: z.string().max(1000).default(''),
+    assigneeUid: z.string().min(1),
+    priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
+    dueDate: z.string().min(4),
+    workflowId: z.string().nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid task data.', details: parsed.error.flatten() });
+    return;
+  }
+
+  const target = await store.getUser(parsed.data.assigneeUid);
+  if (!target) {
+    res.status(404).json({ error: 'Assignee not found.' });
+    return;
+  }
+
+  const authz = canAssignTaskTo(actor, target);
+  if (!authz.ok) {
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      targetUid: target.uid,
+      message: `BLOCKED task assignment to ${ROLE_META[target.role].short}: ${authz.reason}`,
+    });
+    res.status(403).json({ error: authz.reason });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const targetDeptSlug = resolveUserDepartmentSlug(target);
+  const task: TaskItem = {
+    id: `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: parsed.data.title,
+    description: parsed.data.description,
+    department: target.department as Department,
+    assignedByUid: actor.uid,
+    assignedByName: actor.displayName,
+    assignedByRole: actor.role,
+    assigneeUid: target.uid,
+    assigneeName: target.displayName,
+    assigneeDepartmentSlug: targetDeptSlug,
+    assigneeRole: target.role,
+    priority: parsed.data.priority,
+    status: 'assigned',
+    dueDate: parsed.data.dueDate,
+    workflowId: parsed.data.workflowId ?? null,
+    attachments: [],
+    revisionCount: 0,
+    submissionCount: 0,
+    history: [
+      {
+        id: `th_${Date.now()}`,
+        action: `Assigned to ${target.displayName} (${ROLE_META[target.role].short})`,
+        actorUid: actor.uid,
+        actorName: actor.displayName,
+        actorRole: actor.role,
+        status: 'assigned',
+        timestamp: now,
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await store.saveTask(task);
+
+  // Automatic real notification to the assigned employee
+  if (target.uid !== actor.uid) {
+    await createNotificationSafe({
+      recipientUid: target.uid,
+      type: 'task_assigned',
+      title: 'New Task Assigned',
+      message: `${actor.displayName} (${ROLE_META[actor.role].short}) assigned you a new task: "${task.title}" (Due: ${task.dueDate}).`,
+      taskId: task.id,
+      taskTitle: task.title,
+      departmentSlug: targetDeptSlug,
+      assignedByUid: actor.uid,
+      assignedByName: actor.displayName,
+      taskStatus: 'assigned',
+      dedupeKey: `task_assigned:${task.id}:${target.uid}`,
+    });
+  }
+
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: target.uid,
+    message: `Assigned task "${task.title}" to ${target.displayName} (${ROLE_META[target.role].short}).`,
+  });
+  res.status(201).json({ task });
+});
+
+// Employee MARK AS COMPLETE -> Completed - Pending Review + auto-notify EXACT assigning Project Manager!
+app.post('/api/tasks/:id/complete', async (req, res) => {
+  const actor = req.user!;
+  const taskId = String(req.params.id);
+  const task = await store.getTask(taskId);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  if (task.assigneeUid !== actor.uid && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only the assigned employee (or Admin) can mark this task as complete.' });
+    return;
+  }
+
+  // Prevent duplicate notifications when button is clicked multiple times
+  if (task.status === 'completed_pending_review') {
+    res.json({
+      ok: true,
+      duplicate: true,
+      task,
+      message: 'This task is already submitted and awaiting Project Manager review.',
+    });
+    return;
+  }
+  if (task.status === 'approved' || task.status === 'completed') {
+    res.status(400).json({ error: 'This task is already approved/completed.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const note = typeof req.body?.comment === 'string' ? req.body.comment.trim() : undefined;
+  const nextSubmission = (task.submissionCount || 0) + 1;
+
+  task.status = 'completed_pending_review';
+  task.completedByUid = actor.uid;
+  task.completedByName = actor.displayName;
+  task.completedAt = now;
+  task.submissionCount = nextSubmission;
+  task.updatedAt = now;
+  appendTaskHistory(task, actor, 'Marked as Complete → Pending Review', 'completed_pending_review', note);
+
+  await store.saveTask(task);
+
+  // Notify BOTH Sr. PM and Jr. PM (plus the original assigning manager if different) — HR firewall preserved!
+  const assigner = await store.getUser(task.assignedByUid);
+  const assignerName = task.assignedByName || assigner?.displayName || ROLE_META[task.assignedByRole].label;
+  const deptSlug = task.assigneeDepartmentSlug || resolveUserDepartmentSlug(actor);
+
+  const allUsers = await store.listUsers();
+  const recipientSet = new Map<string, UserProfile>();
+  if (task.department !== 'hr') {
+    for (const u of allUsers) {
+      if (u.active && (u.role === 'sr_pm' || u.role === 'jr_pm') && u.uid !== actor.uid) {
+        recipientSet.set(u.uid, u);
+      }
+    }
+  }
+  if (assigner && assigner.active && assigner.uid !== actor.uid) {
+    recipientSet.set(assigner.uid, assigner);
+  }
+
+  for (const recipient of recipientSet.values()) {
+    await createNotificationSafe({
+      recipientUid: recipient.uid,
+      type: 'task_completed_pending_review',
+      title: 'Task Completion Notification',
+      message: `${ROLE_META[actor.role].label} ${actor.displayName} has completed and submitted "${task.title}".`,
+      taskId: task.id,
+      taskTitle: task.title,
+      departmentSlug: deptSlug,
+      assignedByUid: task.assignedByUid,
+      assignedByName: assignerName,
+      completedByUid: actor.uid,
+      completedByName: actor.displayName,
+      taskStatus: 'completed_pending_review',
+      dedupeKey: `task_completed:${task.id}:sub${nextSubmission}:${recipient.uid}`,
+    });
+  }
+
+  const notifiedNames = Array.from(recipientSet.values()).map((u) => u.displayName).join(', ') || assignerName;
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: task.assignedByUid,
+    message: `${actor.displayName} marked task "${task.title}" as Completed - Pending Review (notified ${notifiedNames}).`,
+  });
+
+  res.json({
+    ok: true,
+    duplicate: false,
+    task,
+    message: 'Your task has been submitted successfully. Sr. PM & Jr. PM have been notified.',
+  });
+});
+
+// Project Manager Review: Approve / Request Changes / Reject + auto-notify Employee!
+app.post('/api/tasks/:id/review', async (req, res) => {
+  const actor = req.user!;
+  const taskId = String(req.params.id);
+  const task = await store.getTask(taskId);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  // Original assigning PM, Sr. PM, Jr. PM (for non-HR tasks), or Admin can review submitted work
+  const isPmReviewer =
+    task.department !== 'hr' && (actor.role === 'sr_pm' || actor.role === 'jr_pm');
+  if (task.assignedByUid !== actor.uid && actor.role !== 'admin' && !isPmReviewer) {
+    res.status(403).json({
+      error: 'Only the assigning manager, Sr. PM, Jr. PM, or Admin can review, approve, or reject this task.',
+    });
+    return;
+  }
+
+  const schema = z.object({
+    decision: z.enum(['approve', 'request_changes', 'reject']),
+    comment: z.string().max(600).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid review payload.' });
+    return;
+  }
+
+  const comment = parsed.data.comment?.trim() || '';
+  if ((parsed.data.decision === 'request_changes' || parsed.data.decision === 'reject') && !comment) {
+    res.status(400).json({
+      error:
+        parsed.data.decision === 'request_changes'
+          ? 'Please enter revision comments when requesting changes.'
+          : 'Please enter a rejection reason when rejecting a task.',
+    });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  task.reviewedByUid = actor.uid;
+  task.reviewedByName = actor.displayName;
+  task.reviewedAt = now;
+  task.updatedAt = now;
+
+  let notifType: NotificationType = 'task_approved';
+  let notifTitle = 'Task Approved';
+  let notifMsg = '';
+
+  if (parsed.data.decision === 'approve') {
+    task.status = 'approved';
+    task.reviewComment = comment || null;
+    task.rejectionReason = null;
+    appendTaskHistory(task, actor, 'Approved Task', 'approved', comment || undefined);
+    notifType = 'task_approved';
+    notifTitle = 'Task Approved';
+    notifMsg = `Your task "${task.title}" has been approved by ${actor.displayName}.${comment ? ` Note: ${comment}` : ''}`;
+  } else if (parsed.data.decision === 'request_changes') {
+    task.status = 'revision_required';
+    task.revisionCount = (task.revisionCount || 0) + 1;
+    task.reviewComment = comment;
+    appendTaskHistory(task, actor, 'Requested Changes (Revision Required)', 'revision_required', comment);
+    notifType = 'task_revision_required';
+    notifTitle = 'Changes Requested on Task';
+    notifMsg = `${actor.displayName} requested changes on "${task.title}": ${comment}`;
+  } else {
+    task.status = 'rejected';
+    task.rejectionReason = comment;
+    appendTaskHistory(task, actor, 'Rejected Task', 'rejected', comment);
+    notifType = 'task_rejected';
+    notifTitle = 'Task Rejected';
+    notifMsg = `${actor.displayName} rejected "${task.title}": ${comment}`;
+  }
+
+  await store.saveTask(task);
+
+  if (task.assigneeUid && task.assigneeUid !== actor.uid) {
+    await createNotificationSafe({
+      recipientUid: task.assigneeUid,
+      type: notifType,
+      title: notifTitle,
+      message: notifMsg,
+      taskId: task.id,
+      taskTitle: task.title,
+      departmentSlug: task.assigneeDepartmentSlug || task.department,
+      assignedByUid: task.assignedByUid,
+      assignedByName: task.assignedByName,
+      completedByUid: task.completedByUid,
+      completedByName: task.completedByName,
+      taskStatus: task.status,
+      dedupeKey: `task_review:${task.id}:${parsed.data.decision}:${now}`,
+    });
+  }
+
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: task.assigneeUid,
+    message: `${actor.displayName} ${parsed.data.decision.replace('_', ' ')} task "${task.title}".`,
+  });
+
+  res.json({ ok: true, task });
+});
+
+app.patch('/api/tasks/:id/status', async (req, res) => {
+  const actor = req.user!;
+  const task = await store.getTask(String(req.params.id));
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  const schema = z.object({
+    status: z.enum([
+      'new',
+      'assigned',
+      'in_progress',
+      'completed_pending_review',
+      'under_review',
+      'revision_required',
+      'approved',
+      'rejected',
+      'completed',
+    ]),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid status.' });
+    return;
+  }
+  task.status = parsed.data.status;
+  task.updatedAt = new Date().toISOString();
+  appendTaskHistory(task, actor, `Status updated to ${parsed.data.status.replace(/_/g, ' ')}`, parsed.data.status);
+  await store.saveTask(task);
+  res.json({ task });
+});
+
+// Workflows (Diagram 5 exact pipeline)
+app.get('/api/workflows', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role === 'hr_manager') {
+    res.status(403).json({ error: 'HR workspace is independent from client content workflows.' });
+    return;
+  }
+  const all = await store.listWorkflows();
+  if (actor.role === 'client') {
+    res.json({ workflows: all.filter((w) => w.clientUid === actor.uid) });
+    return;
+  }
+  res.json({ workflows: all });
+});
+
+app.post('/api/workflows', async (req, res) => {
+  const actor = req.user!;
+  if (!hasModuleAccess(actor, 'content_strategy', 2) && actor.role !== 'sr_pm' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only Sr. DMM, Sr. PM, or Admin can start a new content workflow.' });
+    return;
+  }
+  const schema = z.object({
+    title: z.string().min(2).max(160),
+    description: z.string().max(2000).optional().default(''),
+    clientName: z.string().min(2).max(120).default('Lumina Skincare'),
+    contentType: z.enum(['Reel', 'Poster', 'Carousel', 'Promo Video']).default('Reel'),
+    platform: z.enum(['Instagram', 'Facebook', 'YouTube']).default('Instagram'),
+    strategyNotes: z.string().max(1000).default(''),
+    dueDate: z.string().min(4),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid workflow payload.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const wf: WorkflowItem = {
+    id: `wf_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    title: parsed.data.title,
+    clientName: parsed.data.clientName,
+    clientUid: 'u_client',
+    contentType: parsed.data.contentType,
+    platform: parsed.data.platform,
+    stage: 'strategy',
+    currentOwnerRole: 'sr_dmm',
+    revisionCount: 0,
+    internalApproved: false,
+    clientApproved: false,
+    pmPostClientAssigned: false,
+    dmmPostClientAssigned: false,
+    description: parsed.data.description,
+    strategyNotes: parsed.data.strategyNotes,
+    assets: [],
+    history: [
+      {
+        id: `evt_${Date.now()}`,
+        stage: 'strategy',
+        action: 'Workflow initiated at Content Strategy (Sr. DMM)',
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        timestamp: now,
+      },
+    ],
+    dueDate: parsed.data.dueDate,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await store.saveWorkflow(wf);
+  await store.addAudit({
+    category: 'workflow',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    message: `Created content workflow "${wf.title}".`,
+  });
+  res.status(201).json({ workflow: wf });
+});
+
+app.post('/api/workflows/:id/action', async (req, res) => {
+  const actor = req.user!;
+  const wf = await store.getWorkflow(req.params.id);
+  if (!wf) {
+    res.status(404).json({ error: 'Workflow item not found.' });
+    return;
+  }
+
+  let verifiedAssignee: UserProfile | null = null;
+  if (
+    req.body.assigneeUid &&
+    (req.body.action === 'dmm_assign_to_jr_dmm' || req.body.action === 'assign_strategy_to_jr_dmm')
+  ) {
+    const candidate = await store.getUser(String(req.body.assigneeUid));
+    if (!candidate || !candidate.active) {
+      res.status(400).json({ error: 'Selected junior employee was not found or is inactive.' });
+      return;
+    }
+    if (candidate.role === 'hr_manager' || candidate.role === 'client' || candidate.role === 'admin') {
+      res.status(403).json({ error: 'Cannot assign content workflow tasks to HR, Client, or Admin accounts.' });
+      return;
+    }
+    if (candidate.role === 'jr_pm' && actor.role !== 'sr_pm' && actor.role !== 'admin') {
+      res.status(403).json({ error: 'Only Sr. Project Manager or Admin can assign tasks to Jr. Project Manager.' });
+      return;
+    }
+    if (actor.role !== 'admin' && actor.role !== 'sr_pm' && actor.role !== 'jr_pm') {
+      const actorDept = resolveUserDepartmentSlug(actor);
+      const targetDept = resolveUserDepartmentSlug(candidate);
+      if (actorDept !== targetDept) {
+        res.status(403).json({
+          error: `You can only assign tasks within your own department (${actorDept.replace(/_/g, ' ')}). Only Project Manager or Admin can assign cross-department tasks.`,
+        });
+        return;
+      }
+    }
+    verifiedAssignee = candidate;
+  }
+
+  const result = applyWorkflowAction(wf, actor, {
+    action: req.body.action as WorkflowActionType,
+    comment: req.body.comment,
+    scriptText: req.body.scriptText,
+    assigneeUid: verifiedAssignee?.uid ?? null,
+    assigneeName: verifiedAssignee?.displayName ?? null,
+    assigneeRole: verifiedAssignee?.role ?? null,
+    creativeLead: req.body.creativeLead,
+    creativeJunior: req.body.creativeJunior,
+    publishedUrl: req.body.publishedUrl,
+    metrics: req.body.metrics,
+  });
+  if (!result.ok || !result.item) {
+    res.status(403).json({ error: result.error || 'Action denied.' });
+    return;
+  }
+  await store.saveWorkflow(result.item);
+  await store.addAudit({
+    category: 'workflow',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    message: `${result.item.title}: ${req.body.action} → ${WORKFLOW_STAGE_LABELS[result.item.stage]}${verifiedAssignee ? ` (assigned to ${verifiedAssignee.displayName})` : ''}`,
+    targetUid: verifiedAssignee?.uid,
+  });
+
+  // Notify new workflow owner when handed off — and BOTH Sr. PM & Jr. PM on direct submit/self-approve!
+  const isDirectPmSubmit =
+    req.body.action === 'employee_submit_to_pm' || req.body.action === 'employee_self_approve';
+  const handedOff = result.item.currentOwnerRole !== wf.currentOwnerRole || Boolean(verifiedAssignee) || isDirectPmSubmit;
+  if (handedOff && result.item.stage !== 'reported') {
+    const allUsers = await store.listUsers();
+    const targetUsers = verifiedAssignee
+      ? [verifiedAssignee].filter((u) => u.uid !== actor.uid)
+      : isDirectPmSubmit
+        ? allUsers.filter(
+            (u) => u.active && u.uid !== actor.uid && (u.role === 'sr_pm' || u.role === 'jr_pm')
+          )
+        : allUsers.filter(
+            (u) => u.active && u.uid !== actor.uid && u.role === result.item!.currentOwnerRole
+          );
+    const lastEvtId = result.item.history[result.item.history.length - 1]?.id || String(Date.now());
+    for (const recipient of targetUsers) {
+      await createNotificationSafe({
+        recipientUid: recipient.uid,
+        type: isDirectPmSubmit ? 'task_completed_pending_review' : 'task_assigned',
+        title: `Workflow Action: ${result.item.title}`,
+        message: `${actor.displayName} (${ROLE_META[actor.role].short}) sent "${result.item.title}" to ${recipient.displayName} (${WORKFLOW_STAGE_LABELS[result.item.stage]}).`,
+        departmentSlug: resolveUserDepartmentSlug(recipient),
+        assignedByUid: actor.uid,
+        assignedByName: actor.displayName,
+        completedByUid: actor.uid,
+        completedByName: actor.displayName,
+        dedupeKey: `wf_${result.item.id}_${lastEvtId}_${recipient.uid}`,
+      });
+    }
+  }
+
+  res.json({ workflow: result.item });
+});
+
+app.post('/api/workflows/:id/assets', async (req, res) => {
+  const actor = req.user!;
+  const wf = await store.getWorkflow(req.params.id);
+  if (!wf) {
+    res.status(404).json({ error: 'Workflow item not found.' });
+    return;
+  }
+  const schema = z.object({
+    kind: z.enum(['raw_footage', 'video_draft', 'poster_draft', 'script_doc', 'final_asset']),
+    fileName: z.string().min(1).max(200),
+    url: z.string().min(1).max(2000),
+    note: z.string().max(400).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid asset metadata.' });
+    return;
+  }
+  const version = wf.assets.filter((a) => a.kind === parsed.data.kind).length + 1;
+  const asset: AssetVersion = {
+    id: `ast_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    version,
+    kind: parsed.data.kind,
+    fileName: parsed.data.fileName,
+    url: parsed.data.url,
+    uploadedByUid: actor.uid,
+    uploadedByRole: actor.role,
+    note: parsed.data.note,
+    createdAt: new Date().toISOString(),
+  };
+  wf.assets.push(asset);
+  wf.updatedAt = new Date().toISOString();
+  await store.saveWorkflow(wf);
+  res.status(201).json({ workflow: wf, asset });
+});
+
+// Analytics for Recharts
+app.get('/api/analytics', async (req, res) => {
+  const actor = req.user!;
+  const [users, tasks, workflows, audits] = await Promise.all([
+    store.listUsers(),
+    store.listTasks(),
+    store.listWorkflows(),
+    store.listAudit(),
+  ]);
+
+  const visibleTasks =
+    actor.role === 'admin'
+      ? tasks
+      : actor.role === 'hr_manager'
+        ? tasks.filter((t) => t.department === 'hr')
+        : tasks.filter((t) => t.department !== 'hr');
+
+  const stageCountsMap = new Map<string, number>();
+  for (const w of workflows) {
+    const label = WORKFLOW_STAGE_LABELS[w.stage].replace(/^\d+\.\s*/, '');
+    stageCountsMap.set(label, (stageCountsMap.get(label) || 0) + 1);
+  }
+  const workflowByStage = Array.from(stageCountsMap.entries()).map(([name, count]) => ({ name, count }));
+
+  const deptCountsMap = new Map<string, number>();
+  for (const t of visibleTasks) {
+    deptCountsMap.set(t.department, (deptCountsMap.get(t.department) || 0) + 1);
+  }
+  const tasksByDepartment = Array.from(deptCountsMap.entries()).map(([department, count]) => ({
+    department: department.replace(/_/g, ' '),
+    count,
+  }));
+
+  const statusMap = new Map<string, number>();
+  for (const t of visibleTasks) {
+    statusMap.set(t.status, (statusMap.get(t.status) || 0) + 1);
+  }
+  const tasksByStatus = Array.from(statusMap.entries()).map(([name, value]) => ({
+    name: name.replace(/_/g, ' '),
+    value,
+  }));
+
+  const published = workflows.filter((w) => w.stage === 'published' || w.stage === 'reported');
+  const totalReach = published.reduce((s, w) => s + (w.metrics?.reach || 0), 0);
+  const totalLeads = published.reduce((s, w) => s + (w.metrics?.leads || 0), 0);
+  const totalConversions = published.reduce((s, w) => s + (w.metrics?.conversions || 0), 0);
+
+  res.json({
+    kpis: {
+      totalEmployees: users.filter((u) => u.role !== 'client').length,
+      activeTasks: visibleTasks.filter((t) => t.status !== 'completed').length,
+      activeWorkflows: workflows.filter((w) => w.stage !== 'reported').length,
+      awaitingClient: workflows.filter((w) => w.stage === 'client_review').length,
+      publishedCount: published.length,
+      totalReach,
+      totalLeads,
+      totalConversions,
+    },
+    workflowByStage,
+    tasksByDepartment,
+    tasksByStatus,
+    recentAudits: actor.role === 'client' ? [] : audits.slice(0, 12),
+    modules: ALL_MODULES,
+  });
+});
+
+// Daily / Weekly / Monthly Employee Work & Attendance Reports
+function computeReportDateRange(
+  period: EmployeeReportPeriod,
+  anchorDate: string
+): { startDate: string; endDate: string } {
+  const [y, m, d] = anchorDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (period === 'daily') {
+    return { startDate: anchorDate, endDate: anchorDate };
+  }
+  if (period === 'weekly') {
+    const dow = dt.getUTCDay() || 7; // Monday=1 .. Sunday=7
+    const monday = new Date(dt);
+    monday.setUTCDate(dt.getUTCDate() - (dow - 1));
+    const sunday = new Date(monday);
+    sunday.setUTCDate(monday.getUTCDate() + 6);
+    return {
+      startDate: monday.toISOString().slice(0, 10),
+      endDate: sunday.toISOString().slice(0, 10),
+    };
+  }
+  const first = new Date(Date.UTC(y, m - 1, 1));
+  const last = new Date(Date.UTC(y, m, 0));
+  return {
+    startDate: first.toISOString().slice(0, 10),
+    endDate: last.toISOString().slice(0, 10),
+  };
+}
+
+function isoDatePart(iso?: string | null): string {
+  if (!iso) return '';
+  return iso.slice(0, 10);
+}
+
+app.get('/api/reports/employees', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role === 'client') {
+    res.status(403).json({ error: 'Clients cannot access internal employee reports.' });
+    return;
+  }
+
+  const periodRaw = typeof req.query.period === 'string' ? req.query.period : 'daily';
+  const period: EmployeeReportPeriod =
+    periodRaw === 'weekly' || periodRaw === 'monthly' ? periodRaw : 'daily';
+  const anchorDate =
+    typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+      ? req.query.date
+      : todayDateKey();
+  const filterDept = typeof req.query.departmentSlug === 'string' ? req.query.departmentSlug.trim() : '';
+  const filterUid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+
+  const { startDate, endDate } = computeReportDateRange(period, anchorDate);
+  const inRange = (dateStr: string) => Boolean(dateStr) && dateStr >= startDate && dateStr <= endDate;
+
+  const [allUsers, allTasks, allWorkflows, allAttendance, allHrRequests] = await Promise.all([
+    store.listUsers(),
+    store.listTasks(),
+    store.listWorkflows(),
+    store.listAllAttendance(),
+    store.listHrRequests(),
+  ]);
+
+  const internalUsers = allUsers.filter((u) => u.role !== 'client');
+
+  let scope: 'all' | 'team' | 'self' = 'self';
+  let visibleUsers: UserProfile[];
+
+  if (actor.role === 'admin' || actor.role === 'hr_manager') {
+    scope = 'all';
+    visibleUsers = internalUsers;
+  } else if (actor.role === 'sr_pm' || actor.role === 'jr_pm') {
+    scope = 'all';
+    // Strict HR firewall: Project Managers see all non-HR employees' working & task reports
+    visibleUsers = internalUsers.filter((u) => resolveUserDepartmentSlug(u) !== 'hr');
+  } else {
+    scope = 'self';
+    // All other employees see ONLY their own working & task report
+    visibleUsers = internalUsers.filter((u) => u.uid === actor.uid);
+  }
+
+  if (filterDept) {
+    visibleUsers = visibleUsers.filter((u) => resolveUserDepartmentSlug(u) === filterDept);
+  }
+  if (filterUid) {
+    visibleUsers = visibleUsers.filter((u) => u.uid === filterUid);
+  }
+
+  const today = todayDateKey();
+
+  const records: EmployeeReportRow[] = visibleUsers.map((emp) => {
+    const empAtt = allAttendance
+      .filter((a) => a.uid === emp.uid && inRange(a.date))
+      .map((a) => enrichAttendance(a))
+      .sort((a, b) => b.date.localeCompare(a.date));
+
+    const daysMarked = empAtt.filter((a) => a.status !== 'not_marked' || a.loggedMinutes > 0).length;
+    const fullDays = empAtt.filter((a) => a.dayStatus === 'full_day').length;
+    const halfDays = empAtt.filter((a) => a.dayStatus === 'half_day').length;
+    const shortDays = empAtt.filter((a) => a.dayStatus === 'short_day').length;
+    const inProgressDays = empAtt.filter((a) => a.dayStatus === 'in_progress').length;
+    const totalLoggedMinutes = empAtt.reduce((s, a) => s + (a.loggedMinutes || 0), 0);
+    const totalBreakMinutes = empAtt.reduce((s, a) => s + (a.breakMinutes || 0), 0);
+
+    const empTasks = allTasks.filter((t) => t.assigneeUid === emp.uid);
+    const completedTaskList = empTasks
+      .filter(
+        (t) =>
+          (t.status === 'completed' || t.status === 'approved') &&
+          inRange(isoDatePart(t.completedAt || t.updatedAt))
+      )
+      .sort((a, b) => (b.completedAt || b.updatedAt).localeCompare(a.completedAt || a.updatedAt))
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        priority: t.priority,
+        status: t.status,
+        dueDate: t.dueDate,
+        createdAt: t.createdAt,
+        completedAt: t.completedAt || t.updatedAt,
+        updatedAt: t.updatedAt,
+      }));
+    const pendingTaskList = empTasks
+      .filter((t) => !['completed', 'approved', 'rejected'].includes(t.status))
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || b.updatedAt.localeCompare(a.updatedAt))
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        priority: t.priority,
+        status: t.status,
+        dueDate: t.dueDate,
+        createdAt: t.createdAt,
+        completedAt: t.completedAt || null,
+        updatedAt: t.updatedAt,
+      }));
+    const tasksInProgress = empTasks.filter((t) =>
+      ['in_progress', 'under_review', 'revision_required'].includes(t.status)
+    ).length;
+    const tasksAssignedInPeriod = empTasks.filter((t) => inRange(isoDatePart(t.createdAt))).length;
+    const tasksOverdue = pendingTaskList.filter((t) => (t.dueDate || '') < today).length;
+
+    const workflowActionList: EmployeeReportRow['workflowActionList'] = [];
+    for (const wf of allWorkflows) {
+      for (const evt of wf.history) {
+        if (evt.actorUid === emp.uid && inRange(isoDatePart(evt.timestamp))) {
+          workflowActionList.push({
+            workflowId: wf.id,
+            workflowTitle: wf.title,
+            action: evt.action,
+            decision: evt.decision,
+            timestamp: evt.timestamp,
+          });
+        }
+      }
+    }
+    workflowActionList.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+
+    // Approved leave requests overlapping [startDate, endDate]
+    const approvedLeaves = allHrRequests.filter((r) => {
+      if (r.uid !== emp.uid || r.type !== 'leave' || r.status !== 'approved') return false;
+      const rStart = r.date;
+      const rEnd = r.endDate || r.date;
+      return rStart <= endDate && rEnd >= startDate;
+    }).length;
+
+    return {
+      uid: emp.uid,
+      displayName: emp.displayName,
+      email: emp.email,
+      role: emp.role,
+      departmentSlug: resolveUserDepartmentSlug(emp),
+      daysMarked,
+      fullDays,
+      halfDays,
+      shortDays,
+      inProgressDays,
+      approvedLeaves,
+      totalLoggedMinutes,
+      totalBreakMinutes,
+      tasksCompleted: completedTaskList.length,
+      tasksPending: pendingTaskList.length,
+      tasksInProgress,
+      tasksAssignedInPeriod,
+      tasksOverdue,
+      workflowActions: workflowActionList.length,
+      completedTaskList,
+      pendingTaskList,
+      workflowActionList: workflowActionList.slice(0, 30),
+      attendanceDays: empAtt.map((a) => ({
+        date: a.date,
+        status: a.status,
+        dayStatus: a.dayStatus || 'absent',
+        loggedMinutes: a.loggedMinutes || 0,
+        breakMinutes: a.breakMinutes || 0,
+        inTime: a.inTime,
+        outTime: a.outTime,
+      })),
+    };
+  });
+
+  records.sort(
+    (a, b) =>
+      b.tasksCompleted - a.tasksCompleted ||
+      b.workflowActions - a.workflowActions ||
+      b.totalLoggedMinutes - a.totalLoggedMinutes
+  );
+
+  const response: EmployeeReportResponse = {
+    period,
+    anchorDate,
+    startDate,
+    endDate,
+    scope,
+    summary: {
+      totalEmployees: records.length,
+      totalFullDays: records.reduce((s, r) => s + r.fullDays, 0),
+      totalHalfDays: records.reduce((s, r) => s + r.halfDays, 0),
+      totalShortDays: records.reduce((s, r) => s + r.shortDays, 0),
+      totalLoggedMinutes: records.reduce((s, r) => s + r.totalLoggedMinutes, 0),
+      totalTasksCompleted: records.reduce((s, r) => s + r.tasksCompleted, 0),
+      totalTasksPending: records.reduce((s, r) => s + (r.tasksPending ?? 0), 0),
+      totalWorkflowActions: records.reduce((s, r) => s + r.workflowActions, 0),
+    },
+    records,
+  };
+
+  res.json(response);
+});
+
+// Attendance Endpoints (matching live AdsVentures Lab IN / BREAK / BREAK END / OUT bar)
+const todayDateKey = () => new Date().toISOString().slice(0, 10);
+
+function enrichAttendance(rec: AttendanceRecord): AttendanceRecord {
+  const nowMs = Date.now();
+  const today = todayDateKey();
+  const isToday = rec.date === today;
+  const breakMinutes = calcAttendanceBreakMinutes(rec.punches, nowMs, isToday);
+  const loggedMinutes = calcAttendanceLoggedMinutes({
+    inTime: rec.inTime,
+    outTime: rec.outTime,
+    punches: rec.punches,
+    date: rec.date,
+    status: rec.status,
+    editedByName: rec.editedByName,
+    manualLoggedOverride: rec.manualLoggedOverride,
+    loggedMinutes: rec.loggedMinutes,
+    nowMs,
+    todayKey: today,
+  });
+  const dayStatus = calcAttendanceDayStatus(loggedMinutes, rec.status);
+  return {
+    ...rec,
+    breakMinutes,
+    loggedMinutes,
+    dayStatus,
+  };
+}
+
+app.get('/api/attendance/me', async (req, res) => {
+  const actor = req.user!;
+  const today = todayDateKey();
+  const [todayRec, history] = await Promise.all([
+    store.getAttendance(actor.uid, today),
+    store.listAttendanceForUser(actor.uid),
+  ]);
+  const current: AttendanceRecord = enrichAttendance(
+    todayRec || {
+      id: `${actor.uid}_${today}`,
+      uid: actor.uid,
+      displayName: actor.displayName,
+      role: actor.role,
+      department: actor.department,
+      date: today,
+      status: 'not_marked',
+      inTime: null,
+      outTime: null,
+      breakMinutes: 0,
+      loggedMinutes: 0,
+      dayStatus: 'absent',
+      punches: [],
+      updatedAt: new Date().toISOString(),
+    }
+  );
+  res.json({ today: current, history: history.map((h) => enrichAttendance(h)) });
+});
+
+app.post('/api/attendance/punch', async (req, res) => {
+  const actor = req.user!;
+  const schema = z.object({ action: z.enum(['in', 'break', 'break_end', 'out']) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid attendance action.' });
+    return;
+  }
+  const action = parsed.data.action as AttendanceAction;
+  const today = todayDateKey();
+  const now = new Date().toISOString();
+  const existing = await store.getAttendance(actor.uid, today);
+  const rec: AttendanceRecord = existing || {
+    id: `${actor.uid}_${today}`,
+    uid: actor.uid,
+    displayName: actor.displayName,
+    role: actor.role,
+    department: actor.department,
+    date: today,
+    status: 'not_marked',
+    inTime: null,
+    outTime: null,
+    breakMinutes: 0,
+    loggedMinutes: 0,
+    dayStatus: 'absent',
+    punches: [],
+    updatedAt: now,
+  };
+
+  if (action === 'in') {
+    rec.status = 'in';
+    if (!rec.inTime) rec.inTime = now;
+    rec.outTime = null;
+  } else if (action === 'break') {
+    if (rec.status !== 'in') {
+      res.status(400).json({ error: 'Press IN before starting a break.' });
+      return;
+    }
+    rec.status = 'on_break';
+  } else if (action === 'break_end') {
+    if (rec.status !== 'on_break') {
+      res.status(400).json({ error: 'No active break to end.' });
+      return;
+    }
+    rec.status = 'in';
+  } else if (action === 'out') {
+    if (rec.status === 'not_marked') {
+      res.status(400).json({ error: 'Mark IN before marking OUT.' });
+      return;
+    }
+    rec.status = 'out';
+    rec.outTime = now;
+  }
+
+  rec.manualLoggedOverride = false;
+  rec.punches.push({ action, timestamp: now });
+  rec.updatedAt = now;
+  const enriched = enrichAttendance(rec);
+  await store.saveAttendance(enriched);
+  res.json({ today: enriched });
+});
+
+app.get('/api/attendance/overview', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role !== 'admin' && actor.role !== 'hr_manager') {
+    res.status(403).json({
+      error: 'STRICT HR FIREWALL (403): Attendance Sheet is restricted to HR Manager and Admin.',
+    });
+    return;
+  }
+  const date =
+    typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+      ? req.query.date
+      : todayDateKey();
+
+  const [users, existingRecords] = await Promise.all([
+    store.listUsers(),
+    store.listAllAttendance(date),
+  ]);
+  const byUid = new Map(existingRecords.map((r) => [r.uid, r]));
+
+  // Include ALL internal employees so anyone punching IN/OUT reflects live on the sheet!
+  const sheet: AttendanceRecord[] = users
+    .filter((u) => u.role !== 'client')
+    .map((u) => {
+      const rec = byUid.get(u.uid);
+      if (rec) return enrichAttendance(rec);
+      return enrichAttendance({
+        id: `${u.uid}_${date}`,
+        uid: u.uid,
+        displayName: u.displayName,
+        role: u.role,
+        department: u.department,
+        date,
+        status: 'not_marked',
+        inTime: null,
+        outTime: null,
+        breakMinutes: 0,
+        loggedMinutes: 0,
+        dayStatus: 'absent',
+        punches: [],
+        note: null,
+        editedByName: null,
+        updatedAt: new Date().toISOString(),
+      });
+    });
+
+  res.json({ date, records: sheet });
+});
+
+app.put('/api/attendance/:uid/:date', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role !== 'admin' && actor.role !== 'hr_manager') {
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      message: `ATTENDANCE EDIT BLOCKED (403): ${actor.displayName} attempted to edit attendance.`,
+    });
+    res.status(403).json({
+      error: 'Only HR Manager or Admin can edit employee attendance records.',
+    });
+    return;
+  }
+  const uid = String(req.params.uid);
+  const date = String(req.params.date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    res.status(400).json({ error: 'Invalid date format (expected YYYY-MM-DD).' });
+    return;
+  }
+  const target = await store.getUser(uid);
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  const schema = z.object({
+    status: z.enum(['not_marked', 'in', 'on_break', 'out']),
+    inTime: z.string().nullable().optional(),
+    outTime: z.string().nullable().optional(),
+    loggedMinutes: z.number().int().min(0).max(1440).optional(),
+    autoCalc: z.boolean().optional(),
+    note: z.string().max(400).nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid attendance edit payload.' });
+    return;
+  }
+
+  const existing = await store.getAttendance(uid, date);
+  const now = new Date().toISOString();
+  const next: AttendanceRecord = existing || {
+    id: `${uid}_${date}`,
+    uid,
+    displayName: target.displayName,
+    role: target.role,
+    department: target.department,
+    date,
+    status: parsed.data.status,
+    inTime: null,
+    outTime: null,
+    breakMinutes: 0,
+    loggedMinutes: 0,
+    dayStatus: 'absent',
+    punches: [],
+    updatedAt: now,
+  };
+
+  next.status = parsed.data.status;
+  if (parsed.data.inTime !== undefined) next.inTime = parsed.data.inTime;
+  if (parsed.data.outTime !== undefined) next.outTime = parsed.data.outTime;
+
+  // Guard: OUT time only applies when Status is 'out'. Never compute Full Day/Half Day from OUT while still IN/On Break/Not Marked!
+  if (next.status === 'not_marked') {
+    if (parsed.data.autoCalc !== false) {
+      next.inTime = null;
+      next.outTime = null;
+      next.loggedMinutes = 0;
+      next.manualLoggedOverride = false;
+    }
+  } else if (next.status === 'in' || next.status === 'on_break') {
+    next.outTime = null;
+  }
+
+  if (next.status === 'out' && next.inTime && next.outTime) {
+    const inMs = new Date(next.inTime).getTime();
+    const outMs = new Date(next.outTime).getTime();
+    if (Number.isNaN(inMs) || Number.isNaN(outMs)) {
+      res.status(400).json({ error: 'Invalid IN or OUT timestamp.' });
+      return;
+    }
+    if (outMs < inMs) {
+      res.status(400).json({ error: 'OUT time cannot be earlier than IN time.' });
+      return;
+    }
+  }
+
+  // Automatic vs manual logged-time mode:
+  // If autoCalc is explicitly true OR loggedMinutes is omitted -> auto-calculate!
+  if (next.status === 'out' && (parsed.data.autoCalc === true || (parsed.data.loggedMinutes === undefined && next.inTime && next.outTime))) {
+    next.manualLoggedOverride = false;
+  } else if (parsed.data.loggedMinutes !== undefined && next.status !== 'not_marked') {
+    next.loggedMinutes = parsed.data.loggedMinutes;
+    next.manualLoggedOverride = true;
+  } else if (parsed.data.autoCalc === true) {
+    next.manualLoggedOverride = false;
+  }
+
+  if (parsed.data.note !== undefined) next.note = parsed.data.note;
+  next.editedByName = actor.displayName;
+  next.updatedAt = now;
+
+  const enriched = enrichAttendance(next);
+  await store.saveAttendance(enriched);
+  await store.addAudit({
+    category: 'security',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: uid,
+    message: `${actor.displayName} edited attendance for ${target.displayName} (${date}) → ${enriched.status.toUpperCase()} · ${enriched.loggedMinutes}m (${enriched.dayStatus}).`,
+  });
+  res.json({ record: enriched });
+});
+
+// Clients & Client History Endpoints
+app.get('/api/clients', async (req, res) => {
+  if (req.user!.role === 'hr_manager') {
+    res.status(403).json({ error: 'HR workspace is isolated from client records.' });
+    return;
+  }
+  const clients = await store.listClients();
+  res.json({ clients });
+});
+
+const clientPhoneSchema = z
+  .string()
+  .max(40)
+  .refine(
+    (val) => {
+      const t = val.trim();
+      if (!t) return true;
+      // Optional country code (+1 to +9999) followed by space and EXACTLY 10 digits (or plain 10 digits)
+      const normalized = t.replace(/[\s-]+/g, ' ').trim();
+      return /^(?:\+\d{1,4}\s+)?\d{10}$/.test(normalized.replace(/(?<=\d)\s+(?=\d)/g, (m, offset, str) => {
+        // Keep space right after country code, strip spaces inside the 10-digit subscriber number
+        return str.slice(0, offset).includes('+') && !str.slice(0, offset).includes(' ') ? ' ' : '';
+      }));
+    },
+    { message: 'Phone number must be exactly 10 digits after the country code.' }
+  );
+
+app.post('/api/clients', async (req, res) => {
+  if (!['admin', 'sr_pm', 'sr_dmm'].includes(req.user!.role)) {
+    res.status(403).json({ error: 'Only Admin, Sr. PM, or Sr. DMM can add clients.' });
+    return;
+  }
+  const schema = z.object({
+    name: z.string().min(2).max(120),
+    city: z.string().max(80).default('Surat'),
+    pointOfContact: z.string().max(120).default('Primary Contact'),
+    phone: clientPhoneSchema.optional().default(''),
+    email: z.string().max(140).optional().default(''),
+    industry: z.string().max(100).optional().default(''),
+    website: z.string().max(240).optional().default(''),
+    socialHandle: z.string().max(120).optional().default(''),
+    address: z.string().max(300).optional().default(''),
+    monthlyPackage: z.string().max(80).optional().default(''),
+    notes: z.string().max(1000).optional().default(''),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0]?.message || 'Invalid client payload.';
+    res.status(400).json({ error: firstIssue });
+    return;
+  }
+  const client: ClientRecord = {
+    id: `c_${Date.now()}`,
+    name: parsed.data.name.trim(),
+    city: parsed.data.city.trim(),
+    pointOfContact: parsed.data.pointOfContact.trim(),
+    phone: parsed.data.phone.trim(),
+    email: parsed.data.email.trim(),
+    industry: parsed.data.industry.trim(),
+    website: parsed.data.website.trim(),
+    socialHandle: parsed.data.socialHandle.trim(),
+    address: parsed.data.address.trim(),
+    monthlyPackage: parsed.data.monthlyPackage.trim(),
+    notes: parsed.data.notes.trim(),
+    status: 'Active',
+    cycleCount: 0,
+    taskCount: 0,
+    createdAt: new Date().toISOString(),
+  };
+  await store.saveClient(client);
+  await store.addAudit({
+    category: 'task',
+    actorUid: req.user!.uid,
+    actorRole: req.user!.role,
+    message: `Added client "${client.name}" (${client.city}).`,
+  });
+  res.status(201).json({ client });
+});
+
+app.put('/api/clients/:id', async (req, res) => {
+  if (!['admin', 'sr_pm', 'sr_dmm'].includes(req.user!.role)) {
+    res.status(403).json({ error: 'Only Admin, Sr. PM, or Sr. DMM can edit clients.' });
+    return;
+  }
+  const id = String(req.params.id);
+  const all = await store.listClients();
+  const target = all.find((c) => c.id === id);
+  if (!target) {
+    res.status(404).json({ error: 'Client not found.' });
+    return;
+  }
+  const schema = z.object({
+    name: z.string().min(2).max(120).optional(),
+    city: z.string().max(80).optional(),
+    pointOfContact: z.string().max(120).optional(),
+    phone: clientPhoneSchema.optional(),
+    email: z.string().max(140).optional(),
+    industry: z.string().max(100).optional(),
+    website: z.string().max(240).optional(),
+    socialHandle: z.string().max(120).optional(),
+    address: z.string().max(300).optional(),
+    monthlyPackage: z.string().max(80).optional(),
+    notes: z.string().max(1000).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0]?.message || 'Invalid client update payload.';
+    res.status(400).json({ error: firstIssue });
+    return;
+  }
+  if (parsed.data.name !== undefined) target.name = parsed.data.name.trim();
+  if (parsed.data.city !== undefined) target.city = parsed.data.city.trim();
+  if (parsed.data.pointOfContact !== undefined) target.pointOfContact = parsed.data.pointOfContact.trim();
+  if (parsed.data.phone !== undefined) target.phone = parsed.data.phone.trim();
+  if (parsed.data.email !== undefined) target.email = parsed.data.email.trim();
+  if (parsed.data.industry !== undefined) target.industry = parsed.data.industry.trim();
+  if (parsed.data.website !== undefined) target.website = parsed.data.website.trim();
+  if (parsed.data.socialHandle !== undefined) target.socialHandle = parsed.data.socialHandle.trim();
+  if (parsed.data.address !== undefined) target.address = parsed.data.address.trim();
+  if (parsed.data.monthlyPackage !== undefined) target.monthlyPackage = parsed.data.monthlyPackage.trim();
+  if (parsed.data.notes !== undefined) target.notes = parsed.data.notes.trim();
+  await store.saveClient(target);
+  await store.addAudit({
+    category: 'task',
+    actorUid: req.user!.uid,
+    actorRole: req.user!.role,
+    message: `Updated client "${target.name}".`,
+  });
+  res.json({ client: target });
+});
+
+app.post('/api/clients/:id/restore', async (req, res) => {
+  if (!['admin', 'sr_pm'].includes(req.user!.role)) {
+    res.status(403).json({ error: 'Only Admin or Sr. PM can restore archived clients.' });
+    return;
+  }
+  const all = await store.listClients();
+  const target = all.find((c) => c.id === String(req.params.id));
+  if (!target) {
+    res.status(404).json({ error: 'Client not found.' });
+    return;
+  }
+  target.status = 'Active';
+  target.archivedAt = null;
+  target.archivedBy = null;
+  target.archiveReason = null;
+  await store.saveClient(target);
+  res.json({ client: target });
+});
+
+app.delete('/api/clients/:id', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role !== 'admin') {
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      message: `CLIENT DELETE BLOCKED (403): ${actor.displayName} attempted to remove client ${req.params.id}.`,
+    });
+    res.status(403).json({ error: 'Only Admin can remove clients.' });
+    return;
+  }
+  const id = String(req.params.id);
+  const all = await store.listClients();
+  const target = all.find((c) => c.id === id);
+  if (!target) {
+    res.status(404).json({ error: 'Client not found.' });
+    return;
+  }
+  await store.deleteClient(id);
+  await store.addAudit({
+    category: 'security',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    message: `Admin removed client "${target.name}" (${id}).`,
+  });
+  res.json({ ok: true, deletedId: id });
+});
+
+// Team Chat Endpoints — HR-Controlled Access!
+// Users can ONLY view/send messages after HR Manager (or Admin) adds them to Team Chat.
+function isChatEnabled(user: UserProfile): boolean {
+  return user.role === 'hr_manager' || user.role === 'admin' || user.chatEnabled === true;
+}
+
+function canManageChatMembers(user: UserProfile): boolean {
+  return user.role === 'hr_manager' || user.role === 'admin';
+}
+
+app.get('/api/chat', async (req, res) => {
+  const actor = req.user!;
+  const allUsers = await store.listUsers();
+  const canManage = canManageChatMembers(actor);
+  const enabled = isChatEnabled(actor);
+  const enabledMemberUids = allUsers.filter((u) => isChatEnabled(u)).map((u) => u.uid);
+
+  if (!enabled) {
+    res.json({
+      chatEnabled: false,
+      canManageChat: canManage,
+      enabledMemberUids: [],
+      groups: [],
+      messages: [],
+    });
+    return;
+  }
+
+  const threadId = typeof req.query.threadId === 'string' ? req.query.threadId : undefined;
+  const [allGroups, messages] = await Promise.all([
+    store.listChatGroups(),
+    store.listChatMessages(threadId),
+  ]);
+  const groups = canManage
+    ? allGroups
+    : allGroups.filter((g) => g.memberUids.includes(actor.uid));
+
+  res.json({
+    chatEnabled: true,
+    canManageChat: canManage,
+    enabledMemberUids,
+    groups,
+    messages,
+  });
+});
+
+app.put('/api/chat/members/:uid', async (req, res) => {
+  const actor = req.user!;
+  if (!canManageChatMembers(actor)) {
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      message: `CHAT MANAGE BLOCKED (403): ${actor.displayName} tried to modify Team Chat members (HR/Admin only).`,
+    });
+    res.status(403).json({ error: 'Only HR Manager or Admin can add or remove employees from Team Chat.' });
+    return;
+  }
+  const target = await store.getUser(req.params.uid);
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  const schema = z.object({ chatEnabled: z.boolean() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid chatEnabled boolean.' });
+    return;
+  }
+  const updated = await store.updateUser(target.uid, { chatEnabled: parsed.data.chatEnabled });
+  await store.addAudit({
+    category: 'permission',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: target.uid,
+    message: `${parsed.data.chatEnabled ? 'ADDED' : 'REMOVED'} ${target.displayName} ${parsed.data.chatEnabled ? 'to' : 'from'} Team Chat.`,
+  });
+  res.json({ user: updated });
+});
+
+app.post('/api/chat/groups', async (req, res) => {
+  const actor = req.user!;
+  if (!isChatEnabled(actor)) {
+    res.status(403).json({ error: 'You are not added to Team Chat yet. Contact HR Manager.' });
+    return;
+  }
+  const schema = z.object({ name: z.string().min(2).max(80), memberUids: z.array(z.string()).default([]) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid group data.' });
+    return;
+  }
+  const allUsers = await store.listUsers();
+  const validIds = new Set(allUsers.filter((u) => isChatEnabled(u)).map((u) => u.uid));
+  const filteredMembers = parsed.data.memberUids.filter((id) => validIds.has(id));
+  const group: ChatGroup = {
+    id: `grp_${Date.now()}`,
+    name: parsed.data.name.trim(),
+    memberUids: Array.from(new Set([actor.uid, ...filteredMembers])),
+    createdByUid: actor.uid,
+    createdAt: new Date().toISOString(),
+  };
+  await store.saveChatGroup(group);
+  res.status(201).json({ group });
+});
+
+app.post('/api/chat/messages', async (req, res) => {
+  const actor = req.user!;
+  if (!isChatEnabled(actor)) {
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      message: `CHAT BLOCKED (403): ${actor.displayName} attempted to send a message without HR Team Chat access.`,
+    });
+    res.status(403).json({ error: 'Team Chat access is locked. Please ask HR Manager to add you first.' });
+    return;
+  }
+  const schema = z.object({ threadId: z.string().min(1), text: z.string().min(1).max(2000) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Message text is required.' });
+    return;
+  }
+
+  // For direct messages (dm_uidA__uidB), recipient must also be added by HR!
+  if (parsed.data.threadId.startsWith('dm_')) {
+    const pair = parsed.data.threadId.slice(3).split('__');
+    const otherUid = pair.find((id) => id !== actor.uid);
+    if (otherUid) {
+      const other = await store.getUser(otherUid);
+      if (!other || !isChatEnabled(other)) {
+        res.status(403).json({ error: 'This colleague has not been added to Team Chat by HR yet.' });
+        return;
+      }
+    }
+  }
+
+  const message: ChatMessage = {
+    id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    threadId: parsed.data.threadId,
+    senderUid: actor.uid,
+    senderName: actor.displayName,
+    senderRole: actor.role,
+    text: parsed.data.text.trim(),
+    timestamp: new Date().toISOString(),
+  };
+  await store.saveChatMessage(message);
+  res.status(201).json({ message });
+});
+
+// =========================================================================
+// PERSONAL HR REQUESTS (Regularization, Leave, Comp-Off) & APPROVALS
+// Available by default in every department sidebar!
+// Strict HR Firewall: Employees see ONLY their own requests; only HR/Admin approve.
+// =========================================================================
+app.get('/api/hr-requests/me', async (req, res) => {
+  const actor = req.user!;
+  const all = await store.listHrRequests();
+  res.json({ requests: all.filter((r) => r.uid === actor.uid) });
+});
+
+app.post('/api/hr-requests', async (req, res) => {
+  const actor = req.user!;
+  const schema = z.object({
+    type: z.enum(['regularization', 'leave', 'comp_off']),
+    date: z.string().min(4),
+    endDate: z.string().optional(),
+    subType: z.string().max(60).optional(),
+    requestedIn: z.string().max(20).optional(),
+    requestedOut: z.string().max(20).optional(),
+    hours: z.number().min(0.5).max(24).optional(),
+    reason: z.string().min(3).max(500),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please complete all required request fields.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const record: HrRequestRecord = {
+    id: `hrr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    type: parsed.data.type,
+    uid: actor.uid,
+    displayName: actor.displayName,
+    role: actor.role,
+    departmentSlug: resolveUserDepartmentSlug(actor),
+    status: 'pending',
+    date: parsed.data.date,
+    endDate: parsed.data.endDate,
+    subType: parsed.data.subType,
+    requestedIn: parsed.data.requestedIn,
+    requestedOut: parsed.data.requestedOut,
+    hours: parsed.data.hours,
+    reason: parsed.data.reason.trim(),
+    createdAt: now,
+    updatedAt: now,
+  };
+  await store.saveHrRequest(record);
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    message: `Submitted ${record.type.replace(/_/g, ' ')} request (${record.date}).`,
+  });
+  res.status(201).json({ request: record });
+});
+
+app.get('/api/hr-requests/approvals', async (req, res) => {
+  const actor = req.user!;
+  const all = await store.listHrRequests();
+  const canApproveAll = actor.role === 'admin' || actor.role === 'hr_manager';
+  res.json({
+    canApprove: canApproveAll,
+    requests: canApproveAll ? all : all.filter((r) => r.uid === actor.uid),
+  });
+});
+
+app.patch('/api/hr-requests/:id/decision', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role !== 'admin' && actor.role !== 'hr_manager') {
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      message: `HR APPROVAL BLOCKED (403): ${actor.displayName} attempted to approve/reject HR request ${req.params.id}.`,
+    });
+    res.status(403).json({
+      error: 'Only HR Manager or Admin can approve or reject Regularization, Leave, and Comp-Off requests.',
+    });
+    return;
+  }
+  const existing = await store.getHrRequest(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'HR request not found.' });
+    return;
+  }
+  const schema = z.object({
+    status: z.enum(['approved', 'rejected']),
+    reviewNote: z.string().max(400).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid decision payload.' });
+    return;
+  }
+  existing.status = parsed.data.status;
+  existing.reviewNote = parsed.data.reviewNote?.trim() || null;
+  existing.reviewedByUid = actor.uid;
+  existing.reviewedByName = actor.displayName;
+  existing.reviewedAt = new Date().toISOString();
+  existing.updatedAt = existing.reviewedAt;
+  await store.saveHrRequest(existing);
+  await store.addAudit({
+    category: 'security',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: existing.uid,
+    message: `${existing.status.toUpperCase()} ${existing.type.replace(/_/g, ' ')} request for ${existing.displayName}.`,
+  });
+  res.json({ request: existing });
+});
+
+// Independent HR Firewall Endpoint (Diagram 6)
+// HR Employee Management API (strictly HR Manager & Admin ONLY; HR cannot create/modify/delete Admin!)
+function requireHrOrAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const actor = req.user!;
+  if (actor.role !== 'admin' && actor.role !== 'hr_manager') {
+    store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      message: `HR FIREWALL BLOCKED (403): ${ROLE_META[actor.role].short} attempted HR Employee Management (${req.path}).`,
+    });
+    res.status(403).json({ error: 'STRICT HR FIREWALL (403): Only HR Manager and Admin can manage employees here.' });
+    return;
+  }
+  next();
+}
+
+app.get('/api/hr/departments', requireHrOrAdmin, async (_req, res) => {
+  const [depts, users, tasks] = await Promise.all([
+    store.listDepartments(),
+    store.listUsers(),
+    store.listTasks(),
+  ]);
+  res.json({
+    departments: depts.map((d) => {
+      const members = users.filter((u) => resolveUserDepartmentSlug(u) === d.slug);
+      const ids = new Set(members.map((m) => m.uid));
+      const deptTasks = tasks.filter((t) => ids.has(t.assigneeUid));
+      return {
+        ...d,
+        members: members.length,
+        tasks: deptTasks.length,
+        open: deptTasks.filter((t) => t.status !== 'completed').length,
+      };
+    }),
+  });
+});
+
+app.get('/api/hr/employees', requireHrOrAdmin, async (_req, res) => {
+  const users = await store.listUsers();
+  res.json({
+    employees: users.map((u) =>
+      sanitizeUser({
+        ...u,
+        departmentSlug: resolveUserDepartmentSlug(u),
+        allowedDepartments: resolveAuthorizedDepartments(u),
+        portalAccess: resolvePortalAccess(u),
+      })
+    ),
+  });
+});
+
+app.post('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
+  const actor = req.user!;
+  const schema = z.object({
+    displayName: z.string().min(2).max(120),
+    email: z.string().email(),
+    password: z.string().min(6).max(120).optional(),
+    departmentSlug: z.string().min(2).max(80),
+    designation: z.string().min(2).max(120).optional(),
+    role: z.enum([
+      'admin', 'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client',
+    ]),
+    seniorUid: z.string().nullable().optional(),
+    allowedDepartments: z.array(z.string()).optional(),
+    active: z.boolean().default(true),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid employee data.' });
+    return;
+  }
+  if (parsed.data.role === 'admin' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only Admin can create Admin accounts.' });
+    return;
+  }
+  const existingUsers = await store.listUsers();
+  if (existingUsers.some((u) => u.email.toLowerCase() === parsed.data.email.toLowerCase())) {
+    res.status(409).json({ error: 'An account with this email already exists.' });
+    return;
+  }
+  const ts = new Date().toISOString();
+  const role = parsed.data.role as Role;
+  const uid = `u_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+  const allowed = Array.from(new Set([parsed.data.departmentSlug, ...(parsed.data.allowedDepartments || [])]));
+  const newUser: UserProfile = {
+    uid,
+    displayName: parsed.data.displayName.trim(),
+    email: parsed.data.email.trim().toLowerCase(),
+    passwordHash: hashPassword(parsed.data.password || 'User@123'),
+    role,
+    department: departmentSlugToBaseDept(parsed.data.departmentSlug),
+    departmentSlug: parsed.data.departmentSlug,
+    designation: parsed.data.designation?.trim() || ROLE_META[role].label,
+    allowedDepartments: role !== 'admin' && role !== 'hr_manager' ? allowed.filter((s) => s !== 'hr') : allowed,
+    previousDepartmentHistory: [],
+    active: parsed.data.active,
+    chatEnabled: role === 'hr_manager' || role === 'admin',
+    portalAccess: role === 'admin' ? ['admin'] : ['user'],
+    isAdminAuthorized: role === 'admin',
+    seniorUid: parsed.data.seniorUid ?? null,
+    jrPmCanAssignProduction: false,
+    permissions: defaultPermissionsForRole(role),
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await store.createUser(newUser);
+  await store.addAudit({
+    category: 'permission',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: newUser.uid,
+    message: `HR created employee "${newUser.displayName}" → ${newUser.departmentSlug} (${ROLE_META[role].short}).`,
+  });
+  res.status(201).json({ employee: sanitizeUser(newUser) });
+});
+
+app.put('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
+  const actor = req.user!;
+  const target = await store.getUser(String(req.params.uid));
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  if ((target.role === 'admin' || req.body.role === 'admin') && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only Admin can modify or assign Admin accounts.' });
+    return;
+  }
+  const schema = z.object({
+    displayName: z.string().min(2).max(120).optional(),
+    departmentSlug: z.string().min(2).max(80).optional(),
+    designation: z.string().min(2).max(120).optional(),
+    role: z.enum([
+      'admin', 'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client',
+    ]).optional(),
+    seniorUid: z.string().nullable().optional(),
+    allowedDepartments: z.array(z.string()).optional(),
+    active: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid employee update payload.' });
+    return;
+  }
+  const prevSlug = resolveUserDepartmentSlug(target);
+  const nextSlug = parsed.data.departmentSlug || prevSlug;
+  const history = [...(target.previousDepartmentHistory || [])];
+  const deptChanged = nextSlug !== prevSlug;
+  if (deptChanged) {
+    history.unshift({ fromSlug: prevSlug, toSlug: nextSlug, changedAt: new Date().toISOString(), changedByUid: actor.uid });
+  }
+  const nextRole = (parsed.data.role as Role) || target.role;
+  let nextAllowed = parsed.data.allowedDepartments
+    ? Array.from(new Set([nextSlug, ...parsed.data.allowedDepartments]))
+    : deptChanged
+      ? [nextSlug]
+      : resolveAuthorizedDepartments(target);
+  if (nextRole !== 'admin' && nextRole !== 'hr_manager') {
+    nextAllowed = nextAllowed.filter((s) => s !== 'hr');
+  }
+  const updated = await store.updateUser(target.uid, {
+    displayName: parsed.data.displayName?.trim() || target.displayName,
+    role: nextRole,
+    departmentSlug: nextSlug,
+    department: departmentSlugToBaseDept(nextSlug),
+    designation: parsed.data.designation?.trim() || target.designation,
+    allowedDepartments: nextAllowed,
+    previousDepartmentHistory: history,
+    seniorUid: parsed.data.seniorUid !== undefined ? parsed.data.seniorUid : target.seniorUid,
+    active: parsed.data.active !== undefined ? parsed.data.active : target.active,
+    ...(parsed.data.role && parsed.data.role !== target.role ? { permissions: defaultPermissionsForRole(nextRole) } : {}),
+  });
+  await store.addAudit({
+    category: 'permission',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: target.uid,
+    message: deptChanged
+      ? `HR reassigned ${target.displayName}: ${prevSlug} → ${nextSlug}.`
+      : `HR updated employee "${target.displayName}".`,
+  });
+  res.json({ employee: sanitizeUser(updated!) });
+});
+
+app.delete('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
+  const actor = req.user!;
+  const uid = String(req.params.uid);
+  if (uid === actor.uid) {
+    res.status(400).json({ error: 'You cannot delete your own active account.' });
+    return;
+  }
+  const target = await store.getUser(uid);
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  if (target.role === 'admin' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only Admin can delete Admin accounts.' });
+    return;
+  }
+  await store.deleteUser(target.uid);
+  await store.addAudit({
+    category: 'security',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: target.uid,
+    message: `HR deleted employee "${target.displayName}" (${target.email}).`,
+  });
+  res.json({ ok: true, deletedUid: target.uid });
+});
+
+app.get('/api/hr/overview', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role !== 'admin' && actor.role !== 'hr_manager') {
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      message: `FIREWALL BLOCKED: ${ROLE_META[actor.role].short} attempted to access confidential HR module.`,
+    });
+    res.status(403).json({
+      error: 'STRICT HR FIREWALL (403): Only HR Manager and Admin / Super Admin can access confidential HR data.',
+    });
+    return;
+  }
+  const users = await store.listUsers();
+  res.json({
+    pillars: [
+      { id: 1, group: 'Employee Lifecycle', title: 'Recruitment', status: 'Active' },
+      { id: 2, group: 'Employee Lifecycle', title: 'Employee Onboarding', status: 'Active' },
+      { id: 3, group: 'Attendance, Leave & Payroll', title: 'Attendance Tracking', status: 'Active' },
+      { id: 4, group: 'Attendance, Leave & Payroll', title: 'Leave Management', status: 'Active' },
+      { id: 5, group: 'Attendance, Leave & Payroll', title: 'Salary & Payroll (Locked)', status: 'Confidential' },
+      { id: 6, group: 'Employee Lifecycle', title: 'Employee Records (Confidential)', status: 'Confidential' },
+      { id: 7, group: 'Culture, Training & Policies', title: 'Performance Management', status: 'Active' },
+      { id: 8, group: 'Culture, Training & Policies', title: 'Employee Engagement', status: 'Active' },
+      { id: 9, group: 'Culture, Training & Policies', title: 'Conflict Management (Private)', status: 'Confidential' },
+      { id: 10, group: 'Culture, Training & Policies', title: 'Training & Development', status: 'Active' },
+      { id: 11, group: 'Culture, Training & Policies', title: 'Company Policies', status: 'Active' },
+      { id: 12, group: 'Employee Lifecycle', title: 'Exit Management', status: 'Confidential' },
+    ],
+    headcount: users.filter((u) => u.role !== 'client').length,
+  });
+});
+
+// Guard listen so tests can import { app } cleanly without port conflicts
+const isMainModule = process.argv[1]?.endsWith('index.js') || process.argv[1]?.endsWith('index.ts');
+if (isMainModule) {
+  (async () => {
+    const mongoConnected = await initMongo();
+    if (mongoConnected) {
+      await store.seedMongoIfEmpty();
+    }
+    const server = app.listen(PORT, () => {
+      const mode = store.getMode();
+      const dbLabel = mode === 'mongodb' ? `mongodb:${store.getMongoDbName()}` : mode;
+      console.log(`AdsVentures Lab V2 API listening on http://localhost:${PORT} (mode: ${dbLabel})`);
+    });
+    const shutdown = async () => {
+      await closeMongo();
+      server.close(() => process.exit(0));
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+  })();
+}

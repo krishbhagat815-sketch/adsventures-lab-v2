@@ -1,0 +1,143 @@
+rules_version = '2';
+
+// AdsVentures Lab V2 — Hardened Firestore Security Rules
+// Enforces:
+// 1. Strict separation of Admin Portal vs User Portal via server-managed profile flags & custom claims.
+// 2. Self-escalation blocked: users can never modify role, portalAccess, isAdminAuthorized, permissions, or active.
+// 3. HR Manager isolation: non-HR roles (including Sr. PM) cannot read HR records or assign HR tasks.
+// 4. Hard publishing lock: publish requires internalApproved && clientApproved && pmPostClientAssigned && dmmPostClientAssigned.
+// 5. Global settings strictly restricted to authorised Admin Portal accounts.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function mePath() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function hasProfile() { return signedIn() && exists(mePath()); }
+    function me() { return get(mePath()).data; }
+    function isActive() { return hasProfile() && me().get('active', true) == true; }
+    function role() { return me().get('role', 'client'); }
+
+    // Portal-level authorization helpers (checks both server profile and optional Auth custom claim)
+    function portalList() {
+      return me().get('portalAccess', role() == 'admin' ? ['admin'] : ['user']);
+    }
+    function isAdmin() {
+      return isActive()
+        && (role() == 'admin' || me().get('isAdminAuthorized', false) == true)
+        && ('admin' in portalList());
+    }
+    function isUserPortalMember() {
+      return isActive() && ('user' in portalList());
+    }
+
+    function isSrPM() { return isUserPortalMember() && role() == 'sr_pm'; }
+    function isSrDMM() { return isUserPortalMember() && role() == 'sr_dmm'; }
+    function isJrDMM() { return isUserPortalMember() && role() == 'jr_dmm'; }
+    function isHR() { return isUserPortalMember() && role() == 'hr_manager'; }
+    function isClient() { return isUserPortalMember() && role() == 'client'; }
+    function isInternal() { return isActive() && role() != 'client'; }
+    function isSrOf(targetRole) {
+      return (role() == 'sr_dmm' && targetRole == 'jr_dmm')
+          || (role() == 'sr_pm' && targetRole == 'jr_pm')
+          || (role() == 'sr_gd' && targetRole == 'jr_gd')
+          || (role() == 'sr_ve' && targetRole == 'jr_ve')
+          || (role() == 'sr_vg' && targetRole == 'jr_vg');
+    }
+
+    // Users — strict anti-privilege-escalation guard (blocks changing role, departmentSlug, allowedDepartments, portalAccess, active)
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin() || (isUserPortalMember() && isInternal()));
+      allow create: if isAdmin();
+      allow update: if isAdmin()
+                    || (signedIn() && request.auth.uid == uid
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'updatedAt']));
+      allow delete: if isAdmin() && uid != request.auth.uid;
+    }
+
+    // Dynamic Departments — readable by authenticated users, writable strictly by Admin
+    match /departments/{slug} {
+      allow read: if isAdmin() || isUserPortalMember();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Admin-only Global Settings
+    match /settings/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Manager-controlled 8-level module permissions (0..7)
+    match /permissions/{targetUid} {
+      allow read: if signedIn() && (request.auth.uid == targetUid || isAdmin() || isSrPM() || isSrDMM());
+      allow write: if isAdmin() || (
+        isUserPortalMember()
+        && isInternal()
+        && exists(/databases/$(database)/documents/users/$(targetUid))
+        && isSrOf(get(/databases/$(database)/documents/users/$(targetUid)).data.role)
+        && request.resource.data.updatedBy == request.auth.uid
+      );
+    }
+
+    // Tasks — HR strictly excluded from PM assignment
+    match /tasks/{taskId} {
+      allow read: if isAdmin()
+                  || (isHR() && resource.data.department == 'hr')
+                  || (isUserPortalMember() && !isHR() && !isClient() && resource.data.department != 'hr');
+      allow create: if isAdmin()
+                    || (isSrPM() && request.resource.data.department != 'hr')
+                    || (isHR() && request.resource.data.department == 'hr')
+                    || (isUserPortalMember() && !isClient() && request.resource.data.assignedByUid == request.auth.uid && request.resource.data.department != 'hr');
+      allow update: if isAdmin()
+                    || (isHR() && resource.data.department == 'hr')
+                    || (isUserPortalMember() && !isClient() && resource.data.department != 'hr'
+                        && (isSrPM() || resource.data.assigneeUid == request.auth.uid || resource.data.assignedByUid == request.auth.uid));
+      allow delete: if isAdmin() || (isSrPM() && resource.data.department != 'hr');
+    }
+
+    // Workflow items (Diagram 5 pipeline — fixed field names pmPostClientAssigned / dmmPostClientAssigned)
+    match /workflows/{wfId} {
+      allow read: if isAdmin()
+                  || (isClient() && resource.data.clientUid == request.auth.uid)
+                  || (isUserPortalMember() && !isHR() && !isClient());
+      allow create: if isAdmin() || isSrDMM() || isSrPM();
+      allow update: if isAdmin()
+                    || (isUserPortalMember() && !isHR() && !isClient() && (
+                        request.resource.data.stage != 'published'
+                        || (resource.data.internalApproved == true
+                            && resource.data.clientApproved == true
+                            && resource.data.pmPostClientAssigned == true
+                            && resource.data.dmmPostClientAssigned == true
+                            && (isJrDMM() || isSrDMM()))
+                    ))
+                    || (isClient() && resource.data.clientUid == request.auth.uid
+                        && resource.data.stage == 'client_review'
+                        && request.resource.data.diff(resource.data).affectedKeys()
+                           .hasOnly(['stage', 'clientApproved', 'clientFeedback', 'history', 'updatedAt']));
+      allow delete: if isAdmin() || isSrPM();
+    }
+
+    // Clients
+    match /clients/{clientId} {
+      allow read: if isAdmin() || (isUserPortalMember() && !isHR() && !isClient());
+      allow create, update, delete: if isAdmin() || isSrPM() || isSrDMM();
+    }
+
+    // Attendance — users manage only their own; team overview restricted to Admin / HR
+    match /attendance/{docId} {
+      allow read: if isAdmin() || isHR() || (isUserPortalMember() && resource.data.uid == request.auth.uid);
+      allow create, update: if isAdmin() || (isUserPortalMember() && request.resource.data.uid == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    // HR Confidential collections — strictly HR Manager & Admin ONLY
+    match /hrRecords/{docId} {
+      allow read, write: if isAdmin() || isHR();
+    }
+
+    // Audit Logs — append-only; read restricted to Admin & HR (managers see department audit via API)
+    match /auditLogs/{logId} {
+      allow read: if isAdmin() || isHR();
+      allow create: if isInternal();
+      allow update, delete: if false;
+    }
+  }
+}

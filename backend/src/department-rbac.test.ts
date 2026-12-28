@@ -1,0 +1,1277 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { after, before, test } from 'node:test';
+import { app } from './index.js';
+import { setTestMailSender } from './mailer.js';
+
+let server: http.Server;
+let baseUrl = '';
+
+async function req(
+  path: string,
+  opts: { method?: string; body?: unknown; token?: string } = {}
+): Promise<{ status: number; data: Record<string, any> }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  const res = await fetch(`${baseUrl}${path}`, {
+    method: opts.method || 'GET',
+    headers,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+  return { status: res.status, data };
+}
+
+before(async () => {
+  server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('Failed to bind ephemeral port.');
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+after(async () => {
+  await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+});
+
+test('Dynamic Dept 1: Admin creates a custom department and it appears dynamically', async () => {
+  const adminLogin = await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminToken = adminLogin.data.token as string;
+
+  const created = await req('/api/admin/departments', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      name: 'Brand Strategy',
+      code: 'BS',
+      description: 'Positioning & brand voice',
+      customMenus: ['Strategy Briefs', 'Client Decks'],
+    },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.department.slug, 'brand_strategy');
+  assert.ok(created.data.department.menuItems.some((m: any) => m.label === 'Strategy Briefs'));
+});
+
+test('Dynamic Dept 2: Automatic department login redirection (GD -> Graphic Design, VE -> Video Editing)', async () => {
+  const gdLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  assert.equal(gdLogin.status, 200);
+  assert.equal(gdLogin.data.redirectPath, '/user/dept/graphic_design');
+  assert.ok(gdLogin.data.departmentRecord.menuItems.some((m: any) => m.label === 'My Design Tasks'));
+
+  const veLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.ve@adsventureslab.local', password: 'User@123' },
+  });
+  assert.equal(veLogin.status, 200);
+  assert.equal(veLogin.data.redirectPath, '/user/dept/video_editing');
+  assert.ok(veLogin.data.departmentRecord.menuItems.some((m: any) => m.label === 'Raw Footage'));
+});
+
+test('Dynamic Dept 3: Cross-department URL/API access blocked with HTTP 403', async () => {
+  const gdLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  const gdToken = gdLogin.data.token as string;
+
+  const own = await req('/api/user/dept/graphic_design', { token: gdToken });
+  assert.equal(own.status, 200);
+
+  const other = await req('/api/user/dept/video_editing', { token: gdToken });
+  assert.equal(other.status, 403);
+
+  const hrAttempt = await req('/api/user/dept/hr', { token: gdToken });
+  assert.equal(hrAttempt.status, 403);
+});
+
+test('Dynamic Dept 4: Admin creates employee & reassigns department -> old access revoked, history preserved', async () => {
+  const adminLogin = await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  });
+  const adminToken = adminLogin.data.token as string;
+
+  const created = await req('/api/admin/employees', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      displayName: 'Test Designer',
+      email: 'test.designer@adsventureslab.local',
+      password: 'User@123',
+      departmentSlug: 'graphic_design',
+      designation: 'Visual Designer',
+      role: 'jr_gd',
+      active: true,
+    },
+  });
+  assert.equal(created.status, 201);
+  const empUid = created.data.employee.uid as string;
+
+  const empLogin1 = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'test.designer@adsventureslab.local', password: 'User@123' },
+  });
+  assert.equal(empLogin1.data.redirectPath, '/user/dept/graphic_design');
+  const empToken = empLogin1.data.token as string;
+
+  // Admin dynamically moves employee from graphic_design -> seo
+  const moved = await req(`/api/admin/employees/${empUid}`, {
+    method: 'PUT',
+    token: adminToken,
+    body: { departmentSlug: 'seo', designation: 'SEO Analyst' },
+  });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.data.employee.departmentSlug, 'seo');
+  assert.equal(moved.data.employee.previousDepartmentHistory.length, 1);
+  assert.equal(moved.data.employee.previousDepartmentHistory[0].fromSlug, 'graphic_design');
+  assert.equal(moved.data.employee.previousDepartmentHistory[0].toSlug, 'seo');
+
+  // Even with existing token, /api/user/me immediately reflects NEW department redirect!
+  const meAfter = await req('/api/user/me', { token: empToken });
+  assert.equal(meAfter.data.redirectPath, '/user/dept/seo');
+
+  // Old department is IMMEDIATELY blocked (403)
+  const oldDept = await req('/api/user/dept/graphic_design', { token: empToken });
+  assert.equal(oldDept.status, 403);
+
+  // New department is ALLOWED (200)
+  const newDept = await req('/api/user/dept/seo', { token: empToken });
+  assert.equal(newDept.status, 200);
+});
+
+test('Dynamic Dept 5: Sr. PM accesses authorized non-HR departments but is blocked from HR', async () => {
+  const pmLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  });
+  const pmToken = pmLogin.data.token as string;
+
+  const gd = await req('/api/user/dept/graphic_design', { token: pmToken });
+  assert.equal(gd.status, 200);
+
+  const ve = await req('/api/user/dept/video_editing', { token: pmToken });
+  assert.equal(ve.status, 200);
+
+  const hr = await req('/api/user/dept/hr', { token: pmToken });
+  assert.equal(hr.status, 403);
+});
+
+test('Dynamic Dept 6: Default Personal HR (Leave/Regularization/Comp-Off) & HR Approvals Firewall', async () => {
+  const gdLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  const gdToken = gdLogin.data.token as string;
+
+  const veLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.ve@adsventureslab.local', password: 'User@123' },
+  });
+  const veToken = veLogin.data.token as string;
+
+  const hrLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  });
+  const hrToken = hrLogin.data.token as string;
+
+  // Graphic Designer submits Leave & Comp-Off requests
+  const leave = await req('/api/hr-requests', {
+    method: 'POST',
+    token: gdToken,
+    body: {
+      type: 'leave',
+      date: '2027-01-10',
+      endDate: '2027-01-11',
+      subType: 'Casual Leave',
+      reason: 'Family event',
+    },
+  });
+  assert.equal(leave.status, 201);
+  const leaveId = leave.data.request.id as string;
+
+  const reg = await req('/api/hr-requests', {
+    method: 'POST',
+    token: gdToken,
+    body: {
+      type: 'regularization',
+      date: '2026-12-24',
+      requestedIn: '09:30',
+      requestedOut: '18:30',
+      reason: 'Missed punch-in',
+    },
+  });
+  assert.equal(reg.status, 201);
+
+  const compOff = await req('/api/hr-requests', {
+    method: 'POST',
+    token: gdToken,
+    body: {
+      type: 'comp_off',
+      date: '2026-12-20',
+      hours: 6,
+      reason: 'Sunday client shoot',
+    },
+  });
+  assert.equal(compOff.status, 201);
+
+  // Another department employee (Video Editor) cannot see Graphic Designer's HR requests
+  const veQueue = await req('/api/hr-requests/approvals', { token: veToken });
+  assert.equal(veQueue.status, 200);
+  assert.equal(veQueue.data.canApprove, false);
+  assert.equal(veQueue.data.requests.some((r: any) => r.id === leaveId), false);
+
+  // Graphic Designer cannot approve their own request (HTTP 403)
+  const selfApprove = await req(`/api/hr-requests/${leaveId}/decision`, {
+    method: 'PATCH',
+    token: gdToken,
+    body: { status: 'approved' },
+  });
+  assert.equal(selfApprove.status, 403);
+
+  // HR Manager sees all requests and approves Leave request
+  const hrQueue = await req('/api/hr-requests/approvals', { token: hrToken });
+  assert.equal(hrQueue.status, 200);
+  assert.equal(hrQueue.data.canApprove, true);
+  assert.ok(hrQueue.data.requests.some((r: any) => r.id === leaveId));
+
+  const approved = await req(`/api/hr-requests/${leaveId}/decision`, {
+    method: 'PATCH',
+    token: hrToken,
+    body: { status: 'approved', reviewNote: 'Approved by HR' },
+  });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.data.request.status, 'approved');
+});
+
+test('Dynamic Dept 7: Team Chat locked until HR adds employees', async () => {
+  const gdLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  const gdToken = gdLogin.data.token as string;
+
+  const hrLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  });
+  const hrToken = hrLogin.data.token as string;
+
+  // Before HR adds jr_gd: GET returns chatEnabled=false and POST message returns 403
+  const beforeGet = await req('/api/chat', { token: gdToken });
+  assert.equal(beforeGet.status, 200);
+  assert.equal(beforeGet.data.chatEnabled, false);
+  assert.equal(beforeGet.data.groups.length, 0);
+
+  const beforeSend = await req('/api/chat/messages', {
+    method: 'POST',
+    token: gdToken,
+    body: { threadId: 'dm_u_hr__u_jr_gd', text: 'Hello before HR approval' },
+  });
+  assert.equal(beforeSend.status, 403);
+
+  // Non-HR employee cannot add themselves to Team Chat (403)
+  const selfAdd = await req('/api/chat/members/u_jr_gd', {
+    method: 'PUT',
+    token: gdToken,
+    body: { chatEnabled: true },
+  });
+  assert.equal(selfAdd.status, 403);
+
+  // HR Manager adds jr_gd to Team Chat -> allowed!
+  const hrAdd = await req('/api/chat/members/u_jr_gd', {
+    method: 'PUT',
+    token: hrToken,
+    body: { chatEnabled: true },
+  });
+  assert.equal(hrAdd.status, 200);
+
+  const afterGet = await req('/api/chat', { token: gdToken });
+  assert.equal(afterGet.data.chatEnabled, true);
+
+  // Can now message HR (who is chatEnabled by default)
+  const afterSend = await req('/api/chat/messages', {
+    method: 'POST',
+    token: gdToken,
+    body: { threadId: 'dm_u_hr__u_jr_gd', text: 'Hello after HR added me!' },
+  });
+  assert.equal(afterSend.status, 201);
+
+  // Cannot DM another colleague (jr_ve) who is NOT added by HR yet!
+  const blockedDm = await req('/api/chat/messages', {
+    method: 'POST',
+    token: gdToken,
+    body: { threadId: 'dm_u_jr_gd__u_jr_ve', text: 'Trying to DM unapproved user' },
+  });
+  assert.equal(blockedDm.status, 403);
+
+  // HR removes jr_gd -> immediately locked again (403)
+  await req('/api/chat/members/u_jr_gd', {
+    method: 'PUT',
+    token: hrToken,
+    body: { chatEnabled: false },
+  });
+  const afterRemove = await req('/api/chat/messages', {
+    method: 'POST',
+    token: gdToken,
+    body: { threadId: 'dm_u_hr__u_jr_gd', text: 'Should be blocked again' },
+  });
+  assert.equal(afterRemove.status, 403);
+});
+
+test('Dynamic Dept 8: Admin has full delete access (force-deletes dept & safely reassigns members)', async () => {
+  const adminLogin = await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  });
+  const adminToken = adminLogin.data.token as string;
+
+  // Create a temp department with 1 temp employee assigned
+  const tmpDept = await req('/api/admin/departments', {
+    method: 'POST',
+    token: adminToken,
+    body: { name: 'Temp Promo', code: 'TP', description: 'Temporary' },
+  });
+  assert.equal(tmpDept.status, 201);
+
+  const tmpEmp = await req('/api/admin/employees', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      displayName: 'Temp User',
+      email: 'temp.delete@adsventureslab.local',
+      password: 'User@123',
+      departmentSlug: 'temp_promo',
+      role: 'jr_dmm',
+    },
+  });
+  assert.equal(tmpEmp.status, 201);
+  const tmpUid = tmpEmp.data.employee.uid as string;
+
+  // Admin force-deletes department EVEN WITH employee assigned -> 200 & employee safely moved!
+  const forceDel = await req('/api/admin/departments/temp_promo', {
+    method: 'DELETE',
+    token: adminToken,
+  });
+  assert.equal(forceDel.status, 200);
+  assert.equal(forceDel.data.reassignedCount, 1);
+  assert.equal(forceDel.data.fallbackSlug, 'project_management');
+
+  // Cannot delete own Admin account (400)
+  const selfDel = await req('/api/admin/employees/u_admin', {
+    method: 'DELETE',
+    token: adminToken,
+  });
+  assert.equal(selfDel.status, 400);
+
+  // Clean up temp employee (200)
+  const delEmp = await req(`/api/admin/employees/${tmpUid}`, {
+    method: 'DELETE',
+    token: adminToken,
+  });
+  assert.equal(delEmp.status, 200);
+
+  // Delete empty custom department created in test 1 (200)
+  const emptyDept = await req('/api/admin/departments/brand_strategy', {
+    method: 'DELETE',
+    token: adminToken,
+  });
+  assert.equal(emptyDept.status, 200);
+});
+
+test('Dynamic Dept 9: HR Employee Management allowed for HR, blocked for Sr. PM, cannot escalate to Admin', async () => {
+  const hrLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  });
+  const hrToken = hrLogin.data.token as string;
+
+  const pmLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  });
+  const pmToken = pmLogin.data.token as string;
+
+  // Sr. PM strictly blocked from HR Employee Management (403)
+  const pmBlocked = await req('/api/hr/employees', { token: pmToken });
+  assert.equal(pmBlocked.status, 403);
+
+  // HR cannot create an Admin account (403)
+  const hrAdminCreate = await req('/api/hr/employees', {
+    method: 'POST',
+    token: hrToken,
+    body: {
+      displayName: 'Fake Admin',
+      email: 'fake.admin@adsventureslab.local',
+      password: 'User@123',
+      departmentSlug: 'project_management',
+      role: 'admin',
+    },
+  });
+  assert.equal(hrAdminCreate.status, 403);
+
+  // HR cannot delete Admin account (403)
+  const hrAdminDel = await req('/api/hr/employees/u_admin', {
+    method: 'DELETE',
+    token: hrToken,
+  });
+  assert.equal(hrAdminDel.status, 403);
+
+  // HR creates, updates, and deletes a regular employee cleanly (201 / 200 / 200)
+  const created = await req('/api/hr/employees', {
+    method: 'POST',
+    token: hrToken,
+    body: {
+      displayName: 'HR Added Designer',
+      email: 'hr.added@adsventureslab.local',
+      password: 'User@123',
+      departmentSlug: 'graphic_design',
+      role: 'jr_gd',
+    },
+  });
+  assert.equal(created.status, 201);
+  const uid = created.data.employee.uid as string;
+
+  const edited = await req(`/api/hr/employees/${uid}`, {
+    method: 'PUT',
+    token: hrToken,
+    body: { departmentSlug: 'video_editing', designation: 'Jr. Editor' },
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.data.employee.departmentSlug, 'video_editing');
+
+  const deleted = await req(`/api/hr/employees/${uid}`, {
+    method: 'DELETE',
+    token: hrToken,
+  });
+  assert.equal(deleted.status, 200);
+});
+
+test('Dynamic Dept 10: Live IN/OUT reflects on Attendance Sheet & HR/Admin can edit it', async () => {
+  const hrLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  });
+  const hrToken = hrLogin.data.token as string;
+
+  const gdLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  const gdToken = gdLogin.data.token as string;
+
+  const today = new Date().toISOString().slice(0, 10);
+
+  // Employee IN reflects immediately on HR Attendance Sheet
+  const sheet1 = await req(`/api/attendance/overview?date=${today}`, { token: hrToken });
+  assert.equal(sheet1.status, 200);
+  const gdRow1 = sheet1.data.records.find((r: any) => r.uid === 'u_jr_gd');
+  assert.equal(gdRow1.status, 'in');
+
+  // Employee punches OUT -> reflects immediately on HR Attendance Sheet
+  const outRes = await req('/api/attendance/punch', {
+    method: 'POST',
+    token: gdToken,
+    body: { action: 'out' },
+  });
+  assert.equal(outRes.status, 200);
+
+  const sheet2 = await req(`/api/attendance/overview?date=${today}`, { token: hrToken });
+  const gdRow2 = sheet2.data.records.find((r: any) => r.uid === 'u_jr_gd');
+  assert.equal(gdRow2.status, 'out');
+
+  // Regular employee cannot edit attendance (403)
+  const deniedEdit = await req(`/api/attendance/u_jr_gd/${today}`, {
+    method: 'PUT',
+    token: gdToken,
+    body: { status: 'in', loggedMinutes: 480 },
+  });
+  assert.equal(deniedEdit.status, 403);
+
+  // HR Manager edits attendance record -> 200 & persisted!
+  const hrEdit = await req(`/api/attendance/u_jr_gd/${today}`, {
+    method: 'PUT',
+    token: hrToken,
+    body: { status: 'out', loggedMinutes: 510, note: 'Corrected shift hours' },
+  });
+  assert.equal(hrEdit.status, 200);
+  assert.equal(hrEdit.data.record.loggedMinutes, 510);
+  assert.equal(hrEdit.data.record.dayStatus, 'full_day');
+  assert.equal(hrEdit.data.record.note, 'Corrected shift hours');
+});
+
+test('Dynamic Dept 11: Auto-calculates Logged Time, Half Day, Full Day & Short Day', async () => {
+  const hrLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  });
+  const hrToken = hrLogin.data.token as string;
+  const testDate = '2026-12-20';
+
+  // 1. OUT < IN rejected with HTTP 400
+  const badRange = await req(`/api/attendance/u_jr_ve/${testDate}`, {
+    method: 'PUT',
+    token: hrToken,
+    body: {
+      status: 'out',
+      inTime: `${testDate}T14:00:00.000Z`,
+      outTime: `${testDate}T10:00:00.000Z`,
+      autoCalc: true,
+    },
+  });
+  assert.equal(badRange.status, 400);
+
+  // 2. 3h shift (180m) -> Auto Logged Time = 180m & dayStatus = short_day
+  const shortRes = await req(`/api/attendance/u_jr_ve/${testDate}`, {
+    method: 'PUT',
+    token: hrToken,
+    body: {
+      status: 'out',
+      inTime: `${testDate}T09:00:00.000Z`,
+      outTime: `${testDate}T12:00:00.000Z`,
+      autoCalc: true,
+    },
+  });
+  assert.equal(shortRes.status, 200);
+  assert.equal(shortRes.data.record.loggedMinutes, 180);
+  assert.equal(shortRes.data.record.dayStatus, 'short_day');
+
+  // 3. 5h shift (300m) -> Auto Logged Time = 300m & dayStatus = half_day
+  const halfRes = await req(`/api/attendance/u_jr_ve/${testDate}`, {
+    method: 'PUT',
+    token: hrToken,
+    body: {
+      status: 'out',
+      inTime: `${testDate}T09:00:00.000Z`,
+      outTime: `${testDate}T14:00:00.000Z`,
+      autoCalc: true,
+    },
+  });
+  assert.equal(halfRes.status, 200);
+  assert.equal(halfRes.data.record.loggedMinutes, 300);
+  assert.equal(halfRes.data.record.dayStatus, 'half_day');
+
+  // 4. 8h 30m shift (510m) without passing loggedMinutes -> Auto-calculated full_day!
+  const fullRes = await req(`/api/attendance/u_jr_ve/${testDate}`, {
+    method: 'PUT',
+    token: hrToken,
+    body: {
+      status: 'out',
+      inTime: `${testDate}T09:00:00.000Z`,
+      outTime: `${testDate}T17:30:00.000Z`,
+    },
+  });
+  assert.equal(fullRes.status, 200);
+  assert.equal(fullRes.data.record.loggedMinutes, 510);
+  assert.equal(fullRes.data.record.dayStatus, 'full_day');
+
+  // 5. Attendance sheet reflects auto-calculated values cleanly
+  const sheet = await req(`/api/attendance/overview?date=${testDate}`, { token: hrToken });
+  assert.equal(sheet.status, 200);
+  const veRow = sheet.data.records.find((r: any) => r.uid === 'u_jr_ve');
+  assert.equal(veRow.loggedMinutes, 510);
+  assert.equal(veRow.dayStatus, 'full_day');
+
+  // 6. Regression: Status = 'in' with an OUT time MUST NOT calculate Full Day / 9h!
+  const stillInRes = await req(`/api/attendance/u_jr_ve/${testDate}`, {
+    method: 'PUT',
+    token: hrToken,
+    body: {
+      status: 'in',
+      inTime: `${testDate}T09:30:00.000Z`,
+      outTime: `${testDate}T18:30:00.000Z`,
+      autoCalc: true,
+    },
+  });
+  assert.equal(stillInRes.status, 200);
+  assert.equal(stillInRes.data.record.outTime, null);
+  assert.equal(stillInRes.data.record.loggedMinutes, 0);
+  assert.equal(stillInRes.data.record.dayStatus, 'in_progress');
+});
+
+test('Dynamic Dept 12: Admin can add and remove clients; non-Admin cannot remove clients', async () => {
+  const adminLogin = await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  });
+  const adminToken = adminLogin.data.token as string;
+
+  const gdLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  const gdToken = gdLogin.data.token as string;
+
+  // Phone validation: 9 digits or 11 digits rejected with HTTP 400
+  const badPhone9 = await req('/api/clients', {
+    method: 'POST',
+    token: adminToken,
+    body: { name: 'Bad Phone Nine', phone: '+91 853072492' },
+  });
+  assert.equal(badPhone9.status, 400);
+
+  const badPhone11 = await req('/api/clients', {
+    method: 'POST',
+    token: adminToken,
+    body: { name: 'Bad Phone Eleven', phone: '+91 98765432101' },
+  });
+  assert.equal(badPhone11.status, 400);
+
+  // Admin adds a new client with full details
+  const addRes = await req('/api/clients', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      name: 'Apex Fitness Studio',
+      city: 'Ahmedabad',
+      pointOfContact: 'Brand Head',
+      phone: '+91 98765 43210',
+      email: 'hello@apexfitness.in',
+      industry: 'Fitness',
+      socialHandle: '@apexfitness',
+      monthlyPackage: '₹45,000 / mo',
+      notes: 'Focus on Reels',
+    },
+  });
+  assert.equal(addRes.status, 201);
+  const clientId = addRes.data.client.id as string;
+  assert.equal(addRes.data.client.name, 'Apex Fitness Studio');
+  assert.equal(addRes.data.client.phone, '+91 98765 43210');
+  assert.equal(addRes.data.client.monthlyPackage, '₹45,000 / mo');
+
+  // Admin updates client details
+  const editRes = await req(`/api/clients/${clientId}`, {
+    method: 'PUT',
+    token: adminToken,
+    body: { website: 'https://apexfitness.in', monthlyPackage: '₹60,000 / mo' },
+  });
+  assert.equal(editRes.status, 200);
+  assert.equal(editRes.data.client.website, 'https://apexfitness.in');
+  assert.equal(editRes.data.client.monthlyPackage, '₹60,000 / mo');
+
+  // Non-Admin cannot remove client (HTTP 403)
+  const deniedDel = await req(`/api/clients/${clientId}`, {
+    method: 'DELETE',
+    token: gdToken,
+  });
+  assert.equal(deniedDel.status, 403);
+
+  // Admin removes client (HTTP 200)
+  const delRes = await req(`/api/clients/${clientId}`, {
+    method: 'DELETE',
+    token: adminToken,
+  });
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.data.deletedId, clientId);
+
+  // Confirm client is removed from list
+  const listRes = await req('/api/clients', { token: adminToken });
+  assert.equal(listRes.status, 200);
+  assert.equal(listRes.data.clients.some((c: any) => c.id === clientId), false);
+});
+
+test('Dynamic Dept 13: Daily / Weekly / Monthly employee reports aggregate work & enforce access', async () => {
+  const adminLogin = await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  });
+  const adminToken = adminLogin.data.token as string;
+
+  const gdLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  const gdToken = gdLogin.data.token as string;
+
+  const srPmLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  });
+  const srPmToken = srPmLogin.data.token as string;
+
+  // Create & complete a task for Jr. GD today
+  const today = new Date().toISOString().slice(0, 10);
+  const taskRes = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Diwali Offer Carousel',
+      description: 'Carousel slides for Instagram',
+      assigneeUid: 'u_jr_gd',
+      priority: 'high',
+      dueDate: today,
+    },
+  });
+  assert.equal(taskRes.status, 201);
+  const doneRes = await req(`/api/tasks/${taskRes.data.task.id}/status`, {
+    method: 'PATCH',
+    token: gdToken,
+    body: { status: 'completed' },
+  });
+  assert.equal(doneRes.status, 200);
+
+  // 1. Daily report shows completed task for Jr. GD
+  const daily = await req(`/api/reports/employees?period=daily&date=${today}`, { token: adminToken });
+  assert.equal(daily.status, 200);
+  assert.equal(daily.data.scope, 'all');
+  assert.equal(daily.data.startDate, today);
+  assert.equal(daily.data.endDate, today);
+  const gdDaily = daily.data.records.find((r: any) => r.uid === 'u_jr_gd');
+  assert.ok(gdDaily);
+  assert.ok(gdDaily.tasksCompleted >= 1);
+  assert.ok(gdDaily.completedTaskList.some((t: any) => t.title === 'Diwali Offer Carousel'));
+
+  // 2. Weekly report spans 7 days (Mon..Sun)
+  const weekly = await req('/api/reports/employees?period=weekly&date=2026-12-23', { token: adminToken });
+  assert.equal(weekly.status, 200);
+  assert.equal(weekly.data.startDate, '2026-12-21');
+  assert.equal(weekly.data.endDate, '2026-12-27');
+
+  // 3. Monthly report spans 1st..last day of month
+  const monthly = await req('/api/reports/employees?period=monthly&date=2026-12-15', { token: adminToken });
+  assert.equal(monthly.status, 200);
+  assert.equal(monthly.data.startDate, '2026-12-01');
+  assert.equal(monthly.data.endDate, '2026-12-31');
+
+  // 4. Junior employee sees ONLY their own report
+  const selfReport = await req(`/api/reports/employees?period=daily&date=${today}`, { token: gdToken });
+  assert.equal(selfReport.status, 200);
+  assert.equal(selfReport.data.scope, 'self');
+  assert.equal(selfReport.data.records.length, 1);
+  assert.equal(selfReport.data.records[0].uid, 'u_jr_gd');
+
+  // 5. Sr. PM & Jr. PM see ALL non-HR employees (strict HR firewall preserved)
+  const pmReport = await req(`/api/reports/employees?period=daily&date=${today}`, { token: srPmToken });
+  assert.equal(pmReport.status, 200);
+  assert.equal(pmReport.data.scope, 'all');
+  assert.equal(pmReport.data.records.some((r: any) => r.departmentSlug === 'hr'), false);
+  assert.ok(pmReport.data.records.some((r: any) => r.uid === 'u_jr_gd'));
+
+  const jrPmLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.pm@adsventureslab.local', password: 'User@123' },
+  });
+  const jrPmReport = await req(`/api/reports/employees?period=daily&date=${today}`, { token: jrPmLogin.data.token });
+  assert.equal(jrPmReport.status, 200);
+  assert.equal(jrPmReport.data.scope, 'all');
+  assert.equal(jrPmReport.data.records.some((r: any) => r.departmentSlug === 'hr'), false);
+  assert.ok(jrPmReport.data.records.length > 1);
+
+  // 6. Other senior roles (e.g. Sr. GD) see ONLY their own report
+  const srGdLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  const srGdReport = await req(`/api/reports/employees?period=daily&date=${today}`, { token: srGdLogin.data.token });
+  assert.equal(srGdReport.status, 200);
+  assert.equal(srGdReport.data.scope, 'self');
+  assert.equal(srGdReport.data.records.length, 1);
+  assert.equal(srGdReport.data.records[0].uid, 'u_sr_gd');
+});
+
+test('Dynamic Dept 14: Email recovery sends link ONLY via email (never on screen) & self-registration is disabled', async () => {
+  const sentEmails: { to: string; resetUrl: string }[] = [];
+  setTestMailSender(async (payload) => {
+    sentEmails.push({ to: payload.to, resetUrl: payload.resetUrl });
+  });
+
+  try {
+    const unknownEmail = `newuser.${Date.now()}@adsventureslab.local`;
+
+    // 1. Unknown email -> 404 with exists: false and NO email sent
+    const unknownRes = await req('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { email: unknownEmail, portal: 'user' },
+    });
+    assert.equal(unknownRes.status, 404);
+    assert.equal(unknownRes.data.exists, false);
+    assert.equal(sentEmails.length, 0);
+
+    // 2. Public self-registration endpoint MUST NOT exist
+    const regAttempt = await req('/api/auth/register', {
+      method: 'POST',
+      body: { displayName: 'Blocked Self User', email: unknownEmail, password: 'Pass@123', departmentSlug: 'graphic_design' },
+    });
+    assert.ok(regAttempt.status === 401 || regAttempt.status === 404);
+
+    // 3. Registered email -> 200, email sent with link, ZERO code/token exposed in HTTP JSON!
+    const knownRes = await req('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { email: 'jr.vg@adsventureslab.local', portal: 'user' },
+    });
+    assert.equal(knownRes.status, 200);
+    assert.equal(knownRes.data.exists, true);
+    assert.equal('devRecoveryCode' in knownRes.data, false);
+    assert.equal('token' in knownRes.data, false);
+    assert.equal('resetUrl' in knownRes.data, false);
+    assert.equal(sentEmails.length, 1);
+    assert.equal(sentEmails[0].to, 'jr.vg@adsventureslab.local');
+
+    const sentUrl = new URL(sentEmails[0].resetUrl);
+    assert.equal(sentUrl.pathname, '/user/reset-password');
+    const token = sentUrl.searchParams.get('token') || '';
+    assert.ok(token.length >= 32);
+
+    // 4. Invalid token fails verify & reset
+    const badVerify = await req('/api/auth/reset-password/verify?token=invalid_token_value');
+    assert.equal(badVerify.status, 400);
+
+    // 5. Valid token verifies cleanly
+    const okVerify = await req(`/api/auth/reset-password/verify?token=${encodeURIComponent(token)}`);
+    assert.equal(okVerify.status, 200);
+    assert.equal(okVerify.data.valid, true);
+    assert.equal(okVerify.data.email, 'jr.vg@adsventureslab.local');
+
+    // 6. Password reset via email link succeeds -> old fails, new works
+    const okReset = await req('/api/auth/reset-password', {
+      method: 'POST',
+      body: { token, newPassword: 'NewPass@123' },
+    });
+    assert.equal(okReset.status, 200);
+
+    const oldLogin = await req('/api/auth/user/login', {
+      method: 'POST',
+      body: { email: 'jr.vg@adsventureslab.local', password: 'User@123' },
+    });
+    assert.equal(oldLogin.status, 401);
+
+    const newLogin = await req('/api/auth/user/login', {
+      method: 'POST',
+      body: { email: 'jr.vg@adsventureslab.local', password: 'NewPass@123' },
+    });
+    assert.equal(newLogin.status, 200);
+
+    // 7. Reusing the same link fails (single-use!)
+    const reuseRes = await req('/api/auth/reset-password', {
+      method: 'POST',
+      body: { token, newPassword: 'AnotherPass@123' },
+    });
+    assert.equal(reuseRes.status, 400);
+  } finally {
+    setTestMailSender(null);
+  }
+});
+
+test('Dynamic Dept 15: Any internal employee can directly submit or self-approve to Project Manager', async () => {
+  const srPmLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  });
+  const srPmToken = srPmLogin.data.token as string;
+
+  const gdLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  const gdToken = gdLogin.data.token as string;
+
+  const hrLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  });
+  const hrToken = hrLogin.data.token as string;
+
+  // Create a workflow at Stage 1 (strategy — normally locked to Sr. DMM)
+  const createRes = await req('/api/workflows', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Quick Submit Reel',
+      description: 'Direct employee submit test',
+      clientName: 'Lumina Skincare',
+      contentType: 'Reel',
+      platform: 'Instagram',
+      strategyNotes: 'Quick test',
+      dueDate: '2026-12-30',
+    },
+  });
+  assert.equal(createRes.status, 201);
+  const wfId = createRes.data.workflow.id as string;
+
+  // HR is blocked (strict HR firewall)
+  const hrBlocked = await req(`/api/workflows/${wfId}/action`, {
+    method: 'POST',
+    token: hrToken,
+    body: { action: 'employee_submit_to_pm', comment: 'Blocked' },
+  });
+  assert.equal(hrBlocked.status, 403);
+
+  // Jr. GD directly submits to Sr. PM without sequential role blocker
+  const submitRes = await req(`/api/workflows/${wfId}/action`, {
+    method: 'POST',
+    token: gdToken,
+    body: { action: 'employee_submit_to_pm', comment: 'Ready for PM review' },
+  });
+  assert.equal(submitRes.status, 200);
+  assert.equal(submitRes.data.workflow.currentOwnerRole, 'sr_pm');
+  assert.equal(submitRes.data.workflow.stage, 'second_review');
+
+  // Non-PM employee (Jr. GD) is BLOCKED from using Approve -> PM (403)
+  const gdApproveBlocked = await req(`/api/workflows/${wfId}/action`, {
+    method: 'POST',
+    token: gdToken,
+    body: { action: 'employee_self_approve', comment: 'Blocked for non-PM' },
+  });
+  assert.equal(gdApproveBlocked.status, 403);
+
+  // Project Manager (Sr. PM) IS allowed to use Approve -> PM (200)
+  const approveRes = await req(`/api/workflows/${wfId}/action`, {
+    method: 'POST',
+    token: srPmToken,
+    body: { action: 'employee_self_approve', comment: 'Approved by PM' },
+  });
+  assert.equal(approveRes.status, 200);
+  assert.equal(approveRes.data.workflow.internalApproved, true);
+  assert.equal(approveRes.data.workflow.currentOwnerRole, 'sr_pm');
+});
+
+test('Dynamic Dept 16: Admin and User sessions expire strictly in 1 hour', async () => {
+  const before = Date.now();
+  const adminLogin = await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  });
+  const userLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  const after = Date.now();
+  const ONE_HOUR_MS = 60 * 60 * 1000;
+
+  assert.equal(adminLogin.status, 200);
+  assert.equal(userLogin.status, 200);
+
+  const adminExp = new Date(adminLogin.data.expiresAt).getTime();
+  const userExp = new Date(userLogin.data.expiresAt).getTime();
+
+  assert.ok(adminExp - before >= ONE_HOUR_MS - 5000 && adminExp - after <= ONE_HOUR_MS + 5000);
+  assert.ok(userExp - before >= ONE_HOUR_MS - 5000 && userExp - after <= ONE_HOUR_MS + 5000);
+});
+
+test('Dynamic Dept 17: Task Completion Notification System, dedupe & PM Review workflow', async () => {
+  const srPmLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  });
+  const srPmToken = srPmLogin.data.token as string;
+
+  const jrPmLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.pm@adsventureslab.local', password: 'User@123' },
+  });
+  const jrPmToken = jrPmLogin.data.token as string;
+
+  const gdLogin = await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  });
+  const gdToken = gdLogin.data.token as string;
+
+  // 1. Sr. PM assigns task to Jr. GD -> employee gets task_assigned notification
+  const assignRes = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Instagram Poster Design',
+      description: 'Create carousel cover poster',
+      assigneeUid: 'u_jr_gd',
+      priority: 'high',
+      dueDate: '2026-12-30',
+    },
+  });
+  assert.equal(assignRes.status, 201);
+  const taskId = assignRes.data.task.id as string;
+  assert.equal(assignRes.data.task.assignedByUid, 'u_sr_pm');
+  assert.equal(assignRes.data.task.status, 'assigned');
+
+  const empNotifs1 = await req('/api/notifications', { token: gdToken });
+  assert.equal(empNotifs1.status, 200);
+  assert.ok(empNotifs1.data.notifications.some((n: any) => n.type === 'task_assigned' && n.taskId === taskId));
+
+  // 2. Employee clicks MARK AS COMPLETE -> status becomes completed_pending_review & BOTH Sr. PM and Jr. PM are notified
+  const comp1 = await req(`/api/tasks/${taskId}/complete`, {
+    method: 'POST',
+    token: gdToken,
+    body: { comment: 'Poster ready for review' },
+  });
+  assert.equal(comp1.status, 200);
+  assert.equal(comp1.data.duplicate, false);
+  assert.equal(comp1.data.task.status, 'completed_pending_review');
+  assert.equal(comp1.data.message, 'Your task has been submitted successfully. Sr. PM & Jr. PM have been notified.');
+
+  // 3. Double-clicking MARK AS COMPLETE does NOT create duplicate notification
+  const comp2 = await req(`/api/tasks/${taskId}/complete`, {
+    method: 'POST',
+    token: gdToken,
+  });
+  assert.equal(comp2.status, 200);
+  assert.equal(comp2.data.duplicate, true);
+
+  const srPmNotifs = await req('/api/notifications', { token: srPmToken });
+  const srPmTaskComp = srPmNotifs.data.notifications.filter(
+    (n: any) => n.type === 'task_completed_pending_review' && n.taskId === taskId
+  );
+  assert.equal(srPmTaskComp.length, 1);
+
+  // 4. Jr. PM ALSO receives the submitted task completion notification (both PMs see submissions)
+  const jrPmNotifs = await req('/api/notifications', { token: jrPmToken });
+  const jrPmTaskComp = jrPmNotifs.data.notifications.filter(
+    (n: any) => n.type === 'task_completed_pending_review' && n.taskId === taskId
+  );
+  assert.equal(jrPmTaskComp.length, 1);
+
+  // Unrelated creative employee cannot review Sr. PM's task (403)
+  const empReviewDenied = await req(`/api/tasks/${taskId}/review`, {
+    method: 'POST',
+    token: gdToken,
+    body: { decision: 'approve' },
+  });
+  assert.equal(empReviewDenied.status, 403);
+
+  // 5. Request Changes without comment rejected (400); with comment -> revision_required + employee notified
+  const badRev = await req(`/api/tasks/${taskId}/review`, {
+    method: 'POST',
+    token: srPmToken,
+    body: { decision: 'request_changes', comment: '' },
+  });
+  assert.equal(badRev.status, 400);
+
+  const okRev = await req(`/api/tasks/${taskId}/review`, {
+    method: 'POST',
+    token: srPmToken,
+    body: { decision: 'request_changes', comment: 'Make logo bigger' },
+  });
+  assert.equal(okRev.status, 200);
+  assert.equal(okRev.data.task.status, 'revision_required');
+
+  // 6. Employee re-submits after revision -> Sr. PM approves -> employee gets task_approved notification
+  const resubmit = await req(`/api/tasks/${taskId}/complete`, {
+    method: 'POST',
+    token: gdToken,
+    body: { comment: 'Updated logo size' },
+  });
+  assert.equal(resubmit.status, 200);
+  assert.equal(resubmit.data.task.status, 'completed_pending_review');
+
+  const approveRes = await req(`/api/tasks/${taskId}/review`, {
+    method: 'POST',
+    token: srPmToken,
+    body: { decision: 'approve', comment: 'Looks great!' },
+  });
+  assert.equal(approveRes.status, 200);
+  assert.equal(approveRes.data.task.status, 'approved');
+
+  const empNotifsFinal = await req('/api/notifications', { token: gdToken });
+  assert.ok(empNotifsFinal.data.notifications.some((n: any) => n.type === 'task_revision_required' && n.taskId === taskId));
+  assert.ok(empNotifsFinal.data.notifications.some((n: any) => n.type === 'task_approved' && n.taskId === taskId));
+
+  // 7. Mark all as read clears unread count
+  const readAll = await req('/api/notifications/read-all', { method: 'POST', token: gdToken });
+  assert.equal(readAll.status, 200);
+  const empAfterRead = await req('/api/notifications', { token: gdToken });
+  assert.equal(empAfterRead.data.unreadCount, 0);
+});
+
+test('Dynamic Dept 18: Automatic Task Synchronisation across PM and Employee buckets (zero duplicates)', async () => {
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const jrPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // 1. Sr. PM assigns task to Jr. VE
+  const createRes = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Sync Test Reel Edit',
+      description: 'Edit promo cut',
+      assigneeUid: 'u_jr_ve',
+      priority: 'urgent',
+      dueDate: '2026-12-31',
+    },
+  });
+  assert.equal(createRes.status, 201);
+  const taskId = createRes.data.task.id as string;
+
+  // 2. Appears in Jr. VE myAssigned & myPending; NOT in Sr. PM myPending; IS in Sr. PM assignedByMe
+  const veSync1 = (await req('/api/tasks/sync', { token: veToken })).data;
+  const pmSync1 = (await req('/api/tasks/sync', { token: srPmToken })).data;
+  const jrPmSync1 = (await req('/api/tasks/sync', { token: jrPmToken })).data;
+  assert.ok(veSync1.employee.myAssigned.some((t: any) => t.id === taskId));
+  assert.ok(veSync1.employee.myPending.some((t: any) => t.id === taskId));
+  assert.equal(pmSync1.employee.myPending.some((t: any) => t.id === taskId), false);
+  assert.ok(pmSync1.manager.assignedByMe.some((t: any) => t.id === taskId));
+  assert.equal(jrPmSync1.manager.assignedByMe.some((t: any) => t.id === taskId), false);
+
+  // 3 & 4. Employee submits -> disappears from VE myPending, moves to VE submitted AND BOTH Sr. PM & Jr. PM pendingReviews
+  await req(`/api/tasks/${taskId}/complete`, { method: 'POST', token: veToken });
+  const veSync2 = (await req('/api/tasks/sync', { token: veToken })).data;
+  const pmSync2 = (await req('/api/tasks/sync', { token: srPmToken })).data;
+  const jrPmSync2 = (await req('/api/tasks/sync', { token: jrPmToken })).data;
+  assert.equal(veSync2.employee.myPending.some((t: any) => t.id === taskId), false);
+  assert.ok(veSync2.employee.submitted.some((t: any) => t.id === taskId));
+  assert.ok(pmSync2.manager.pendingReviews.some((t: any) => t.id === taskId));
+  assert.ok(jrPmSync2.manager.pendingReviews.some((t: any) => t.id === taskId));
+
+  // 5. PM requests changes -> disappears from PM pendingReviews, returns to VE myPending & revisionRequired
+  await req(`/api/tasks/${taskId}/review`, {
+    method: 'POST',
+    token: srPmToken,
+    body: { decision: 'request_changes', comment: 'Fix audio transition' },
+  });
+  const veSync3 = (await req('/api/tasks/sync', { token: veToken })).data;
+  const pmSync3 = (await req('/api/tasks/sync', { token: srPmToken })).data;
+  assert.equal(pmSync3.manager.pendingReviews.some((t: any) => t.id === taskId), false);
+  assert.ok(pmSync3.manager.revisionRequests.some((t: any) => t.id === taskId));
+  assert.ok(veSync3.employee.myPending.some((t: any) => t.id === taskId));
+  assert.ok(veSync3.employee.revisionRequired.some((t: any) => t.id === taskId));
+  assert.equal(veSync3.employee.revisionRequired.find((t: any) => t.id === taskId).reviewComment, 'Fix audio transition');
+
+  // 6. Employee re-submits & PM approves -> moves to VE completed & PM approved; zero duplicate task records
+  await req(`/api/tasks/${taskId}/complete`, { method: 'POST', token: veToken });
+  await req(`/api/tasks/${taskId}/review`, {
+    method: 'POST',
+    token: srPmToken,
+    body: { decision: 'approve', comment: 'Perfect cut!' },
+  });
+  const veSync4 = (await req('/api/tasks/sync', { token: veToken })).data;
+  const pmSync4 = (await req('/api/tasks/sync', { token: srPmToken })).data;
+  assert.equal(veSync4.employee.myPending.some((t: any) => t.id === taskId), false);
+  assert.equal(veSync4.employee.submitted.some((t: any) => t.id === taskId), false);
+  assert.ok(veSync4.employee.completed.some((t: any) => t.id === taskId));
+  assert.ok(pmSync4.manager.approved.some((t: any) => t.id === taskId));
+  assert.equal(pmSync4.manager.pendingReviews.some((t: any) => t.id === taskId), false);
+
+  // Confirm exact single task ID preserved (zero duplicates)
+  const allTasks = (await req('/api/tasks', { token: srPmToken })).data.tasks;
+  assert.equal(allTasks.filter((t: any) => t.id === taskId).length, 1);
+  assert.equal(allTasks.find((t: any) => t.id === taskId).assignedByUid, 'u_sr_pm');
+  assert.equal(allTasks.find((t: any) => t.id === taskId).assigneeUid, 'u_jr_ve');
+});
+
+test('Dynamic Dept 19: Only Sr. PM or Admin can assign tasks TO Jr. PM', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srDmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srGdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Non-Sr.PM / non-Admin roles BLOCKED from assigning tasks TO Jr. PM
+  const dmmAssignJrPm = await req('/api/tasks', {
+    method: 'POST',
+    token: srDmmToken,
+    body: { title: 'Blocked DMM->JrPM', assigneeUid: 'u_jr_pm', dueDate: '2026-12-30' },
+  });
+  assert.equal(dmmAssignJrPm.status, 403);
+
+  const gdAssignJrPm = await req('/api/tasks', {
+    method: 'POST',
+    token: srGdToken,
+    body: { title: 'Blocked GD->JrPM', assigneeUid: 'u_jr_pm', dueDate: '2026-12-30' },
+  });
+  assert.equal(gdAssignJrPm.status, 403);
+
+  // Sr. PM ALLOWED to assign TO Jr. PM
+  const pmAssignJrPm = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: { title: 'Allowed SrPM->JrPM', assigneeUid: 'u_jr_pm', dueDate: '2026-12-30' },
+  });
+  assert.equal(pmAssignJrPm.status, 201);
+
+  // Admin ALLOWED to assign TO Jr. PM
+  const adminAssignJrPm = await req('/api/tasks', {
+    method: 'POST',
+    token: adminToken,
+    body: { title: 'Allowed Admin->JrPM', assigneeUid: 'u_jr_pm', dueDate: '2026-12-30' },
+  });
+  assert.equal(adminAssignJrPm.status, 201);
+});
+
+test('Dynamic Dept 20: Non-PMs strictly own department only; PM assigns all except HR', async () => {
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srDmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srGdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Sr. DMM -> own dept Jr. DMM ALLOWED
+  const dmmOwn = await req('/api/tasks', {
+    method: 'POST',
+    token: srDmmToken,
+    body: { title: 'DMM Own Dept Task', assigneeUid: 'u_jr_dmm', dueDate: '2026-12-30' },
+  });
+  assert.equal(dmmOwn.status, 201);
+
+  // Sr. DMM -> cross-dept Jr. GD BLOCKED (403)
+  const dmmCross = await req('/api/tasks', {
+    method: 'POST',
+    token: srDmmToken,
+    body: { title: 'DMM Cross Dept Blocked', assigneeUid: 'u_jr_gd', dueDate: '2026-12-30' },
+  });
+  assert.equal(dmmCross.status, 403);
+
+  // Sr. GD -> cross-dept Jr. VE BLOCKED (403)
+  const gdCross = await req('/api/tasks', {
+    method: 'POST',
+    token: srGdToken,
+    body: { title: 'GD Cross Dept Blocked', assigneeUid: 'u_jr_ve', dueDate: '2026-12-30' },
+  });
+  assert.equal(gdCross.status, 403);
+
+  // Sr. PM -> cross-dept Jr. DMM ALLOWED, Jr. GD ALLOWED, HR BLOCKED (403)
+  const pmToDmm = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: { title: 'PM to DMM', assigneeUid: 'u_jr_dmm', dueDate: '2026-12-30' },
+  });
+  assert.equal(pmToDmm.status, 201);
+
+  const pmToGd = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: { title: 'PM to GD', assigneeUid: 'u_jr_gd', dueDate: '2026-12-30' },
+  });
+  assert.equal(pmToGd.status, 201);
+
+  const pmToHr = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: { title: 'PM to HR Blocked', assigneeUid: 'u_hr', dueDate: '2026-12-30' },
+  });
+  assert.equal(pmToHr.status, 403);
+});

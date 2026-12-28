@@ -1,0 +1,617 @@
+import { AlertCircle, Calculator, CheckCircle2, Clock, Lock, Pencil, RefreshCw, ShieldAlert, Users, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { RoleBadge } from '../components/RoleBadge';
+import { useAuth } from '../context/AuthContext';
+import {
+  calcAttendanceDayStatus,
+  DAY_STATUS_META,
+  FULL_DAY_MINUTES,
+  HALF_DAY_MINUTES,
+  type AttendanceAction,
+  type AttendanceDayStatus,
+  type AttendanceRecord,
+  type AttendanceStatus,
+} from '../types';
+
+function fmtTime(iso?: string | null) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function isoToTimeInput(iso?: string | null) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function timeInputToIso(dateStr: string, hhmm: string): string | null {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
+  const d = new Date(`${dateStr}T${hhmm}:00`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function fmtMins(m: number) {
+  const safe = Math.max(0, Math.round(m || 0));
+  const h = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return h > 0 ? `${h}h ${rem}m` : `${rem}m`;
+}
+
+function getDayStatus(rec: AttendanceRecord): AttendanceDayStatus {
+  return rec.dayStatus ?? calcAttendanceDayStatus(rec.loggedMinutes || 0, rec.status);
+}
+
+const STATUS_BADGE: Record<AttendanceStatus, { label: string; cls: string }> = {
+  in: { label: 'Marked IN', cls: 'bg-[#e4f3ea] text-[#157547]' },
+  on_break: { label: 'On Break', cls: 'bg-[#fdf1e8] text-[#a05a2c]' },
+  out: { label: 'Marked OUT', cls: 'bg-[#e8f0f6] text-[#3b5973]' },
+  not_marked: { label: 'Not Marked', cls: 'bg-[#f1f4f7] text-[#6d7f8e]' },
+};
+
+export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
+  const { user } = useAuth();
+  const [today, setToday] = useState<AttendanceRecord | null>(null);
+  const [history, setHistory] = useState<AttendanceRecord[]>([]);
+  const [sheetDate, setSheetDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [overview, setOverview] = useState<{ date: string; records: AttendanceRecord[] } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [msg, setMsg] = useState('');
+  const [punching, setPunching] = useState(false);
+
+  // Edit modal state (HR & Admin ONLY)
+  const [editing, setEditing] = useState<AttendanceRecord | null>(null);
+  const [editStatus, setEditStatus] = useState<AttendanceStatus>('in');
+  const [editIn, setEditIn] = useState('');
+  const [editOut, setEditOut] = useState('');
+  const [editMins, setEditMins] = useState(0);
+  const [autoCalc, setAutoCalc] = useState(true);
+  const [editNote, setEditNote] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setError('');
+    try {
+      if (mode === 'personal') {
+        const res = await api.attendanceMe();
+        setToday(res.today);
+        setHistory(res.history);
+      } else {
+        const res = await api.attendanceOverview(sheetDate);
+        setOverview(res);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load attendance.');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [mode, sheetDate, user?.uid]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // Auto-refresh Attendance Sheet every 10s; personal view every 30s so logged time & Day Type stay live
+  useEffect(() => {
+    const intervalMs = mode === 'overview' ? 10000 : 30000;
+    const id = setInterval(() => {
+      if (!editing) load(true);
+    }, intervalMs);
+    return () => clearInterval(id);
+  }, [mode, editing, load]);
+
+  const handlePunch = async (action: AttendanceAction) => {
+    setPunching(true);
+    setError('');
+    try {
+      await api.attendancePunch(action);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Punch failed.');
+    } finally {
+      setPunching(false);
+    }
+  };
+
+  const openEdit = (rec: AttendanceRecord) => {
+    setEditing(rec);
+    setEditStatus(rec.status);
+    setEditIn(rec.status === 'not_marked' ? '' : isoToTimeInput(rec.inTime));
+    setEditOut(rec.status === 'out' ? isoToTimeInput(rec.outTime) : '');
+    setEditMins(rec.loggedMinutes || 0);
+    setAutoCalc(!rec.manualLoggedOverride);
+    setEditNote(rec.note || '');
+    setError('');
+    setMsg('');
+  };
+
+  const handleStatusChange = (nextStatus: AttendanceStatus) => {
+    setEditStatus(nextStatus);
+    if (nextStatus === 'not_marked') {
+      setEditIn('');
+      setEditOut('');
+      setEditMins(0);
+    } else if (nextStatus === 'in' || nextStatus === 'on_break') {
+      setEditOut('');
+      if (editing && !editing.manualLoggedOverride) {
+        setEditMins(editing.loggedMinutes || 0);
+      }
+    }
+  };
+
+  // Live auto-calculated logged minutes & day status preview inside the Edit modal
+  // Strictly calculates from IN / OUT ONLY when Status is "Marked OUT"!
+  const editPreview = useMemo(() => {
+    if (!editing) return { mins: 0, dayStatus: 'absent' as AttendanceDayStatus, invalidRange: false, breakMins: 0 };
+    const breakMins = editing.breakMinutes || 0;
+    if (editStatus === 'not_marked') {
+      return { mins: 0, dayStatus: 'absent' as AttendanceDayStatus, invalidRange: false, breakMins };
+    }
+    if (autoCalc && editStatus === 'out' && editIn && editOut) {
+      const inIso = timeInputToIso(editing.date, editIn);
+      const outIso = timeInputToIso(editing.date, editOut);
+      if (inIso && outIso) {
+        const inMs = new Date(inIso).getTime();
+        const outMs = new Date(outIso).getTime();
+        if (outMs < inMs) {
+          return { mins: 0, dayStatus: 'absent' as AttendanceDayStatus, invalidRange: true, breakMins };
+        }
+        const gross = Math.round((outMs - inMs) / 60000);
+        const net = Math.max(0, gross - breakMins);
+        return { mins: net, dayStatus: calcAttendanceDayStatus(net, editStatus), invalidRange: false, breakMins };
+      }
+    }
+    const mins = Math.max(0, Number(editMins) || 0);
+    return { mins, dayStatus: calcAttendanceDayStatus(mins, editStatus), invalidRange: false, breakMins };
+  }, [editing, autoCalc, editIn, editOut, editMins, editStatus]);
+
+  // Keep editMins input synced automatically ONLY when Status is Marked OUT and both IN & OUT are set
+  useEffect(() => {
+    if (!editing || !autoCalc || editStatus !== 'out') return;
+    if (editIn && editOut && !editPreview.invalidRange) {
+      setEditMins(editPreview.mins);
+    }
+  }, [editing, autoCalc, editStatus, editIn, editOut, editPreview.mins, editPreview.invalidRange]);
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    if (editStatus === 'out' && editPreview.invalidRange) {
+      setError('OUT time cannot be earlier than IN time.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setMsg('');
+    try {
+      const inIso = editStatus !== 'not_marked' && editIn ? timeInputToIso(editing.date, editIn) : null;
+      const outIso = editStatus === 'out' && editOut ? timeInputToIso(editing.date, editOut) : null;
+      const payload = editStatus === 'not_marked'
+        ? {
+            status: editStatus,
+            inTime: null,
+            outTime: null,
+            loggedMinutes: 0,
+            autoCalc: true,
+            note: editNote.trim() || null,
+          }
+        : autoCalc && editStatus === 'out' && inIso && outIso
+          ? {
+              status: editStatus,
+              inTime: inIso,
+              outTime: outIso,
+              autoCalc: true,
+              note: editNote.trim() || null,
+            }
+          : {
+              status: editStatus,
+              inTime: inIso,
+              outTime: null,
+              loggedMinutes: Math.max(0, Number(editMins) || 0),
+              autoCalc: autoCalc,
+              note: editNote.trim() || null,
+            };
+      const res = await api.updateAttendance(editing.uid, editing.date, payload);
+      const savedDay = DAY_STATUS_META[getDayStatus(res.record)].label;
+      setMsg(`Updated ${editing.displayName} (${editing.date}) → ${fmtMins(res.record.loggedMinutes)} · ${savedDay}.`);
+      setEditing(null);
+      await load(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update attendance.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const summary = useMemo(() => {
+    const recs = overview?.records || [];
+    return {
+      total: recs.length,
+      in: recs.filter((r) => r.status === 'in').length,
+      onBreak: recs.filter((r) => r.status === 'on_break').length,
+      out: recs.filter((r) => r.status === 'out').length,
+      fullDay: recs.filter((r) => getDayStatus(r) === 'full_day').length,
+      halfDay: recs.filter((r) => getDayStatus(r) === 'half_day').length,
+      absent: recs.filter((r) => ['absent', 'short_day'].includes(getDayStatus(r))).length,
+    };
+  }, [overview]);
+
+  if (loading) return <div className="card-surface p-8 text-center text-sm text-[#738391]">Loading attendance…</div>;
+
+  if (mode === 'overview') {
+    if (error && !overview) {
+      return (
+        <div className="card-surface mx-auto max-w-2xl border-rose-200 bg-rose-50/70 p-8 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#c95959] text-white">
+            <ShieldAlert className="h-7 w-7" />
+          </div>
+          <div className="mt-3 inline-flex items-center gap-1 rounded-full border border-rose-200 bg-white px-3 py-1 text-[11px] font-bold text-[#a93b3b]">
+            <Lock className="h-3 w-3" /> HTTP 403 — Restricted to HR &amp; Admin
+          </div>
+          <h2 className="mt-3 text-lg font-bold text-[#16232e]">Employee Attendance Sheet</h2>
+          <p className="mt-1.5 text-sm text-[#6d3434]">{error}</p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-4">
+        <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-5">
+          <div>
+            <h2 className="text-[15px] font-bold text-[#16232e]">Employee Attendance Sheet</h2>
+            <p className="text-xs text-[#738391]">
+              Auto-syncs every 10s. Logged Time, Full Day &amp; Half Day calculate automatically from IN / BREAK / OUT.
+            </p>
+            <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-[#e3eaf0] bg-[#f7f9fb] px-2.5 py-1 text-[11px] font-semibold text-[#4e6c87]">
+              <Calculator className="h-3.5 w-3.5" />
+              <span>Full Day: &ge; {FULL_DAY_MINUTES / 60}h</span>
+              <span>·</span>
+              <span>Half Day: {HALF_DAY_MINUTES / 60}h – &lt; {FULL_DAY_MINUTES / 60}h</span>
+              <span>·</span>
+              <span>Short / Absent: &lt; {HALF_DAY_MINUTES / 60}h</span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              aria-label="Attendance date"
+              value={sheetDate}
+              onChange={(e) => setSheetDate(e.target.value)}
+              className="rounded-xl border border-[#dce3e9] bg-white px-3 py-1.5 text-xs font-semibold text-[#16232e]"
+            />
+            <button type="button" onClick={() => load()} className="btn-secondary py-1.5 text-xs">
+              <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            </button>
+          </div>
+        </div>
+
+        {/* Summary KPI Chips */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+          <div className="card-surface p-3.5"><div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#738391]"><Users className="h-3.5 w-3.5" /> Total</div><div className="mt-1 text-xl font-bold text-[#16232e]">{summary.total}</div></div>
+          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#157547]">Full Day</div><div className="mt-1 text-xl font-bold text-[#157547]">{summary.fullDay}</div></div>
+          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#946200]">Half Day</div><div className="mt-1 text-xl font-bold text-[#946200]">{summary.halfDay}</div></div>
+          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#a93b3b]">Short / Absent</div><div className="mt-1 text-xl font-bold text-[#a93b3b]">{summary.absent}</div></div>
+          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#157547]">Marked IN</div><div className="mt-1 text-xl font-bold text-[#157547]">{summary.in}</div></div>
+          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#a05a2c]">On Break</div><div className="mt-1 text-xl font-bold text-[#a05a2c]">{summary.onBreak}</div></div>
+          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#3b5973]">Marked OUT</div><div className="mt-1 text-xl font-bold text-[#3b5973]">{summary.out}</div></div>
+        </div>
+
+        {error && (
+          <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+        {msg && (
+          <div role="status" className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{msg}</span>
+          </div>
+        )}
+
+        <div className="card-surface overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[12.5px]">
+              <thead className="border-b border-[#e8edf1] bg-[#fafbfc] text-[11px] font-semibold text-[#6d7f8e]">
+                <tr>
+                  <th className="px-5 py-3">Employee</th>
+                  <th className="px-3 py-3">Punch Status</th>
+                  <th className="px-3 py-3">IN Time</th>
+                  <th className="px-3 py-3">OUT Time</th>
+                  <th className="px-3 py-3">Logged Time</th>
+                  <th className="px-3 py-3">Day Type (Auto)</th>
+                  <th className="px-3 py-3">Note / Edited By</th>
+                  <th className="px-5 py-3">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#edf1f4]">
+                {(overview?.records || []).map((r) => {
+                  const st = STATUS_BADGE[r.status] || STATUS_BADGE.not_marked;
+                  const dayMeta = DAY_STATUS_META[getDayStatus(r)];
+                  return (
+                    <tr key={r.id} className="hover:bg-[#f8fafb]">
+                      <td className="px-5 py-3">
+                        <div className="font-semibold text-[#16232e]">{r.displayName}</div>
+                        <div className="mt-1"><RoleBadge role={r.role} /></div>
+                      </td>
+                      <td className="px-3 py-3">
+                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${st.cls}`}>
+                          {st.label}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-xs font-medium text-[#2c3f4e]">{fmtTime(r.inTime)}</td>
+                      <td className="px-3 py-3 text-xs font-medium text-[#2c3f4e]">{fmtTime(r.outTime)}</td>
+                      <td className="px-3 py-3">
+                        <div className="text-xs font-bold text-[#16232e]">{fmtMins(r.loggedMinutes)}</div>
+                        {(r.breakMinutes || 0) > 0 && (
+                          <div className="text-[10.5px] text-[#738391]">Break: {fmtMins(r.breakMinutes || 0)}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${dayMeta.cls}`}>
+                          {dayMeta.label}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-[11px] text-[#738391]">
+                        {r.note && <div className="text-[#2c3f4e]">{r.note}</div>}
+                        {r.editedByName ? `Edited by ${r.editedByName}` : r.punches.length > 0 ? `${r.punches.length} punch(es)` : '—'}
+                      </td>
+                      <td className="px-5 py-3">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(r)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* HR / Admin Edit Attendance Modal */}
+        {editing && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4">
+            <form onSubmit={handleSaveEdit} className="card-surface w-full max-w-md space-y-3 p-5">
+              <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
+                <div>
+                  <h3 className="text-sm font-bold text-[#16232e]">Edit Attendance</h3>
+                  <p className="text-[11px] text-[#738391]">{editing.displayName} · {editing.date}</p>
+                </div>
+                <button type="button" onClick={() => setEditing(null)} className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9]">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Status</label>
+                <select value={editStatus} onChange={(e) => handleStatusChange(e.target.value as AttendanceStatus)} className="field-input text-xs">
+                  <option value="not_marked">Not Marked</option>
+                  <option value="in">Marked IN</option>
+                  <option value="on_break">On Break</option>
+                  <option value="out">Marked OUT</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">IN Time</label>
+                  <input
+                    type="time"
+                    disabled={editStatus === 'not_marked'}
+                    value={editIn}
+                    onChange={(e) => setEditIn(e.target.value)}
+                    className="field-input text-xs disabled:bg-[#f1f4f7] disabled:text-[#8a99a8]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">OUT Time</label>
+                  <input
+                    type="time"
+                    disabled={editStatus !== 'out'}
+                    value={editOut}
+                    onChange={(e) => setEditOut(e.target.value)}
+                    className="field-input text-xs disabled:bg-[#f1f4f7] disabled:text-[#8a99a8]"
+                  />
+                  {editStatus !== 'out' && (
+                    <p className="mt-1 text-[10.5px] text-[#738391]">
+                      Set Status to <strong>Marked OUT</strong> to enter OUT time.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#e3eaf0] bg-[#f7f9fb] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#2c3f4e]">
+                    <input
+                      type="checkbox"
+                      checked={autoCalc}
+                      onChange={(e) => setAutoCalc(e.target.checked)}
+                      className="rounded border-[#cbd5e1]"
+                    />
+                    Auto-calculate from IN / OUT
+                  </label>
+                  <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${DAY_STATUS_META[editPreview.dayStatus].cls}`}>
+                    {DAY_STATUS_META[editPreview.dayStatus].label}
+                  </span>
+                </div>
+                {editPreview.invalidRange ? (
+                  <p className="mt-1.5 text-[11px] font-semibold text-rose-700">OUT time cannot be earlier than IN time.</p>
+                ) : editStatus === 'out' && autoCalc && (!editIn || !editOut) ? (
+                  <p className="mt-1.5 text-[11px] text-[#556776]">Enter both IN &amp; OUT times to auto-calculate Logged Time.</p>
+                ) : editStatus === 'in' || editStatus === 'on_break' ? (
+                  <p className="mt-1.5 text-[11px] text-[#556776]">
+                    Employee is still <strong>{editStatus === 'in' ? 'Marked IN' : 'On Break'}</strong> — OUT time calculation is locked until Status is <strong>Marked OUT</strong>.
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-[11px] text-[#556776]">
+                    Calculated: <strong className="text-[#16232e]">{fmtMins(editPreview.mins)}</strong>
+                    {editPreview.breakMins > 0 && ` (after ${fmtMins(editPreview.breakMins)} break)`}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">
+                  Logged Minutes {autoCalc && <span className="font-normal text-[#738391]">(auto-updated)</span>}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={1440}
+                  value={editMins}
+                  onChange={(e) => {
+                    setAutoCalc(false);
+                    setEditMins(Number(e.target.value));
+                  }}
+                  className="field-input text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">HR / Admin Correction Note</label>
+                <input value={editNote} onChange={(e) => setEditNote(e.target.value)} placeholder="e.g., Corrected missed OUT punch" className="field-input text-xs" />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setEditing(null)} className="btn-secondary">Cancel</button>
+                <button type="submit" disabled={saving || editPreview.invalidRange} className="btn-primary">{saving ? 'Saving…' : 'Save Attendance'}</button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const todayDayMeta = today ? DAY_STATUS_META[getDayStatus(today)] : DAY_STATUS_META.absent;
+
+  return (
+    <div className="space-y-4">
+      {error && (
+        <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <div className="card-surface flex flex-wrap items-center justify-between gap-4 p-5">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#eef3f6] text-[#4e6c87]">
+            <Clock className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[15px] font-bold text-[#16232e]">Today&apos;s Attendance ({today?.date})</h2>
+              <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${todayDayMeta.cls}`}>
+                {todayDayMeta.label}
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-[#738391]">
+              Status: <strong className="uppercase text-[#16232e]">{today?.status.replace(/_/g, ' ')}</strong> · Logged:{' '}
+              <strong className="text-[#16232e]">{fmtMins(today?.loggedMinutes || 0)}</strong>
+              {(today?.breakMinutes || 0) > 0 && (
+                <> · Break: <strong className="text-[#16232e]">{fmtMins(today?.breakMinutes || 0)}</strong></>
+              )}
+              <span className="ml-2 text-[11px]">(Full Day &ge; 8h · Half Day &ge; 4h)</span>
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={punching || today?.status === 'in'}
+            onClick={() => handlePunch('in')}
+            className="rounded-full bg-[#157547] px-5 py-1.5 text-xs font-bold text-white disabled:opacity-45"
+          >
+            IN
+          </button>
+          <button
+            type="button"
+            disabled={punching || today?.status !== 'in'}
+            onClick={() => handlePunch('break')}
+            className="rounded-full bg-[#d3b2a3] px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+          >
+            BREAK
+          </button>
+          <button
+            type="button"
+            disabled={punching || today?.status !== 'on_break'}
+            onClick={() => handlePunch('break_end')}
+            className="rounded-full bg-[#9fb1c8] px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+          >
+            BREAK END
+          </button>
+          <button
+            type="button"
+            disabled={punching || !today || today.status === 'not_marked' || today.status === 'out'}
+            onClick={() => handlePunch('out')}
+            className="rounded-full bg-[#cca7a5] px-5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+          >
+            OUT
+          </button>
+        </div>
+      </div>
+
+      <div className="card-surface overflow-hidden">
+        <div className="border-b border-[#e8edf1] px-5 py-3.5 text-[13.5px] font-bold text-[#16232e]">
+          Punch Log History
+        </div>
+        {history.length === 0 ? (
+          <div className="p-8 text-center text-sm text-[#738391]">No attendance records yet. Press IN to start today&apos;s timer.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-[#f7f9fb] text-[11px] font-bold uppercase tracking-wider text-[#6a7b89]">
+                <tr>
+                  <th className="px-5 py-3">Date</th>
+                  <th className="px-4 py-3">IN</th>
+                  <th className="px-4 py-3">OUT</th>
+                  <th className="px-4 py-3">Punches</th>
+                  <th className="px-4 py-3">Logged</th>
+                  <th className="px-5 py-3">Day Type (Auto)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#edf1f4]">
+                {history.map((h) => {
+                  const dayMeta = DAY_STATUS_META[getDayStatus(h)];
+                  return (
+                    <tr key={h.id}>
+                      <td className="px-5 py-3 text-xs font-semibold text-[#16232e]">{h.date}</td>
+                      <td className="px-4 py-3 text-xs">{fmtTime(h.inTime)}</td>
+                      <td className="px-4 py-3 text-xs">{fmtTime(h.outTime)}</td>
+                      <td className="px-4 py-3 text-xs text-[#5d6f7f]">
+                        {h.punches.map((p) => `${p.action.toUpperCase()} (${fmtTime(p.timestamp)})`).join(' · ')}
+                        {h.editedByName && <span className="ml-2 font-semibold text-[#4e6c87]">· Edited by {h.editedByName}</span>}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-bold text-[#16232e]">
+                        {fmtMins(h.loggedMinutes)}
+                        {(h.breakMinutes || 0) > 0 && (
+                          <div className="text-[10.5px] font-normal text-[#738391]">Break: {fmtMins(h.breakMinutes || 0)}</div>
+                        )}
+                      </td>
+                      <td className="px-5 py-3">
+                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${dayMeta.cls}`}>
+                          {dayMeta.label}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

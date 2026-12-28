@@ -1,0 +1,764 @@
+import { AlertCircle, CheckCircle2, Clock, Eye, Search, ShieldAlert, X, XCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
+import { TaskSyncBoard } from '../components/TaskSyncBoard';
+import { useAuth } from '../context/AuthContext';
+import { ROLE_META, type ClientRecord, type Department, type TaskItem, type TaskPriority, type TaskStatus, type WorkflowItem } from '../types';
+
+const TASK_TABS = [
+  'All',
+  'Today',
+  'Tomorrow',
+  'Overdue',
+  'Reminder Due',
+  'Auto-Approval Due Soon',
+  'Ready to Upload',
+  'Waiting for Client',
+  'Waiting for Review',
+  'Changes Required',
+  'In Progress',
+  'Approval Deadline ≤ 24 h',
+  'Extra Tasks',
+  'Completed',
+] as const;
+
+const DOT_COLORS: Record<TaskPriority, string> = {
+  urgent: 'bg-[#cf4a4a]',
+  high: 'bg-[#d97706]',
+  medium: 'bg-[#4e6c87]',
+  low: 'bg-[#94a3b8]',
+};
+
+const INTERNAL_STATUS_BADGE: Record<TaskStatus, { label: string; cls: string }> = {
+  new: { label: 'New', cls: 'bg-[#f1f4f7] text-[#556776]' },
+  assigned: { label: 'Assigned', cls: 'bg-[#edf2f6] text-[#455c70]' },
+  in_progress: { label: 'In Progress', cls: 'bg-[#e8f0f8] text-[#2e5a88]' },
+  completed_pending_review: { label: 'Completed - Pending Review', cls: 'bg-[#fdf4df] text-[#9b6b12]' },
+  under_review: { label: 'Waiting Review', cls: 'bg-[#fdf4df] text-[#9b6b12]' },
+  revision_required: { label: 'Revision Required', cls: 'bg-[#fbeaea] text-[#b43c3c]' },
+  approved: { label: 'Approved', cls: 'bg-[#e4f3ea] text-[#177045]' },
+  rejected: { label: 'Rejected', cls: 'bg-[#fbeaea] text-[#a93b3b]' },
+  completed: { label: 'Completed', cls: 'bg-[#e4f3ea] text-[#177045]' },
+};
+
+export function TasksPage({
+  showCreateModal,
+  onCloseCreateModal,
+}: {
+  showCreateModal?: boolean;
+  onCloseCreateModal?: () => void;
+}) {
+  const { user, users } = useAuth();
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
+  const [clients, setClients] = useState<ClientRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  // Filters matching screenshot
+  const [search, setSearch] = useState('');
+  const [deptFilter, setDeptFilter] = useState<string>('all');
+  const [clientFilter, setClientFilter] = useState<string>('all');
+  const [memberFilter, setMemberFilter] = useState<string>('all');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [priorityFilter, setPriorityFilter] = useState<string>('all');
+  const [activeTab, setActiveTab] = useState<(typeof TASK_TABS)[number]>('All');
+
+  // Create modal fields
+  const [localCreateOpen, setLocalCreateOpen] = useState(false);
+  const createOpen = Boolean(showCreateModal || localCreateOpen);
+  const closeCreate = () => {
+    setLocalCreateOpen(false);
+    onCloseCreateModal?.();
+  };
+
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [assigneeUid, setAssigneeUid] = useState('');
+  const [priority, setPriority] = useState<TaskPriority>('medium');
+  const [dueDate, setDueDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 3);
+    return d.toISOString().slice(0, 10);
+  });
+  const [submitting, setSubmitting] = useState(false);
+
+  // Task Details & PM Review modal state
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [completeNote, setCompleteNote] = useState('');
+  const [reviewComment, setReviewComment] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [modalError, setModalError] = useState('');
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [tk, wf, cl] = await Promise.all([
+        api.tasks(),
+        user?.role === 'hr_manager' ? Promise.resolve({ workflows: [] }) : api.workflows().catch(() => ({ workflows: [] })),
+        user?.role === 'hr_manager' ? Promise.resolve({ clients: [] }) : api.clients().catch(() => ({ clients: [] })),
+      ]);
+      setTasks(tk.tasks);
+      setWorkflows(wf.workflows);
+      setClients(cl.clients.filter((c) => c.status === 'Active'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load tasks.');
+    } finally {
+      setLoading(false);
+    }
+  }, [user?.role]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  // Listen for Notification Bell actions ("View Task", "Review Work", "Request Changes") & live refreshes
+  useEffect(() => {
+    const pendingId = sessionStorage.getItem('avl_pending_task_id');
+    if (pendingId) {
+      sessionStorage.removeItem('avl_pending_task_id');
+      setSelectedTaskId(pendingId);
+      setModalError('');
+      setReviewComment('');
+      setCompleteNote('');
+    }
+    const onOpenTask = (ev: Event) => {
+      const custom = ev as CustomEvent<{ taskId?: string }>;
+      if (custom.detail?.taskId) {
+        sessionStorage.removeItem('avl_pending_task_id');
+        setSelectedTaskId(custom.detail.taskId);
+        setModalError('');
+        setReviewComment('');
+        setCompleteNote('');
+        loadData();
+      }
+    };
+    const unsub = subscribeTaskSync(loadData);
+    window.addEventListener('avl:open-task', onOpenTask);
+    const poll = setInterval(loadData, 5000);
+    return () => {
+      unsub();
+      window.removeEventListener('avl:open-task', onOpenTask);
+      clearInterval(poll);
+    };
+  }, [loadData]);
+
+  const assignableTargets = useMemo(() => {
+    if (!user) return [];
+    const deptOf = (u: { role: string; departmentSlug?: string; department: string }) => {
+      if (u.departmentSlug) return u.departmentSlug;
+      if (u.role === 'sr_dmm' || u.role === 'jr_dmm') return 'social_media_marketing';
+      if (u.role === 'sr_gd' || u.role === 'jr_gd') return 'graphic_design';
+      if (u.role === 'sr_ve' || u.role === 'jr_ve') return 'video_editing';
+      if (u.role === 'sr_vg' || u.role === 'jr_vg') return 'videography';
+      if (u.role === 'sr_pm' || u.role === 'jr_pm') return 'project_management';
+      if (u.role === 'hr_manager') return 'hr';
+      return u.department;
+    };
+    const myDept = deptOf(user);
+    return users.filter((u) => {
+      if (u.role === 'client') return false;
+      if (user.role === 'admin') return true;
+      if (u.role === 'hr_manager' || u.department === 'hr') return user.role === 'hr_manager';
+      if (user.role === 'hr_manager') return false;
+      if (u.role === 'jr_pm' && user.role !== 'sr_pm') return false;
+      if (user.role === 'sr_pm') return true;
+      if (user.role === 'jr_pm') {
+        if (Array.isArray(user.jrPmAssignableDepartments)) {
+          return user.jrPmAssignableDepartments.includes(deptOf(u));
+        }
+        return true;
+      }
+      return deptOf(u) === myDept;
+    });
+  }, [users, user]);
+  useEffect(() => {
+    if (!assigneeUid && assignableTargets.length > 0) {
+      setAssigneeUid((assignableTargets.find((u) => u.uid !== user?.uid) || assignableTargets[0]).uid);
+    }
+  }, [assignableTargets, assigneeUid, user?.uid]);
+
+  const userMap = useMemo(() => new Map(users.map((u) => [u.uid, u])), [users]);
+  const wfMap = useMemo(() => new Map(workflows.map((w) => [w.id, w])), [workflows]);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+
+  const rows = useMemo(() => {
+    return tasks.map((t) => {
+      const wf = t.workflowId ? wfMap.get(t.workflowId) : undefined;
+      const clientName = wf?.clientName || 'Internal';
+      const contentType = wf?.contentType || 'Task';
+      const assignee = userMap.get(t.assigneeUid);
+      const assignedBy = userMap.get(t.assignedByUid);
+      const clientStatus = wf
+        ? wf.clientApproved
+          ? 'Client Approved'
+          : wf.stage === 'client_review'
+            ? 'Waiting for Client'
+            : 'Internal only'
+        : 'Internal only';
+      const round = wf ? (wf.revisionCount > 0 ? String(wf.revisionCount) : '1') : '—';
+      return { task: t, wf, clientName, contentType, assignee, assignedBy, clientStatus, round };
+    });
+  }, [tasks, wfMap, userMap]);
+
+  const filtered = useMemo(() => {
+    return rows.filter(({ task, wf, clientName, contentType }) => {
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        if (!task.title.toLowerCase().includes(q) && !task.description.toLowerCase().includes(q) && !clientName.toLowerCase().includes(q)) {
+          return false;
+        }
+      }
+      if (deptFilter !== 'all' && task.department !== deptFilter) return false;
+      if (clientFilter !== 'all' && clientName !== clientFilter) return false;
+      if (memberFilter !== 'all' && task.assigneeUid !== memberFilter) return false;
+      if (typeFilter !== 'all' && contentType !== typeFilter) return false;
+      if (priorityFilter !== 'all' && task.priority !== priorityFilter) return false;
+
+      if (activeTab === 'Today' && task.dueDate !== today) return false;
+      if (activeTab === 'Tomorrow' && task.dueDate !== tomorrow) return false;
+      if (activeTab === 'Overdue' && !(task.status !== 'completed' && task.dueDate < today)) return false;
+      if (activeTab === 'Ready to Upload' && wf?.stage !== 'ready_to_publish') return false;
+      if (activeTab === 'Waiting for Client' && wf?.stage !== 'client_review') return false;
+      if (activeTab === 'Waiting for Review' && !['under_review', 'completed_pending_review'].includes(task.status)) return false;
+      if (activeTab === 'Changes Required' && !['revision_required', 'rejected'].includes(task.status)) return false;
+      if (activeTab === 'In Progress' && task.status !== 'in_progress') return false;
+      if (activeTab === 'Completed' && !['completed', 'approved'].includes(task.status)) return false;
+      if (activeTab === 'Approval Deadline ≤ 24 h' && !(task.dueDate <= tomorrow && !['completed', 'approved'].includes(task.status))) return false;
+      if (activeTab === 'Reminder Due' && task.status !== 'assigned') return false;
+      if (activeTab === 'Auto-Approval Due Soon' && wf?.stage !== 'client_review') return false;
+      if (activeTab === 'Extra Tasks' && Boolean(task.workflowId)) return false;
+      return true;
+    });
+  }, [rows, search, deptFilter, clientFilter, memberFilter, typeFilter, priorityFilter, activeTab, today, tomorrow]);
+
+  const clearFilters = () => {
+    setSearch('');
+    setDeptFilter('all');
+    setClientFilter('all');
+    setMemberFilter('all');
+    setTypeFilter('all');
+    setPriorityFilter('all');
+    setActiveTab('All');
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+    setSubmitting(true);
+    try {
+      await api.createTask({ title: title.trim(), description: description.trim(), assigneeUid, priority, dueDate });
+      setTitle('');
+      setDescription('');
+      setSuccess('Task assigned successfully. Employee has been notified.');
+      closeCreate();
+      broadcastTaskSync();
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Task assignment blocked.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleMarkComplete = async (taskId: string, comment?: string) => {
+    setError('');
+    setSuccess('');
+    setModalError('');
+    setActionBusy(true);
+    try {
+      const res = await api.completeTask(taskId, comment);
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
+      setSuccess(res.message);
+      setCompleteNote('');
+      broadcastTaskSync();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not submit task.';
+      setError(msg);
+      setModalError(msg);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleReviewDecision = async (taskId: string, decision: 'approve' | 'request_changes' | 'reject') => {
+    setError('');
+    setSuccess('');
+    setModalError('');
+    if ((decision === 'request_changes' || decision === 'reject') && !reviewComment.trim()) {
+      setModalError(
+        decision === 'request_changes'
+          ? 'Please enter revision comments before requesting changes.'
+          : 'Please enter a rejection reason before rejecting this task.'
+      );
+      return;
+    }
+    setActionBusy(true);
+    try {
+      const res = await api.reviewTask(taskId, decision, reviewComment.trim());
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
+      setReviewComment('');
+      setSuccess(
+        decision === 'approve'
+          ? 'Task approved! Employee has been notified.'
+          : decision === 'request_changes'
+            ? 'Changes requested. Task returned to employee & notification sent.'
+            : 'Task rejected. Employee has been notified.'
+      );
+      broadcastTaskSync();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Review action failed.';
+      setModalError(msg);
+      setError(msg);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const selectedTask = useMemo(
+    () => (selectedTaskId ? tasks.find((t) => t.id === selectedTaskId) || null : null),
+    [tasks, selectedTaskId]
+  );
+
+  if (user?.role === 'client') {
+    return (
+      <div className="card-surface p-8 text-center">
+        <ShieldAlert className="mx-auto h-9 w-9 text-[#157547]" />
+        <h2 className="mt-2 text-base font-bold text-[#16232e]">Internal Tasks</h2>
+        <p className="mt-1 text-xs text-[#738391]">Clients review deliverables inside Project Progress.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3.5">
+      {error && (
+        <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+      {success && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{success}</span>
+        </div>
+      )}
+
+      {/* Automatic Live-Synced Employee & PM Task Sections */}
+      <TaskSyncBoard />
+
+      {/* Search + 5 Filter Dropdowns + Clear (exact match to screenshot) */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[210px] flex-1 max-w-[310px]">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#8797a5]" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search tasks..."
+            className="w-full rounded-xl border border-[#dce3e9] bg-white py-2 pl-8 pr-3 text-[12.5px] text-[#16232e] placeholder:text-[#8c9aa6] focus:border-[#4e6c87] focus:outline-none"
+          />
+        </div>
+
+        <select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">
+          <option value="all">All departments</option>
+          <option value="digital_marketing">Social Media / DM</option>
+          <option value="project_management">Project Management</option>
+          <option value="creative_production">Creative Production</option>
+          {(user?.role === 'admin' || user?.role === 'hr_manager') && <option value="hr">Human Resource</option>}
+        </select>
+
+        <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">
+          <option value="all">All clients</option>
+          {clients.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+          <option value="Internal">Internal</option>
+        </select>
+
+        <select value={memberFilter} onChange={(e) => setMemberFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">
+          <option value="all">All team members</option>
+          {assignableTargets.map((u) => <option key={u.uid} value={u.uid}>{u.displayName}</option>)}
+        </select>
+
+        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">
+          <option value="all">All content types</option>
+          <option value="Reel">Reel</option>
+          <option value="Poster">Poster</option>
+          <option value="Carousel">Carousel</option>
+          <option value="Promo Video">Promo Video</option>
+          <option value="Task">Task</option>
+        </select>
+
+        <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">
+          <option value="all">All priorities</option>
+          <option value="urgent">Urgent</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+
+        <button type="button" onClick={clearFilters} className="px-2 py-1 text-[12px] font-semibold text-[#3f5263] hover:text-[#16232e]">
+          Clear
+        </button>
+      </div>
+
+      {/* 14 Pill Filter Tabs (exact match to screenshot) */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {TASK_TABS.map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setActiveTab(tab)}
+            className={`rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition ${
+              activeTab === tab
+                ? 'border-[#1f303e] bg-white text-[#16232e] shadow-sm'
+                : 'border-[#e3e9ee] bg-[#fafbfc] text-[#4c5e6d] hover:bg-white'
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      {/* Clean White Tasks Table */}
+      <div className="card-surface overflow-hidden">
+        {loading ? (
+          <div className="p-8 text-center text-xs text-[#738391]">Loading tasks…</div>
+        ) : filtered.length === 0 ? (
+          <div className="p-8 text-center text-xs text-[#738391]">No tasks match these filters.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[12.5px]">
+              <thead className="border-b border-[#e8edf1] bg-[#fafbfc] text-[11px] font-semibold text-[#6d7f8e]">
+                <tr>
+                  <th className="w-9 px-4 py-3"><input type="checkbox" aria-label="Select all" className="rounded border-[#cfd8e0]" /></th>
+                  <th className="px-3 py-3">Task</th>
+                  <th className="px-3 py-3">Client</th>
+                  <th className="px-3 py-3">Department</th>
+                  <th className="px-3 py-3">Assigned by</th>
+                  <th className="px-3 py-3">Team member</th>
+                  <th className="px-3 py-3">Internal status</th>
+                  <th className="px-3 py-3">Client status</th>
+                  <th className="px-3 py-3 text-center">Round</th>
+                  <th className="px-3 py-3">Actions</th>
+                  <th className="px-4 py-3">Internal deadline</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#edf1f4]">
+                {filtered.map(({ task, clientName, contentType, assignee, assignedBy, clientStatus, round }) => {
+                  const badge = INTERNAL_STATUS_BADGE[task.status];
+                  const deptLabel = (task.department as Department).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                  return (
+                    <tr key={task.id} className="hover:bg-[#f8fafb]">
+                      <td className="px-4 py-3"><input type="checkbox" aria-label={`Select ${task.title}`} className="rounded border-[#cfd8e0]" /></td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-1.5 font-semibold text-[#16232e]">
+                          <span className={`h-2 w-2 rounded-full ${DOT_COLORS[task.priority]}`} />
+                          <span className="truncate max-w-[230px]">{task.title}</span>
+                        </div>
+                        <div className="pl-3.5 text-[11px] text-[#7c8c99]">{contentType}</div>
+                      </td>
+                      <td className="px-3 py-3 text-[#2f4252]">{clientName}</td>
+                      <td className="px-3 py-3 text-[#2f4252]">{deptLabel === 'Digital Marketing' ? 'Social Media' : deptLabel}</td>
+                      <td className="px-3 py-3">
+                        <div className="font-medium text-[#16232e]">{assignedBy?.displayName || ROLE_META[task.assignedByRole].short}</div>
+                        <div className="text-[10.5px] text-[#7c8c99]">{ROLE_META[task.assignedByRole].short}</div>
+                      </td>
+                      <td className="px-3 py-3 text-[#2f4252]">{assignee?.displayName || ROLE_META[task.assigneeRole].short}</td>
+                      <td className="px-3 py-3">
+                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            clientStatus === 'Client Approved'
+                              ? 'bg-[#e4f3ea] text-[#177045]'
+                              : clientStatus === 'Waiting for Client'
+                                ? 'bg-[#e8f0f6] text-[#3b5973]'
+                                : 'bg-[#f1f4f7] text-[#6d7f8e]'
+                          }`}
+                        >
+                          {clientStatus}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-center text-[#566877]">{round}</td>
+                      <td className="px-3 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedTaskId(task.id);
+                              setModalError('');
+                              setReviewComment('');
+                              setCompleteNote('');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#dce3e9] bg-white px-2 py-1 text-[11px] font-semibold text-[#2c3f4e] hover:bg-[#f1f4f7]"
+                          >
+                            <Eye className="h-3 w-3" /> View
+                          </button>
+
+                          {['new', 'assigned', 'in_progress', 'revision_required'].includes(task.status) &&
+                            (task.assigneeUid === user?.uid || user?.role === 'admin') && (
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => handleMarkComplete(task.id)}
+                                className="rounded-md bg-[#157547] px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-wide text-white hover:bg-[#11603a] disabled:opacity-50"
+                              >
+                                Mark as Complete
+                              </button>
+                            )}
+
+                          {task.status === 'completed_pending_review' &&
+                            (task.assignedByUid === user?.uid ||
+                              user?.role === 'admin' ||
+                              (task.department !== 'hr' && (user?.role === 'sr_pm' || user?.role === 'jr_pm'))) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedTaskId(task.id);
+                                  setModalError('');
+                                  setReviewComment('');
+                                }}
+                                className="rounded-md bg-[#1a73e8] px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-[#1557b0]"
+                              >
+                                Review
+                              </button>
+                            )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-[12px] text-[#3f5263]">{task.dueDate}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Add Task Modal */}
+      {createOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4">
+          <form onSubmit={handleCreate} className="card-surface w-full max-w-lg p-5">
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-3">
+              <h3 className="text-[15px] font-bold text-[#16232e]">Add Task (RBAC Enforced)</h3>
+              <button type="button" onClick={closeCreate} aria-label="Close modal" className="rounded-lg p-1 text-[#738391] hover:bg-[#f1f5f9]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Title</label>
+                <input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g., Floor Plan Draft" className="field-input" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Assign To</label>
+                  <select value={assigneeUid} onChange={(e) => setAssigneeUid(e.target.value)} className="field-input">
+                    {assignableTargets.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {ROLE_META[u.role].short} — {u.displayName} {u.department === 'hr' ? '(HR Blocked)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Priority</label>
+                  <select value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)} className="field-input">
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                    <option value="urgent">Urgent</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Internal Deadline</label>
+                <input type="date" required value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="field-input" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Instructions</label>
+                <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="field-input" />
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={closeCreate} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={submitting} className="btn-primary">{submitting ? 'Checking RBAC…' : 'Create Task'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Task Details & Project Manager Review Modal */}
+      {selectedTask && (() => {
+        const badge = INTERNAL_STATUS_BADGE[selectedTask.status];
+        const assigneeName = selectedTask.assigneeName || userMap.get(selectedTask.assigneeUid)?.displayName || ROLE_META[selectedTask.assigneeRole].short;
+        const assignerName = selectedTask.assignedByName || userMap.get(selectedTask.assignedByUid)?.displayName || ROLE_META[selectedTask.assignedByRole].short;
+        const canComplete =
+          ['new', 'assigned', 'in_progress', 'revision_required'].includes(selectedTask.status) &&
+          (selectedTask.assigneeUid === user?.uid || user?.role === 'admin');
+        const canReview =
+          selectedTask.status === 'completed_pending_review' &&
+          (selectedTask.assignedByUid === user?.uid ||
+            user?.role === 'admin' ||
+            (selectedTask.department !== 'hr' && (user?.role === 'sr_pm' || user?.role === 'jr_pm')));
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4" onClick={() => setSelectedTaskId(null)}>
+            <div className="card-surface max-h-[90vh] w-full max-w-2xl overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-start justify-between gap-3 border-b border-[#edf1f4] pb-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${badge.cls}`}>
+                      {badge.label}
+                    </span>
+                    <span className="rounded-full bg-[#f1f4f7] px-2 py-0.5 text-[10.5px] font-bold uppercase text-[#556776]">
+                      {selectedTask.priority}
+                    </span>
+                  </div>
+                  <h3 className="mt-2 text-base font-bold text-[#16232e]">{selectedTask.title}</h3>
+                  <p className="mt-0.5 text-[11px] text-[#7c8c99]">Task ID: {selectedTask.id}</p>
+                </div>
+                <button type="button" onClick={() => setSelectedTaskId(null)} className="rounded-lg p-1 text-[#738391] hover:bg-[#f1f5f9]">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {modalError && (
+                <div role="alert" className="mt-3 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
+
+              <div className="mt-4 grid gap-3 rounded-xl border border-[#e8edf1] bg-[#fafbfc] p-4 text-xs sm:grid-cols-2">
+                <div><span className="text-[#738391]">Assigned By:</span> <strong className="text-[#16232e]">{assignerName}</strong> ({ROLE_META[selectedTask.assignedByRole].short})</div>
+                <div><span className="text-[#738391]">Assigned To:</span> <strong className="text-[#16232e]">{assigneeName}</strong> ({ROLE_META[selectedTask.assigneeRole].short})</div>
+                <div><span className="text-[#738391]">Department:</span> <strong className="capitalize text-[#16232e]">{(selectedTask.assigneeDepartmentSlug || selectedTask.department).replace(/_/g, ' ')}</strong></div>
+                <div><span className="text-[#738391]">Deadline:</span> <strong className="text-[#16232e]">{selectedTask.dueDate}</strong></div>
+                <div><span className="text-[#738391]">Assigned On:</span> <strong className="text-[#16232e]">{new Date(selectedTask.createdAt).toLocaleString()}</strong></div>
+                {selectedTask.completedAt && (
+                  <div><span className="text-[#738391]">Completed:</span> <strong className="text-[#157547]">{selectedTask.completedByName} · {new Date(selectedTask.completedAt).toLocaleString()}</strong></div>
+                )}
+                {selectedTask.reviewedAt && (
+                  <div className="sm:col-span-2"><span className="text-[#738391]">Reviewed By:</span> <strong className="text-[#16232e]">{selectedTask.reviewedByName} · {new Date(selectedTask.reviewedAt).toLocaleString()}</strong></div>
+                )}
+              </div>
+
+              {selectedTask.description && (
+                <div className="mt-3 rounded-xl border border-[#e8edf1] bg-white p-3.5 text-xs leading-relaxed text-[#2c3f4e]">
+                  <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-[#738391]">Description</div>
+                  {selectedTask.description}
+                </div>
+              )}
+
+              {(selectedTask.reviewComment || selectedTask.rejectionReason) && (
+                <div className={`mt-3 rounded-xl border p-3.5 text-xs ${selectedTask.status === 'approved' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-rose-200 bg-rose-50 text-rose-900'}`}>
+                  <div className="font-bold">
+                    {selectedTask.rejectionReason ? 'Rejection Reason' : 'Project Manager Review Comment'}
+                  </div>
+                  <p className="mt-1">{selectedTask.rejectionReason || selectedTask.reviewComment}</p>
+                </div>
+              )}
+
+              {/* Employee Completion Panel */}
+              {canComplete && (
+                <div className="mt-4 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+                  <div className="text-xs font-bold text-[#157547]">Submit Completed Work</div>
+                  <textarea
+                    rows={2}
+                    value={completeNote}
+                    onChange={(e) => setCompleteNote(e.target.value)}
+                    placeholder="Optional completion note or link for your Project Manager..."
+                    className="field-input text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleMarkComplete(selectedTask.id, completeNote.trim())}
+                    className="btn-success text-xs font-bold uppercase tracking-wide"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    {actionBusy ? 'Submitting…' : 'Mark as Complete'}
+                  </button>
+                </div>
+              )}
+
+              {/* Project Manager Review Panel */}
+              {canReview && (
+                <div className="mt-4 space-y-3 rounded-xl border border-[#d2e3fc] bg-[#f4f8ff] p-4">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#1967d2]">
+                    <Clock className="h-4 w-4" /> Project Manager Review
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="Comments (required for Request Changes or Reject Task)..."
+                    className="field-input text-xs"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => handleReviewDecision(selectedTask.id, 'approve')}
+                      className="btn-success text-xs"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Approve Task
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => handleReviewDecision(selectedTask.id, 'request_changes')}
+                      className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      Request Changes
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => handleReviewDecision(selectedTask.id, 'reject')}
+                      className="btn-danger text-xs"
+                    >
+                      <XCircle className="h-3.5 w-3.5" /> Reject Task
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Activity & Review History Timeline */}
+              {(selectedTask.history || []).length > 0 && (
+                <div className="mt-4">
+                  <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#738391]">
+                    Activity &amp; Review History ({selectedTask.history!.length})
+                  </div>
+                  <ol className="space-y-1.5 text-xs">
+                    {[...(selectedTask.history || [])].reverse().map((h) => (
+                      <li key={h.id} className="rounded-lg border border-[#e8edf1] bg-white px-3 py-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            <strong className="text-[#16232e]">{h.actorName}</strong> ({ROLE_META[h.actorRole].short}) — {h.action}
+                          </span>
+                          <span className="text-[10.5px] text-[#8393a1]">{new Date(h.timestamp).toLocaleString()}</span>
+                        </div>
+                        {h.comment && <p className="mt-0.5 italic text-[#5c6e7e]">&ldquo;{h.comment}&rdquo;</p>}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}

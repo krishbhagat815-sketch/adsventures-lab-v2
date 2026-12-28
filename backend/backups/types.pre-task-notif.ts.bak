@@ -1,0 +1,542 @@
+export type Role =
+  | 'admin'
+  | 'sr_dmm'
+  | 'jr_dmm'
+  | 'sr_pm'
+  | 'jr_pm'
+  | 'sr_gd'
+  | 'jr_gd'
+  | 'sr_ve'
+  | 'jr_ve'
+  | 'sr_vg'
+  | 'jr_vg'
+  | 'hr_manager'
+  | 'client';
+
+export type Department =
+  | 'executive'
+  | 'digital_marketing'
+  | 'project_management'
+  | 'creative_production'
+  | 'hr'
+  | 'client';
+
+export type AppModule =
+  | 'content_strategy'
+  | 'scripts'
+  | 'tasks'
+  | 'shoots'
+  | 'creative_assets'
+  | 'qa_review'
+  | 'client_approval'
+  | 'publishing'
+  | 'reports'
+  | 'access_management'
+  | 'hr_module';
+
+export const PERMISSION_LEVELS = [
+  { level: 0, key: 'no_access', label: 'No Access' },
+  { level: 1, key: 'view_only', label: 'View Only' },
+  { level: 2, key: 'create', label: 'Create' },
+  { level: 3, key: 'edit', label: 'Edit' },
+  { level: 4, key: 'assign_tasks', label: 'Assign Tasks' },
+  { level: 5, key: 'review', label: 'Review' },
+  { level: 6, key: 'approve', label: 'Approve' },
+  { level: 7, key: 'full_access', label: 'Full Access' },
+] as const;
+
+export type PermissionLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type ModulePermissionMap = Record<AppModule, PermissionLevel>;
+
+export const ALL_MODULES: { key: AppModule; label: string; description: string }[] = [
+  { key: 'content_strategy', label: 'Content Strategy', description: 'Monthly content plans & growth direction' },
+  { key: 'scripts', label: 'Scripts & Sub-Content', description: 'Reel scripts, captions, hooks & hashtags' },
+  { key: 'tasks', label: 'Task Management', description: 'View, create, update & assign tasks' },
+  { key: 'shoots', label: 'Shoots & Raw Footage', description: 'Shoot schedules & raw video uploads' },
+  { key: 'creative_assets', label: 'Creative Assets', description: 'Poster, carousel, thumbnail & video drafts' },
+  { key: 'qa_review', label: 'Internal QA Review', description: '1st-level & 2nd-level creative approvals' },
+  { key: 'client_approval', label: 'Client Approval', description: 'Send to client & manage client decisions' },
+  { key: 'publishing', label: 'Social Publishing', description: 'Locked publish gate & publishing log' },
+  { key: 'reports', label: 'Analytics & Reports', description: 'Performance reports & Recharts dashboards' },
+  { key: 'access_management', label: 'Access Management', description: 'Grant/restrict junior permissions (up to own ceiling)' },
+  { key: 'hr_module', label: 'HR Module (Isolated)', description: 'Confidential HR records, payroll & policies' },
+];
+
+export const ROLE_META: Record<
+  Role,
+  { label: string; short: string; department: Department; departmentLabel: string; isSenior: boolean; juniorRole?: Role; seniorRole?: Role }
+> = {
+  admin: { label: 'Admin / Super Admin', short: 'Admin', department: 'executive', departmentLabel: 'Executive', isSenior: true },
+  sr_dmm: { label: 'Sr. Digital Marketing Manager', short: 'Sr. DMM', department: 'digital_marketing', departmentLabel: 'Digital Marketing', isSenior: true, juniorRole: 'jr_dmm' },
+  jr_dmm: { label: 'Jr. Digital Marketing Manager', short: 'Jr. DMM', department: 'digital_marketing', departmentLabel: 'Digital Marketing', isSenior: false, seniorRole: 'sr_dmm' },
+  sr_pm: { label: 'Sr. Project Manager', short: 'Sr. PM', department: 'project_management', departmentLabel: 'Project Management', isSenior: true, juniorRole: 'jr_pm' },
+  jr_pm: { label: 'Jr. Project Manager', short: 'Jr. PM', department: 'project_management', departmentLabel: 'Project Management', isSenior: false, seniorRole: 'sr_pm' },
+  sr_gd: { label: 'Sr. Graphic Designer', short: 'Sr. GD', department: 'creative_production', departmentLabel: 'Creative Production', isSenior: true, juniorRole: 'jr_gd' },
+  jr_gd: { label: 'Jr. Graphic Designer', short: 'Jr. GD', department: 'creative_production', departmentLabel: 'Creative Production', isSenior: false, seniorRole: 'sr_gd' },
+  sr_ve: { label: 'Sr. Video Editor', short: 'Sr. VE', department: 'creative_production', departmentLabel: 'Creative Production', isSenior: true, juniorRole: 'jr_ve' },
+  jr_ve: { label: 'Jr. Video Editor', short: 'Jr. VE', department: 'creative_production', departmentLabel: 'Creative Production', isSenior: false, seniorRole: 'sr_ve' },
+  sr_vg: { label: 'Sr. Videographer', short: 'Sr. VG', department: 'creative_production', departmentLabel: 'Creative Production', isSenior: true, juniorRole: 'jr_vg' },
+  jr_vg: { label: 'Jr. Videographer', short: 'Jr. VG', department: 'creative_production', departmentLabel: 'Creative Production', isSenior: false, seniorRole: 'sr_vg' },
+  hr_manager: { label: 'HR Manager', short: 'HR', department: 'hr', departmentLabel: 'HR (Independent)', isSenior: true },
+  client: { label: 'Client (External)', short: 'Client', department: 'client', departmentLabel: 'Client Portal', isSenior: false },
+};
+
+export type PortalType = 'admin' | 'user';
+
+export interface DepartmentMenuItem {
+  key: string;
+  label: string;
+  section: 'overview' | 'tasks' | 'projects' | 'uploads' | 'revisions' | 'approved' | 'raw_footage' | 'progress' | 'notifications' | 'profile';
+}
+
+export interface DepartmentRecord {
+  slug: string;
+  code: string;
+  name: string;
+  description: string;
+  active: boolean;
+  isSystem?: boolean;
+  menuItems: DepartmentMenuItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DepartmentHistoryEntry {
+  fromSlug: string;
+  toSlug: string;
+  changedAt: string;
+  changedByUid: string;
+}
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: Role;
+  department: Department;
+  /** Dynamic DB department slug (e.g. graphic_design, video_editing, seo, content_writing). */
+  departmentSlug?: string;
+  /** Human-readable job title / designation assigned by Admin. */
+  designation?: string;
+  /** Multi-department authorization (used for Sr. PM / cross-dept managers). */
+  allowedDepartments?: string[];
+  /** Audit history preserved whenever Admin reassigns an employee's department. */
+  previousDepartmentHistory?: DepartmentHistoryEntry[];
+  active: boolean;
+  /** Salted scrypt password hash for local backend auth (never returned to clients). */
+  passwordHash?: string;
+  /** Team Chat access: employees can chat ONLY after HR (or Admin) adds them. */
+  chatEnabled?: boolean;
+  /** Optional explicit portal access list. If omitted: admin -> ['admin'], all others -> ['user']. */
+  portalAccess?: PortalType[];
+  /** Explicit server-only flag allowing a non-admin account into the Admin Portal. */
+  isAdminAuthorized?: boolean;
+  seniorUid?: string | null;
+  jrPmCanAssignProduction?: boolean;
+  /** Department-wise task assignment permissions granted to Jr. PM by Sr. PM / Admin. */
+  jrPmAssignableDepartments?: string[];
+  permissions: ModulePermissionMap;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SystemSettings {
+  agencyName: string;
+  sessionTtlHours: number;
+  strictPortalSeparation: boolean;
+  enforceHrFirewall: boolean;
+  requireClientApprovalBeforePublish: boolean;
+  updatedAt: string;
+  updatedByUid: string;
+}
+
+export type TaskStatus = 'new' | 'assigned' | 'in_progress' | 'under_review' | 'revision_required' | 'approved' | 'completed';
+export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  description: string;
+  department: Department;
+  assignedByUid: string;
+  assignedByRole: Role;
+  assigneeUid: string;
+  assigneeRole: Role;
+  priority: TaskPriority;
+  status: TaskStatus;
+  dueDate: string;
+  workflowId?: string | null;
+  attachments: AssetVersion[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Diagram 5 exact workflow stages
+export type WorkflowStage =
+  | 'strategy'                  // Sr. DMM creates strategy & assigns to Jr. DMM
+  | 'scripting'                 // Jr. DMM prepares scripts & sub-content
+  | 'pm_requirements'           // Sr. PM reviews production requirements
+  | 'production_coord'          // Jr. PM coordinates production
+  | 'shooting'                  // Sr. / Jr. Videographer shoots & uploads raw footage
+  | 'raw_footage_review'        // Sr. PM checks raw footage & assigns to Sr. VE / Sr. GD
+  | 'creative_production'       // Sr. VE / Sr. GD creates content (can assign Jr.)
+  | 'first_review'              // Jr. PM 1st-Level Review
+  | 'second_review'             // Sr. PM 2nd-Level Review
+  | 'client_review'             // Client Portal Preview & Decision
+  | 'post_client_pm_handoff'    // After Client YES -> Sr. PM assigns task to Sr. DMM
+  | 'post_client_dmm_handoff'   // Sr. DMM final check & assigns task to Jr. DMM
+  | 'ready_to_publish'          // Jr. DMM publishes (hard-locked gate)
+  | 'published'                 // Publishing Log updated
+  | 'reported';                 // Performance Report generated (END)
+
+export interface AssetVersion {
+  id: string;
+  version: number;
+  kind: 'raw_footage' | 'video_draft' | 'poster_draft' | 'script_doc' | 'final_asset';
+  fileName: string;
+  url: string;
+  uploadedByUid: string;
+  uploadedByRole: Role;
+  note?: string;
+  createdAt: string;
+}
+
+export interface WorkflowEvent {
+  id: string;
+  stage: WorkflowStage;
+  action: string;
+  actorUid: string;
+  actorRole: Role;
+  decision?: 'YES' | 'NO';
+  comment?: string;
+  timestamp: string;
+}
+
+export interface WorkflowItem {
+  id: string;
+  title: string;
+  clientName: string;
+  clientUid: string;
+  contentType: 'Reel' | 'Poster' | 'Carousel' | 'Promo Video';
+  platform: 'Instagram' | 'Facebook' | 'YouTube';
+  stage: WorkflowStage;
+  currentOwnerRole: Role;
+  revisionCount: number;
+  internalApproved: boolean;
+  clientApproved: boolean;
+  pmPostClientAssigned: boolean;
+  dmmPostClientAssigned: boolean;
+  rawFootageBy?: string;
+  assignedCreativeLead?: 'sr_ve' | 'sr_gd';
+  assignedCreativeJunior?: 'jr_ve' | 'jr_gd' | null;
+  description?: string;
+  strategyNotes?: string;
+  scriptText?: string;
+  clientFeedback?: string;
+  publishedUrl?: string;
+  metrics?: { reach: number; likes: number; leads: number; conversions: number };
+  assets: AssetVersion[];
+  history: WorkflowEvent[];
+  dueDate: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuditLog {
+  id: string;
+  category: 'permission' | 'task' | 'workflow' | 'security';
+  actorUid: string;
+  actorRole: Role;
+  message: string;
+  targetUid?: string;
+  timestamp: string;
+}
+
+export type AttendanceAction = 'in' | 'break' | 'break_end' | 'out';
+export type AttendanceStatus = 'not_marked' | 'in' | 'on_break' | 'out';
+export type AttendanceDayStatus = 'full_day' | 'half_day' | 'short_day' | 'in_progress' | 'absent';
+
+export const FULL_DAY_MINUTES = 480; // 8 hours
+export const HALF_DAY_MINUTES = 240; // 4 hours
+
+export const DAY_STATUS_META: Record<AttendanceDayStatus, { label: string; short: string; cls: string }> = {
+  full_day: { label: 'Full Day', short: 'Full Day', cls: 'bg-[#e4f3ea] text-[#157547]' },
+  half_day: { label: 'Half Day', short: 'Half Day', cls: 'bg-[#fdf4d8] text-[#946200]' },
+  short_day: { label: 'Short / Absent', short: 'Short', cls: 'bg-[#fbeaea] text-[#a93b3b]' },
+  in_progress: { label: 'Working (< 4h)', short: 'Working', cls: 'bg-[#e6f0fb] text-[#285a8c]' },
+  absent: { label: 'Absent', short: 'Absent', cls: 'bg-[#f1f4f7] text-[#6d7f8e]' },
+};
+
+export interface AttendancePunch {
+  action: AttendanceAction;
+  timestamp: string;
+}
+
+export interface AttendanceRecord {
+  id: string; // `${uid}_${date}`
+  uid: string;
+  displayName: string;
+  role: Role;
+  department: Department;
+  date: string; // YYYY-MM-DD
+  status: AttendanceStatus;
+  inTime?: string | null;
+  outTime?: string | null;
+  breakMinutes?: number;
+  loggedMinutes: number;
+  dayStatus?: AttendanceDayStatus;
+  manualLoggedOverride?: boolean;
+  punches: AttendancePunch[];
+  note?: string | null;
+  editedByName?: string | null;
+  updatedAt: string;
+}
+
+export function calcAttendanceBreakMinutes(
+  punches: AttendancePunch[] = [],
+  nowMs: number = Date.now(),
+  isToday: boolean = true
+): number {
+  let breakMs = 0;
+  let breakStart: number | null = null;
+  const sorted = [...punches].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+  for (const p of sorted) {
+    const t = new Date(p.timestamp).getTime();
+    if (Number.isNaN(t)) continue;
+    if (p.action === 'break') {
+      if (breakStart === null) breakStart = t;
+    } else if (p.action === 'break_end' || p.action === 'out') {
+      if (breakStart !== null && t > breakStart) {
+        breakMs += t - breakStart;
+      }
+      breakStart = null;
+    }
+  }
+  if (breakStart !== null && isToday) {
+    breakMs += Math.max(0, nowMs - breakStart);
+  }
+  return Math.floor(breakMs / 60000);
+}
+
+export function calcAttendanceLoggedMinutes(params: {
+  inTime?: string | null;
+  outTime?: string | null;
+  punches?: AttendancePunch[];
+  date?: string;
+  status?: AttendanceStatus;
+  editedByName?: string | null;
+  manualLoggedOverride?: boolean;
+  loggedMinutes?: number;
+  nowMs?: number;
+  todayKey?: string;
+}): number {
+  if (params.manualLoggedOverride && typeof params.loggedMinutes === 'number') {
+    return Math.max(0, Math.round(params.loggedMinutes));
+  }
+  const nowMs = params.nowMs ?? Date.now();
+  const todayKey = params.todayKey ?? new Date(nowMs).toISOString().slice(0, 10);
+  const isToday = !params.date || params.date === todayKey;
+  const punches = params.punches || [];
+
+  // Not marked -> never compute logged hours from stale timestamps
+  if (params.status === 'not_marked') {
+    return 0;
+  }
+
+  // When HR/Admin explicitly set IN & OUT times AND status is Marked OUT (no manual override),
+  // calculate directly from IN -> OUT minus breaks. NEVER use OUT time while still IN / On Break!
+  if (params.status === 'out' && params.editedByName && params.inTime && params.outTime) {
+    const inMs = new Date(params.inTime).getTime();
+    const outMs = new Date(params.outTime).getTime();
+    if (!Number.isNaN(inMs) && !Number.isNaN(outMs) && outMs >= inMs) {
+      const grossMins = Math.round((outMs - inMs) / 60000);
+      const breakMins = calcAttendanceBreakMinutes(punches, nowMs, false);
+      return Math.max(0, grossMins - breakMins);
+    }
+  }
+
+  // Standard punch-pair calculation (respects IN, BREAK, BREAK END, OUT)
+  if (punches.length > 0) {
+    let totalMs = 0;
+    let activeStart: number | null = null;
+    const sorted = [...punches].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+    for (const p of sorted) {
+      const t = new Date(p.timestamp).getTime();
+      if (Number.isNaN(t)) continue;
+      if (p.action === 'in' || p.action === 'break_end') {
+        if (activeStart === null) activeStart = t;
+      } else if (p.action === 'break' || p.action === 'out') {
+        if (activeStart !== null && t > activeStart) {
+          totalMs += t - activeStart;
+          activeStart = null;
+        }
+      }
+    }
+    if (activeStart !== null && isToday && params.status !== 'out') {
+      totalMs += Math.max(0, nowMs - activeStart);
+    }
+    return Math.floor(totalMs / 60000);
+  }
+
+  // Fallback when only IN / OUT timestamps exist (no punch log) and status is Marked OUT
+  if (params.status === 'out' && params.inTime && params.outTime) {
+    const inMs = new Date(params.inTime).getTime();
+    const outMs = new Date(params.outTime).getTime();
+    if (!Number.isNaN(inMs) && !Number.isNaN(outMs) && outMs >= inMs) {
+      return Math.round((outMs - inMs) / 60000);
+    }
+  }
+  if (params.inTime && isToday && params.status === 'in') {
+    const inMs = new Date(params.inTime).getTime();
+    if (!Number.isNaN(inMs)) {
+      return Math.max(0, Math.floor((nowMs - inMs) / 60000));
+    }
+  }
+  return 0;
+}
+
+export function calcAttendanceDayStatus(loggedMinutes: number, status: AttendanceStatus): AttendanceDayStatus {
+  if (status === 'not_marked' && loggedMinutes <= 0) return 'absent';
+  if (loggedMinutes >= FULL_DAY_MINUTES) return 'full_day';
+  if (loggedMinutes >= HALF_DAY_MINUTES) return 'half_day';
+  if (status === 'in' || status === 'on_break') return 'in_progress';
+  if (loggedMinutes > 0) return 'short_day';
+  return 'absent';
+}
+
+export interface ClientRecord {
+  id: string;
+  name: string;
+  city: string;
+  pointOfContact: string;
+  phone?: string;
+  email?: string;
+  industry?: string;
+  website?: string;
+  socialHandle?: string;
+  address?: string;
+  monthlyPackage?: string;
+  notes?: string;
+  status: 'Active' | 'Archived';
+  archivedAt?: string | null;
+  archivedBy?: string | null;
+  archiveReason?: string | null;
+  previousStatus?: string | null;
+  cycleCount: number;
+  taskCount: number;
+  createdAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  threadId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: Role;
+  text: string;
+  timestamp: string;
+}
+
+export interface ChatGroup {
+  id: string;
+  name: string;
+  memberUids: string[];
+  createdByUid: string;
+  createdAt: string;
+}
+
+export type HrRequestType = 'regularization' | 'leave' | 'comp_off';
+export type HrRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface HrRequestRecord {
+  id: string;
+  type: HrRequestType;
+  uid: string;
+  displayName: string;
+  role: Role;
+  departmentSlug: string;
+  status: HrRequestStatus;
+  date: string; // Primary date / start date / worked date
+  endDate?: string; // Leave end date
+  subType?: string; // e.g., Sick Leave, Casual Leave, Paid Leave
+  requestedIn?: string; // Regularization IN time
+  requestedOut?: string; // Regularization OUT time
+  hours?: number; // Comp-off hours
+  reason: string;
+  reviewedByUid?: string | null;
+  reviewedByName?: string | null;
+  reviewNote?: string | null;
+  reviewedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type EmployeeReportPeriod = 'daily' | 'weekly' | 'monthly';
+
+export interface EmployeeReportTaskSummary {
+  id: string;
+  title: string;
+  priority: TaskPriority;
+  status: TaskStatus;
+  updatedAt: string;
+}
+
+export interface EmployeeReportWorkflowAction {
+  workflowId: string;
+  workflowTitle: string;
+  action: string;
+  decision?: 'YES' | 'NO';
+  timestamp: string;
+}
+
+export interface EmployeeReportDaySummary {
+  date: string;
+  status: AttendanceStatus;
+  dayStatus: AttendanceDayStatus;
+  loggedMinutes: number;
+  breakMinutes: number;
+  inTime?: string | null;
+  outTime?: string | null;
+}
+
+export interface EmployeeReportRow {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: Role;
+  departmentSlug: string;
+  daysMarked: number;
+  fullDays: number;
+  halfDays: number;
+  shortDays: number;
+  inProgressDays: number;
+  approvedLeaves: number;
+  totalLoggedMinutes: number;
+  totalBreakMinutes: number;
+  tasksCompleted: number;
+  tasksInProgress: number;
+  tasksAssignedInPeriod: number;
+  tasksOverdue: number;
+  workflowActions: number;
+  completedTaskList: EmployeeReportTaskSummary[];
+  workflowActionList: EmployeeReportWorkflowAction[];
+  attendanceDays: EmployeeReportDaySummary[];
+}
+
+export interface EmployeeReportResponse {
+  period: EmployeeReportPeriod;
+  anchorDate: string;
+  startDate: string;
+  endDate: string;
+  scope: 'all' | 'team' | 'self';
+  summary: {
+    totalEmployees: number;
+    totalFullDays: number;
+    totalHalfDays: number;
+    totalShortDays: number;
+    totalLoggedMinutes: number;
+    totalTasksCompleted: number;
+    totalWorkflowActions: number;
+  };
+  records: EmployeeReportRow[];
+}

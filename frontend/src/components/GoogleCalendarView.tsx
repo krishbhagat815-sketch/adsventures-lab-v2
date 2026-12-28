@@ -1,0 +1,786 @@
+import {
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Plus,
+  Video,
+  X,
+} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { RoleBadge } from './RoleBadge';
+import { useAuth } from '../context/AuthContext';
+import { ROLE_META, type Role, type TaskItem, type TaskPriority, type WorkflowItem } from '../types';
+
+type CalView = 'month' | 'week' | 'day' | 'agenda';
+type CalCategory = 'task' | 'workflow' | 'shoot';
+
+interface CalEvent {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  category: CalCategory;
+  subtitle: string;
+  ownerRole: Role;
+  statusLabel: string;
+  done: boolean;
+  priority?: TaskPriority;
+  description?: string;
+  clientName?: string;
+}
+
+const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const HOURS = Array.from({ length: 12 }, (_, i) => i + 9); // 09:00 .. 20:00
+
+function toDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseDateKey(key: string): Date {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+function addDays(d: Date, n: number): Date {
+  const next = new Date(d);
+  next.setDate(next.getDate() + n);
+  return next;
+}
+
+function eventPillStyle(e: CalEvent): { pill: string; dot: string; label: string } {
+  if (e.done) {
+    return { pill: 'bg-[#e6f4ea] text-[#137333] border-[#ceead6]', dot: 'bg-[#137333]', label: 'Completed' };
+  }
+  if (e.category === 'shoot') {
+    return { pill: 'bg-[#fef7e0] text-[#b06000] border-[#fde293]', dot: 'bg-[#f29900]', label: 'Shoot' };
+  }
+  if (e.category === 'workflow') {
+    return { pill: 'bg-[#f3e8fd] text-[#7627bb] border-[#d7aefb]', dot: 'bg-[#8430ce]', label: 'Content' };
+  }
+  return { pill: 'bg-[#e8f0fe] text-[#1967d2] border-[#d2e3fc]', dot: 'bg-[#1a73e8]', label: 'Task' };
+}
+
+export function GoogleCalendarView() {
+  const { user, users } = useAuth();
+  const todayKey = useMemo(() => toDateKey(new Date()), []);
+  const [view, setView] = useState<CalView>('month');
+  const [cursor, setCursor] = useState<Date>(() => new Date());
+  const [filter, setFilter] = useState<'all' | CalCategory>('all');
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
+  const [selectedEvent, setSelectedEvent] = useState<CalEvent | null>(null);
+  const [dayModalKey, setDayModalKey] = useState<string | null>(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const [createTitle, setCreateTitle] = useState('');
+  const [createDesc, setCreateDesc] = useState('');
+  const [createDate, setCreateDate] = useState(todayKey);
+  const [createPriority, setCreatePriority] = useState<TaskPriority>('medium');
+  const [createAssignee, setCreateAssignee] = useState('');
+  const [createError, setCreateError] = useState('');
+  const [creating, setCreating] = useState(false);
+
+  const loadData = useCallback(async () => {
+    api.tasks().then((r) => setTasks(r.tasks)).catch(() => {});
+    if (user?.role !== 'hr_manager') {
+      api.workflows().then((r) => setWorkflows(r.workflows)).catch(() => {});
+    }
+  }, [user?.role]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!createAssignee && user) {
+      setCreateAssignee(user.uid);
+    }
+  }, [createAssignee, user]);
+
+  const events = useMemo<CalEvent[]>(() => {
+    const out: CalEvent[] = [];
+    for (const t of tasks) {
+      out.push({
+        id: `t_${t.id}`,
+        title: t.title,
+        date: t.dueDate,
+        category: 'task',
+        subtitle: `Task · ${ROLE_META[t.assigneeRole].short}`,
+        ownerRole: t.assigneeRole,
+        statusLabel: t.status.replace(/_/g, ' '),
+        done: t.status === 'completed' || t.status === 'approved',
+        priority: t.priority,
+        description: t.description,
+      });
+    }
+    for (const w of workflows) {
+      const isShoot = ['pm_requirements', 'production_coord', 'shooting', 'raw_footage_review'].includes(w.stage);
+      out.push({
+        id: `w_${w.id}`,
+        title: `${w.clientName}: ${w.title}`,
+        date: w.dueDate,
+        category: isShoot ? 'shoot' : 'workflow',
+        subtitle: `${w.contentType} · ${w.platform}`,
+        ownerRole: w.currentOwnerRole,
+        statusLabel: w.stage.replace(/_/g, ' '),
+        done: w.stage === 'published' || w.stage === 'reported',
+        description: w.description || w.strategyNotes,
+        clientName: w.clientName,
+      });
+    }
+    return filter === 'all' ? out : out.filter((e) => e.category === filter);
+  }, [tasks, workflows, filter]);
+
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, CalEvent[]>();
+    for (const ev of events) {
+      if (!ev.date) continue;
+      const list = map.get(ev.date) || [];
+      list.push(ev);
+      map.set(ev.date, list);
+    }
+    return map;
+  }, [events]);
+
+  // Month grid (42 cells = 6 weeks Sunday..Saturday)
+  const monthGrid = useMemo(() => {
+    const year = cursor.getFullYear();
+    const month = cursor.getMonth();
+    const firstOfMonth = new Date(year, month, 1);
+    const start = addDays(firstOfMonth, -firstOfMonth.getDay());
+    return Array.from({ length: 42 }, (_, i) => {
+      const d = addDays(start, i);
+      return {
+        date: d,
+        key: toDateKey(d),
+        inMonth: d.getMonth() === month,
+        isToday: toDateKey(d) === todayKey,
+      };
+    });
+  }, [cursor, todayKey]);
+
+  // Week days (Sunday..Saturday containing cursor)
+  const weekDays = useMemo(() => {
+    const start = addDays(cursor, -cursor.getDay());
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = addDays(start, i);
+      return { date: d, key: toDateKey(d), isToday: toDateKey(d) === todayKey };
+    });
+  }, [cursor, todayKey]);
+
+  const headerTitle = useMemo(() => {
+    if (view === 'month' || view === 'agenda') {
+      return cursor.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    }
+    if (view === 'week') {
+      const start = weekDays[0].date;
+      const end = weekDays[6].date;
+      if (start.getMonth() === end.getMonth()) {
+        return `${start.toLocaleDateString('en-US', { month: 'long' })} ${start.getDate()}–${end.getDate()}, ${end.getFullYear()}`;
+      }
+      return `${start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+    }
+    return cursor.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  }, [view, cursor, weekDays]);
+
+  const stepPeriod = (dir: -1 | 1) => {
+    const next = new Date(cursor);
+    if (view === 'month' || view === 'agenda') next.setMonth(next.getMonth() + dir);
+    else if (view === 'week') next.setDate(next.getDate() + dir * 7);
+    else next.setDate(next.getDate() + dir);
+    setCursor(next);
+  };
+
+  const canCreate = Boolean(
+    user && ['admin', 'sr_pm', 'jr_pm', 'sr_dmm', 'sr_gd', 'sr_ve', 'sr_vg', 'hr_manager'].includes(user.role)
+  );
+
+  const assignableUsers = useMemo(() => {
+    if (!user) return [];
+    const deptOf = (u: { role: string; departmentSlug?: string; department: string }) => {
+      if (u.departmentSlug) return u.departmentSlug;
+      if (u.role === 'sr_dmm' || u.role === 'jr_dmm') return 'social_media_marketing';
+      if (u.role === 'sr_gd' || u.role === 'jr_gd') return 'graphic_design';
+      if (u.role === 'sr_ve' || u.role === 'jr_ve') return 'video_editing';
+      if (u.role === 'sr_vg' || u.role === 'jr_vg') return 'videography';
+      if (u.role === 'sr_pm' || u.role === 'jr_pm') return 'project_management';
+      if (u.role === 'hr_manager') return 'hr';
+      return u.department;
+    };
+    const myDept = deptOf(user);
+    const list = users.filter((u) => {
+      if (u.role === 'client') return false;
+      if (user.role === 'admin') return true;
+      if (u.role === 'hr_manager' || u.department === 'hr') return user.role === 'hr_manager';
+      if (user.role === 'hr_manager') return false;
+      if (u.role === 'jr_pm' && user.role !== 'sr_pm') return false;
+      if (user.role === 'sr_pm') return true;
+      if (user.role === 'jr_pm') {
+        if (Array.isArray(user.jrPmAssignableDepartments)) {
+          return user.jrPmAssignableDepartments.includes(deptOf(u));
+        }
+        return true;
+      }
+      return deptOf(u) === myDept;
+    });
+    return list.length > 0 ? list : [user];
+  }, [users, user]);
+
+  const openQuickCreate = (dateKey?: string) => {
+    setCreateDate(dateKey || toDateKey(cursor));
+    setCreateTitle('');
+    setCreateDesc('');
+    setCreateError('');
+    setShowCreate(true);
+  };
+
+  const handleCreateTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!createTitle.trim()) return;
+    setCreating(true);
+    setCreateError('');
+    try {
+      await api.createTask({
+        title: createTitle.trim(),
+        description: createDesc.trim() || 'Scheduled via Calendar',
+        assigneeUid: createAssignee || user!.uid,
+        priority: createPriority,
+        dueDate: createDate,
+      });
+      setShowCreate(false);
+      await loadData();
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Could not schedule event.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const agendaGroups = useMemo(() => {
+    const map = new Map<string, CalEvent[]>();
+    const ym = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`;
+    for (const ev of events) {
+      if (!ev.date.startsWith(ym)) continue;
+      const list = map.get(ev.date) || [];
+      list.push(ev);
+      map.set(ev.date, list);
+    }
+    return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [events, cursor]);
+
+  const dayKey = toDateKey(cursor);
+  const dayEvents = eventsByDate.get(dayKey) || [];
+
+  return (
+    <div className="flex min-h-[calc(100vh-110px)] flex-col overflow-hidden rounded-2xl border border-[#dadce0] bg-white shadow-sm">
+      {/* Google Calendar Top Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e0e6ec] bg-white px-4 py-3 sm:px-5">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => openQuickCreate(todayKey)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#dadce0] bg-white px-4 py-1.5 text-xs font-semibold text-[#1f2937] shadow-sm transition hover:bg-[#f8fafc] hover:shadow"
+            >
+              <Plus className="h-4 w-4 text-[#1a73e8]" /> Create
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setCursor(new Date())}
+            className="rounded-lg border border-[#dadce0] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3c4043] hover:bg-[#f1f3f4]"
+          >
+            Today
+          </button>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              aria-label="Previous"
+              onClick={() => stepPeriod(-1)}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[#5f6368] hover:bg-[#f1f3f4]"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Next"
+              onClick={() => stepPeriod(1)}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[#5f6368] hover:bg-[#f1f3f4]"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+          <h2 className="text-[17px] font-semibold tracking-tight text-[#3c4043] sm:text-[20px]">
+            {headerTitle}
+          </h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Category Filter Chips */}
+          <div className="hidden items-center gap-1 rounded-lg bg-[#f1f3f4] p-0.5 sm:inline-flex">
+            {([
+              ['all', 'All'],
+              ['task', 'Tasks'],
+              ['workflow', 'Content'],
+              ['shoot', 'Shoots'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilter(key)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  filter === key ? 'bg-white text-[#1a73e8] shadow-sm' : 'text-[#5f6368] hover:text-[#202124]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* View Switcher */}
+          <div className="inline-flex rounded-lg border border-[#dadce0] bg-white p-0.5">
+            {(['month', 'week', 'day', 'agenda'] as CalView[]).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setView(v)}
+                className={`rounded-md px-3 py-1 text-xs font-semibold capitalize transition ${
+                  view === v ? 'bg-[#1a73e8] text-white' : 'text-[#3c4043] hover:bg-[#f1f3f4]'
+                }`}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* MONTH VIEW (Full-Screen 7x6 Google Calendar Grid) */}
+      {view === 'month' && (
+        <div className="flex flex-1 flex-col overflow-x-auto">
+          <div className="min-w-[760px] flex-1 flex flex-col">
+            <div className="grid grid-cols-7 border-b border-[#dadce0] bg-white">
+              {WEEKDAYS.map((wd) => (
+                <div
+                  key={wd}
+                  className="border-r border-[#e8eaed] py-2 text-center text-[11px] font-semibold tracking-wider text-[#70757a] last:border-r-0"
+                >
+                  {wd}
+                </div>
+              ))}
+            </div>
+            <div className="grid flex-1 grid-cols-7 grid-rows-6">
+              {monthGrid.map((cell) => {
+                const list = eventsByDate.get(cell.key) || [];
+                const visible = list.slice(0, 3);
+                const extra = list.length - visible.length;
+                return (
+                  <div
+                    key={cell.key}
+                    onClick={() => setDayModalKey(cell.key)}
+                    className={`flex min-h-[104px] cursor-pointer flex-col border-b border-r border-[#e8eaed] p-1.5 transition hover:bg-[#f8fbff] ${
+                      cell.inMonth ? 'bg-white' : 'bg-[#f8f9fa]'
+                    }`}
+                  >
+                    <div className="mb-1 flex items-center justify-between">
+                      <span
+                        className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded-full px-1.5 text-[11.5px] font-semibold ${
+                          cell.isToday
+                            ? 'bg-[#1a73e8] text-white'
+                            : cell.inMonth
+                              ? 'text-[#3c4043]'
+                              : 'text-[#9aa0a6]'
+                        }`}
+                      >
+                        {cell.date.getDate() === 1
+                          ? cell.date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                          : cell.date.getDate()}
+                      </span>
+                      {list.length > 0 && (
+                        <span className="text-[10px] font-semibold text-[#70757a]">{list.length}</span>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      {visible.map((ev) => {
+                        const st = eventPillStyle(ev);
+                        return (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedEvent(ev);
+                            }}
+                            className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-0.5 text-left text-[11px] font-medium transition hover:opacity-90 ${st.pill}`}
+                          >
+                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${st.dot}`} />
+                            <span className="truncate">{ev.title}</span>
+                          </button>
+                        );
+                      })}
+                      {extra > 0 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDayModalKey(cell.key);
+                          }}
+                          className="w-full px-1 text-left text-[10.5px] font-bold text-[#1a73e8] hover:underline"
+                        >
+                          +{extra} more
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* WEEK VIEW */}
+      {view === 'week' && (
+        <div className="flex flex-1 flex-col overflow-auto">
+          <div className="min-w-[820px]">
+            <div className="sticky top-0 z-10 grid grid-cols-[64px_repeat(7,1fr)] border-b border-[#dadce0] bg-white">
+              <div className="border-r border-[#e8eaed]" />
+              {weekDays.map((wd) => (
+                <div
+                  key={wd.key}
+                  onClick={() => {
+                    setCursor(wd.date);
+                    setView('day');
+                  }}
+                  className="cursor-pointer border-r border-[#e8eaed] py-2.5 text-center last:border-r-0 hover:bg-[#f8fbff]"
+                >
+                  <div className={`text-[10.5px] font-semibold tracking-wider ${wd.isToday ? 'text-[#1a73e8]' : 'text-[#70757a]'}`}>
+                    {WEEKDAYS[wd.date.getDay()]}
+                  </div>
+                  <div
+                    className={`mx-auto mt-1 flex h-9 w-9 items-center justify-center rounded-full text-lg font-medium ${
+                      wd.isToday ? 'bg-[#1a73e8] text-white' : 'text-[#3c4043]'
+                    }`}
+                  >
+                    {wd.date.getDate()}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* All-day scheduled items strip */}
+            <div className="grid grid-cols-[64px_repeat(7,1fr)] border-b border-[#dadce0] bg-[#fafbfc]">
+              <div className="flex items-center justify-center border-r border-[#e8eaed] px-1 text-[10px] font-semibold text-[#70757a]">
+                ALL DAY
+              </div>
+              {weekDays.map((wd) => {
+                const list = eventsByDate.get(wd.key) || [];
+                return (
+                  <div key={wd.key} className="min-h-[68px] space-y-1 border-r border-[#e8eaed] p-1.5 last:border-r-0">
+                    {list.map((ev) => {
+                      const st = eventPillStyle(ev);
+                      return (
+                        <button
+                          key={ev.id}
+                          type="button"
+                          onClick={() => setSelectedEvent(ev)}
+                          className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-1 text-left text-[11px] font-medium ${st.pill}`}
+                        >
+                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${st.dot}`} />
+                          <span className="truncate">{ev.title}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Hourly grid */}
+            {HOURS.map((hr) => (
+              <div key={hr} className="grid grid-cols-[64px_repeat(7,1fr)] border-b border-[#f1f3f4]">
+                <div className="flex items-start justify-end border-r border-[#e8eaed] pr-2 pt-1 text-[10.5px] font-medium text-[#70757a]">
+                  {hr === 12 ? '12 PM' : hr > 12 ? `${hr - 12} PM` : `${hr} AM`}
+                </div>
+                {weekDays.map((wd) => (
+                  <div
+                    key={`${wd.key}_${hr}`}
+                    onClick={() => canCreate && openQuickCreate(wd.key)}
+                    className="h-12 cursor-pointer border-r border-[#f1f3f4] transition last:border-r-0 hover:bg-[#f8fbff]"
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* DAY VIEW */}
+      {view === 'day' && (
+        <div className="flex flex-1 flex-col overflow-auto p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div
+                className={`flex h-12 w-12 items-center justify-center rounded-full text-xl font-bold ${
+                  dayKey === todayKey ? 'bg-[#1a73e8] text-white' : 'bg-[#f1f3f4] text-[#3c4043]'
+                }`}
+              >
+                {cursor.getDate()}
+              </div>
+              <div>
+                <div className="text-sm font-bold text-[#16232e]">
+                  {cursor.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+                </div>
+                <div className="text-xs text-[#70757a]">{dayEvents.length} scheduled item(s)</div>
+              </div>
+            </div>
+            {canCreate && (
+              <button type="button" onClick={() => openQuickCreate(dayKey)} className="btn-primary py-1.5 text-xs">
+                <Plus className="h-3.5 w-3.5" /> Add on this day
+              </button>
+            )}
+          </div>
+
+          {dayEvents.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-[#dadce0] bg-[#fafbfc] p-12 text-center">
+              <div>
+                <CalendarIcon className="mx-auto h-10 w-10 text-[#9aa0a6]" />
+                <p className="mt-2 text-sm font-semibold text-[#3c4043]">No events scheduled for this day.</p>
+                <p className="mt-1 text-xs text-[#70757a]">Click &ldquo;Add on this day&rdquo; to schedule a task deadline.</p>
+              </div>
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {dayEvents.map((ev) => {
+                const st = eventPillStyle(ev);
+                return (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => setSelectedEvent(ev)}
+                    className={`rounded-xl border p-4 text-left transition hover:shadow-sm ${st.pill}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider">
+                        {ev.category === 'shoot' ? <Video className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
+                        {st.label}
+                      </span>
+                      <RoleBadge role={ev.ownerRole} />
+                    </div>
+                    <div className="mt-2 text-sm font-bold text-[#16232e]">{ev.title}</div>
+                    <div className="mt-1 text-xs opacity-85">{ev.subtitle} · {ev.statusLabel}</div>
+                    {ev.description && <p className="mt-2 line-clamp-2 text-[11.5px] opacity-80">{ev.description}</p>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* AGENDA VIEW */}
+      {view === 'agenda' && (
+        <div className="flex-1 overflow-auto p-5">
+          {agendaGroups.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#dadce0] bg-[#fafbfc] p-12 text-center text-sm text-[#70757a]">
+              No tasks, content deadlines, or shoots scheduled in {headerTitle}.
+            </div>
+          ) : (
+            <div className="divide-y divide-[#e8eaed]">
+              {agendaGroups.map(([dk, list]) => {
+                const dt = parseDateKey(dk);
+                const isToday = dk === todayKey;
+                return (
+                  <div key={dk} className="grid gap-3 py-3 sm:grid-cols-[160px_1fr]">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`inline-flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold ${
+                          isToday ? 'bg-[#1a73e8] text-white' : 'text-[#3c4043]'
+                        }`}
+                      >
+                        {dt.getDate()}
+                      </span>
+                      <div className="text-xs font-semibold uppercase text-[#70757a]">
+                        {dt.toLocaleDateString('en-US', { month: 'short', weekday: 'short' })}
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      {list.map((ev) => {
+                        const st = eventPillStyle(ev);
+                        return (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onClick={() => setSelectedEvent(ev)}
+                            className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs transition hover:shadow-sm ${st.pill}`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className={`h-2 w-2 rounded-full ${st.dot}`} />
+                              <span className="font-bold text-[#16232e]">{ev.title}</span>
+                              <span className="opacity-80">{ev.subtitle}</span>
+                            </div>
+                            <RoleBadge role={ev.ownerRole} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Legend Bar */}
+      <div className="flex flex-wrap items-center gap-4 border-t border-[#e8eaed] bg-[#fafbfc] px-5 py-2 text-[11px] font-semibold text-[#5f6368]">
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#1a73e8]" /> Tasks</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#8430ce]" /> Content / Workflows</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#f29900]" /> Shoots &amp; Production</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#137333]" /> Completed / Published</span>
+      </div>
+
+      {/* Event Detail Modal */}
+      {selectedEvent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/45 p-4" onClick={() => setSelectedEvent(null)}>
+          <div className="card-surface w-full max-w-md space-y-3 p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-2 border-b border-[#edf1f4] pb-3">
+              <div>
+                <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold ${eventPillStyle(selectedEvent).pill}`}>
+                  {eventPillStyle(selectedEvent).label}
+                </span>
+                <h3 className="mt-2 text-base font-bold text-[#16232e]">{selectedEvent.title}</h3>
+              </div>
+              <button type="button" onClick={() => setSelectedEvent(null)} className="rounded p-1 text-[#70757a] hover:bg-[#f1f3f4]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs text-[#3c4043]">
+              <div className="flex items-center justify-between"><span className="text-[#70757a]">Date</span><strong>{selectedEvent.date}</strong></div>
+              <div className="flex items-center justify-between"><span className="text-[#70757a]">Status</span><strong className="capitalize">{selectedEvent.statusLabel}</strong></div>
+              {selectedEvent.priority && (
+                <div className="flex items-center justify-between"><span className="text-[#70757a]">Priority</span><strong className="uppercase">{selectedEvent.priority}</strong></div>
+              )}
+              <div className="flex items-center justify-between"><span className="text-[#70757a]">Owner</span><RoleBadge role={selectedEvent.ownerRole} /></div>
+              {selectedEvent.description && (
+                <div className="rounded-xl bg-[#f8f9fa] p-3 text-xs leading-relaxed text-[#3c4043]">
+                  {selectedEvent.description}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Day Cell Popup Modal */}
+      {dayModalKey && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/45 p-4" onClick={() => setDayModalKey(null)}>
+          <div className="card-surface w-full max-w-md space-y-3 p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
+              <div>
+                <h3 className="text-sm font-bold text-[#16232e]">
+                  {parseDateKey(dayModalKey).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+                </h3>
+                <p className="text-[11px] text-[#70757a]">{(eventsByDate.get(dayModalKey) || []).length} event(s)</p>
+              </div>
+              <button type="button" onClick={() => setDayModalKey(null)} className="rounded p-1 text-[#70757a] hover:bg-[#f1f3f4]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="max-h-72 space-y-2 overflow-y-auto">
+              {(eventsByDate.get(dayModalKey) || []).length === 0 ? (
+                <p className="py-4 text-center text-xs text-[#70757a]">No events on this date.</p>
+              ) : (
+                (eventsByDate.get(dayModalKey) || []).map((ev) => {
+                  const st = eventPillStyle(ev);
+                  return (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => {
+                        setDayModalKey(null);
+                        setSelectedEvent(ev);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs ${st.pill}`}
+                    >
+                      <span className="truncate font-semibold text-[#16232e]">{ev.title}</span>
+                      <RoleBadge role={ev.ownerRole} />
+                    </button>
+                  );
+                })
+              )}
+            </div>
+            {canCreate && (
+              <button
+                type="button"
+                onClick={() => {
+                  const dk = dayModalKey;
+                  setDayModalKey(null);
+                  openQuickCreate(dk);
+                }}
+                className="btn-primary w-full justify-center py-2 text-xs"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Task on {dayModalKey}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Quick Create Task / Event Modal */}
+      {showCreate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/45 p-4" onClick={() => setShowCreate(false)}>
+          <form onSubmit={handleCreateTask} className="card-surface w-full max-w-md space-y-3 p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
+              <h3 className="text-sm font-bold text-[#16232e]">Add to Calendar</h3>
+              <button type="button" onClick={() => setShowCreate(false)} className="rounded p-1 text-[#70757a] hover:bg-[#f1f3f4]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {createError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{createError}</div>
+            )}
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Title *</label>
+              <input required value={createTitle} onChange={(e) => setCreateTitle(e.target.value)} placeholder="e.g., Shoot planning call" className="field-input text-xs" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Date *</label>
+                <input type="date" required value={createDate} onChange={(e) => setCreateDate(e.target.value)} className="field-input text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Priority</label>
+                <select value={createPriority} onChange={(e) => setCreatePriority(e.target.value as TaskPriority)} className="field-input text-xs">
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Assign To</label>
+              <select value={createAssignee} onChange={(e) => setCreateAssignee(e.target.value)} className="field-input text-xs">
+                {assignableUsers.map((u) => (
+                  <option key={u.uid} value={u.uid}>{u.displayName} ({ROLE_META[u.role].short})</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Description</label>
+              <textarea rows={2} value={createDesc} onChange={(e) => setCreateDesc(e.target.value)} placeholder="Optional details..." className="field-input text-xs" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={creating} className="btn-primary">{creating ? 'Saving…' : 'Save Event'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
