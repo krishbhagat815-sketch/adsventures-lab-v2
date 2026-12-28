@@ -50,18 +50,31 @@ const smtpAdapter: MailProviderAdapter = {
       host: SMTP_HOST,
       port: SMTP_PORT,
       secure: SMTP_SECURE,
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 10000,
       auth: {
         user: SMTP_USER,
         pass: SMTP_PASS,
       },
     });
-    await transporter.sendMail({
-      from: msg.from,
-      to: msg.to,
-      subject: msg.subject,
-      text: msg.text,
-      html: msg.html,
-    });
+    try {
+      await transporter.sendMail({
+        from: msg.from,
+        to: msg.to,
+        subject: msg.subject,
+        text: msg.text,
+        html: msg.html,
+      });
+    } catch (err) {
+      const msgText = err instanceof Error ? err.message : String(err);
+      if (/timeout|ETIMEDOUT|ECONNREFUSED|ENETUNREACH/i.test(msgText)) {
+        throw new Error(
+          'SMTP port blocked or timed out (Render Free blocks SMTP 465/587). Switch to MAIL_PROVIDER=brevo with BREVO_API_KEY.'
+        );
+      }
+      throw err;
+    }
   },
 };
 
@@ -109,6 +122,7 @@ const brevoAdapter: MailProviderAdapter = {
         textContent: msg.text,
         htmlContent: msg.html,
       }),
+      signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
