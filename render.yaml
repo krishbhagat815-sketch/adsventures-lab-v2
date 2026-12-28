@@ -3,7 +3,7 @@ services:
     name: adsventures-lab-backend
     runtime: node
     plan: free
-    buildCommand: npm --prefix backend install && npm --prefix backend run build
+    buildCommand: npm --prefix backend install --include=dev && npm --prefix backend run build
     startCommand: npm --prefix backend start
     healthCheckPath: /api/health
     envVars:
