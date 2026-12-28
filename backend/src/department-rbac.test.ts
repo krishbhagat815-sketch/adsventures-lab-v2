@@ -1324,3 +1324,47 @@ test('Dynamic Dept 21: Assigner can delete ONLY their own assigned task (removed
   assert.equal(afterAssignee.employee.myAssigned.some((t: any) => t.id === taskId), false);
   assert.equal((await req('/api/tasks', { token: jrDmmToken })).data.tasks.some((t: any) => t.id === taskId), false);
 });
+
+test('Dynamic Dept 22: Assignee accepts task -> assigner receives deduped task_accepted notification', async () => {
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Sr. PM assigns task to Jr. GD
+  const created = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: { title: 'Accept Flow Banner', assigneeUid: 'u_jr_gd', dueDate: '2026-12-31' },
+  });
+  assert.equal(created.status, 201);
+  const taskId = created.data.task.id as string;
+  assert.equal(created.data.task.status, 'assigned');
+
+  // Assigner (not assignee) cannot accept on assignee's behalf (403)
+  assert.equal((await req(`/api/tasks/${taskId}/accept`, { method: 'POST', token: srPmToken })).status, 403);
+
+  // Assignee accepts task (200) -> status 'accepted'
+  const acc1 = await req(`/api/tasks/${taskId}/accept`, { method: 'POST', token: gdToken });
+  assert.equal(acc1.status, 200);
+  assert.equal(acc1.data.duplicate, false);
+  assert.equal(acc1.data.task.status, 'accepted');
+
+  // Rapid double-click does NOT duplicate notification
+  const acc2 = await req(`/api/tasks/${taskId}/accept`, { method: 'POST', token: gdToken });
+  assert.equal(acc2.status, 200);
+  assert.equal(acc2.data.duplicate, true);
+
+  // Original assigner (Sr. PM) receives exactly 1 task_accepted notification
+  const pmNotifs = (await req('/api/notifications', { token: srPmToken })).data.notifications;
+  const acceptedNotifs = pmNotifs.filter((n: any) => n.type === 'task_accepted' && n.taskId === taskId);
+  assert.equal(acceptedNotifs.length, 1);
+
+  // Task stays in assignee's myPending after accepting
+  const gdSync = (await req('/api/tasks/sync', { token: gdToken })).data;
+  assert.ok(gdSync.employee.myPending.some((t: any) => t.id === taskId));
+});

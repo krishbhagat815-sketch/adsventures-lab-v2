@@ -33,6 +33,7 @@ const DOT_COLORS: Record<TaskPriority, string> = {
 const INTERNAL_STATUS_BADGE: Record<TaskStatus, { label: string; cls: string }> = {
   new: { label: 'New', cls: 'bg-[#f1f4f7] text-[#556776]' },
   assigned: { label: 'Assigned', cls: 'bg-[#edf2f6] text-[#455c70]' },
+  accepted: { label: 'Accepted', cls: 'bg-[#e6f7f5] text-[#0f766e]' },
   in_progress: { label: 'In Progress', cls: 'bg-[#e8f0f8] text-[#2e5a88]' },
   completed_pending_review: { label: 'Completed - Pending Review', cls: 'bg-[#fdf4df] text-[#9b6b12]' },
   under_review: { label: 'Waiting Review', cls: 'bg-[#fdf4df] text-[#9b6b12]' },
@@ -265,6 +266,25 @@ export function TasksPage({
       setError(err instanceof Error ? err.message : 'Task assignment blocked.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleAcceptTask = async (taskId: string) => {
+    setError('');
+    setSuccess('');
+    setModalError('');
+    setActionBusy(true);
+    try {
+      const res = await api.acceptTask(taskId);
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
+      setSuccess(res.message);
+      broadcastTaskSync();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to accept task.';
+      setModalError(msg);
+      setError(msg);
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -542,7 +562,18 @@ export function TasksPage({
                             <Eye className="h-3 w-3" /> View
                           </button>
 
-                          {['new', 'assigned', 'in_progress', 'revision_required'].includes(task.status) &&
+                          {['new', 'assigned'].includes(task.status) && task.assigneeUid === user?.uid && (
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => handleAcceptTask(task.id)}
+                              className="rounded-md bg-[#0f766e] px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-wide text-white hover:bg-[#115e59] disabled:opacity-50"
+                            >
+                              Accept Task
+                            </button>
+                          )}
+
+                          {['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(task.status) &&
                             (task.assigneeUid === user?.uid || user?.role === 'admin') && (
                               <button
                                 type="button"
@@ -651,8 +682,11 @@ export function TasksPage({
         const badge = INTERNAL_STATUS_BADGE[selectedTask.status];
         const assigneeName = selectedTask.assigneeName || userMap.get(selectedTask.assigneeUid)?.displayName || ROLE_META[selectedTask.assigneeRole].short;
         const assignerName = selectedTask.assignedByName || userMap.get(selectedTask.assignedByUid)?.displayName || ROLE_META[selectedTask.assignedByRole].short;
+        const canAccept =
+          ['new', 'assigned'].includes(selectedTask.status) &&
+          selectedTask.assigneeUid === user?.uid;
         const canComplete =
-          ['new', 'assigned', 'in_progress', 'revision_required'].includes(selectedTask.status) &&
+          ['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(selectedTask.status) &&
           (selectedTask.assigneeUid === user?.uid || user?.role === 'admin');
         const canReview =
           selectedTask.status === 'completed_pending_review' &&
@@ -715,6 +749,26 @@ export function TasksPage({
                     {selectedTask.rejectionReason ? 'Rejection Reason' : 'Project Manager Review Comment'}
                   </div>
                   <p className="mt-1">{selectedTask.rejectionReason || selectedTask.reviewComment}</p>
+                </div>
+              )}
+
+              {/* Employee Accept Task Panel */}
+              {canAccept && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50/70 p-4">
+                  <div className="text-xs text-teal-950">
+                    <div className="font-bold">New Task Assigned to You</div>
+                    <p className="mt-0.5 text-[11.5px] text-teal-900">
+                      Click Accept Task to confirm you&apos;ve started — <strong>{assignerName}</strong> will be notified.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleAcceptTask(selectedTask.id)}
+                    className="rounded-xl bg-[#0f766e] px-4 py-2 text-xs font-bold uppercase tracking-wide text-white hover:bg-[#115e59] disabled:opacity-50"
+                  >
+                    {actionBusy ? 'Accepting…' : 'Accept Task'}
+                  </button>
                 </div>
               )}
 

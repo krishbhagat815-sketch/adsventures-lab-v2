@@ -1334,7 +1334,7 @@ app.get('/api/tasks/sync', async (req, res) => {
   const employee = {
     myAssigned: sortRecent(myTasks.filter((t) => t.status !== 'rejected')),
     myPending: sortRecent(
-      myTasks.filter((t) => ['new', 'assigned', 'in_progress', 'revision_required'].includes(t.status))
+      myTasks.filter((t) => ['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(t.status))
     ),
     submitted: sortRecent(
       myTasks.filter((t) => ['completed_pending_review', 'under_review'].includes(t.status))
@@ -1458,7 +1458,7 @@ app.get('/api/notifications', async (req, res) => {
     const myDueSoon = allTasks.filter(
       (t) =>
         t.assigneeUid === actor.uid &&
-        ['new', 'assigned', 'in_progress', 'revision_required'].includes(t.status) &&
+        ['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(t.status) &&
         (t.dueDate === today || t.dueDate === tomorrow)
     );
     for (const t of myDueSoon) {
@@ -1610,6 +1610,71 @@ app.post('/api/tasks', async (req, res) => {
     message: `Assigned task "${task.title}" to ${target.displayName} (${ROLE_META[target.role].short}).`,
   });
   res.status(201).json({ task });
+});
+
+// Assignee clicks ACCEPT TASK -> status becomes 'accepted' + notifies original assigner!
+app.post('/api/tasks/:id/accept', async (req, res) => {
+  const actor = req.user!;
+  const taskId = String(req.params.id);
+  const task = await store.getTask(taskId);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  if (task.assigneeUid !== actor.uid) {
+    res.status(403).json({ error: 'Only the assigned employee can accept this task.' });
+    return;
+  }
+  if (task.status === 'accepted' || task.status === 'in_progress') {
+    res.json({ ok: true, duplicate: true, task, message: 'Task is already accepted.' });
+    return;
+  }
+  if (['completed_pending_review', 'approved', 'completed', 'rejected'].includes(task.status)) {
+    res.status(400).json({ error: 'This task can no longer be accepted.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  task.status = 'accepted';
+  task.acceptedAt = now;
+  task.updatedAt = now;
+  appendTaskHistory(task, actor, 'Accepted Task', 'accepted');
+  await store.saveTask(task);
+
+  if (task.assignedByUid && task.assignedByUid !== actor.uid) {
+    await createNotificationSafe({
+      recipientUid: task.assignedByUid,
+      type: 'task_accepted',
+      title: 'Task Accepted',
+      message: `${actor.displayName} (${ROLE_META[actor.role].short}) has accepted your task "${task.title}".`,
+      taskId: task.id,
+      taskTitle: task.title,
+      departmentSlug: task.assigneeDepartmentSlug || task.department,
+      assignedByUid: task.assignedByUid,
+      assignedByName: task.assignedByName,
+      taskStatus: 'accepted',
+      dedupeKey: `task_accepted:${task.id}:${task.assignedByUid}`,
+    });
+  }
+
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: task.assignedByUid,
+    message: `${actor.displayName} accepted task "${task.title}" (notified ${task.assignedByName || ROLE_META[task.assignedByRole].short}).`,
+  });
+
+  res.json({
+    ok: true,
+    duplicate: false,
+    task,
+    message: `Task accepted! ${task.assignedByName || 'The assigner'} has been notified.`,
+  });
 });
 
 // Employee MARK AS COMPLETE -> Completed - Pending Review + auto-notify EXACT assigning Project Manager!
@@ -1837,6 +1902,7 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
     status: z.enum([
       'new',
       'assigned',
+      'accepted',
       'in_progress',
       'completed_pending_review',
       'under_review',

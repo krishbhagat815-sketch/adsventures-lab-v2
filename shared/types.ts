@@ -152,9 +152,7 @@ export interface SidebarAccessItem {
 export const SIDEBAR_ACCESS_ITEMS: SidebarAccessItem[] = [
   { key: 'dashboard', label: 'Dashboard', group: 'Main / Department' },
   { key: 'tasks', label: 'Tasks', group: 'Main / Department' },
-  { key: 'projects', label: 'Active Projects', group: 'Main / Department' },
   { key: 'uploads', label: 'Uploads / Submissions', group: 'Main / Department' },
-  { key: 'revisions', label: 'Review & Revisions', group: 'Main / Department' },
   { key: 'approved', label: 'Approved Work', group: 'Main / Department' },
   { key: 'notifications', label: 'Notifications', group: 'Main / Department' },
   { key: 'projects_progress', label: 'Project Progress', group: 'Projects & Workspace' },
@@ -186,6 +184,7 @@ export interface SystemSettings {
 export type TaskStatus =
   | 'new'
   | 'assigned'
+  | 'accepted'
   | 'in_progress'
   | 'completed_pending_review'
   | 'under_review'
@@ -223,6 +222,7 @@ export interface TaskItem {
   dueDate: string;
   workflowId?: string | null;
   attachments: AssetVersion[];
+  acceptedAt?: string | null;
   completedByUid?: string | null;
   completedByName?: string | null;
   completedAt?: string | null;
@@ -240,6 +240,7 @@ export interface TaskItem {
 
 export type NotificationType =
   | 'task_assigned'
+  | 'task_accepted'
   | 'task_completed_pending_review'
   | 'task_approved'
   | 'task_revision_required'

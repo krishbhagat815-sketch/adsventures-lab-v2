@@ -22,6 +22,7 @@ type ManagerTab = 'assignedByMe' | 'pendingReviews' | 'approved' | 'revisionRequ
 const STATUS_BADGE: Record<TaskStatus, { label: string; cls: string }> = {
   new: { label: 'New', cls: 'bg-[#f1f4f7] text-[#556776]' },
   assigned: { label: 'Assigned', cls: 'bg-[#edf2f6] text-[#455c70]' },
+  accepted: { label: 'Accepted', cls: 'bg-[#e6f7f5] text-[#0f766e]' },
   in_progress: { label: 'In Progress', cls: 'bg-[#e8f0f8] text-[#2e5a88]' },
   completed_pending_review: { label: 'Completed - Pending Review', cls: 'bg-[#fdf4df] text-[#9b6b12]' },
   under_review: { label: 'Pending Review', cls: 'bg-[#fdf4df] text-[#9b6b12]' },
@@ -110,6 +111,21 @@ export function TaskSyncBoard({
     sessionStorage.setItem('avl_pending_task_id', taskId);
     if (onOpenTaskPage) onOpenTaskPage(taskId);
     window.dispatchEvent(new CustomEvent('avl:open-task', { detail: { taskId, mode: 'view' } }));
+  };
+
+  const handleAccept = async (task: TaskItem) => {
+    setBusyId(task.id);
+    setFeedback(null);
+    try {
+      const res = await api.acceptTask(task.id);
+      setFeedback({ kind: 'ok', text: res.message });
+      broadcastTaskSync();
+      await load(false);
+    } catch (err) {
+      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Could not accept task.' });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleSubmitComplete = async (task: TaskItem) => {
@@ -315,9 +331,13 @@ export function TaskSyncBoard({
           <div className="grid gap-3 md:grid-cols-2">
             {activeList.map((t) => {
               const badge = STATUS_BADGE[t.status] || STATUS_BADGE.assigned;
+              const canAccept =
+                mode === 'employee' &&
+                ['new', 'assigned'].includes(t.status) &&
+                t.assigneeUid === user.uid;
               const canSubmit =
                 mode === 'employee' &&
-                ['new', 'assigned', 'in_progress', 'revision_required'].includes(t.status) &&
+                ['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(t.status) &&
                 t.assigneeUid === user.uid;
               const canReview =
                 mode === 'manager' &&
@@ -383,6 +403,18 @@ export function TaskSyncBoard({
                     >
                       <Eye className="h-3 w-3" /> View Task
                     </button>
+
+                    {canAccept && (
+                      <button
+                        type="button"
+                        disabled={busyId === t.id}
+                        onClick={() => handleAccept(t)}
+                        className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#115e59] disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3 w-3" />
+                        {busyId === t.id ? 'Accepting…' : 'Accept Task'}
+                      </button>
+                    )}
 
                     {canSubmit && (
                       <button

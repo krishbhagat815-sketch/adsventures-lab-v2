@@ -47,6 +47,8 @@ function statusLabel(status: TaskStatus): { label: string; cls: string } {
       return { label: 'Under Review', cls: 'bg-[#e8f0fe] text-[#1967d2]' };
     case 'revision_required':
       return { label: 'Revision Required', cls: 'bg-[#fbeaea] text-[#a93b3b]' };
+    case 'accepted':
+      return { label: 'Accepted', cls: 'bg-[#e6f7f5] text-[#0f766e]' };
     case 'in_progress':
       return { label: 'In Progress', cls: 'bg-[#fdf4d8] text-[#946200]' };
     case 'rejected':
@@ -104,12 +106,8 @@ export function EmployeeReportsPage({ selfOnly = false }: { selfOnly?: boolean }
     const unsub = subscribeTaskSync(() => {
       void load(true);
     });
-    const poll = setInterval(() => {
-      void load(true);
-    }, 8000);
     return () => {
       unsub();
-      clearInterval(poll);
     };
   }, [load]);
 
