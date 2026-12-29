@@ -3338,6 +3338,15 @@ app.post('/api/chat/messages', async (req, res) => {
 // Available by default in every department sidebar!
 // Strict HR Firewall: Employees see ONLY their own requests; only HR/Admin approve.
 // =========================================================================
+function isHrApprover(actor: UserProfile): boolean {
+  return (
+    actor.role === 'admin' ||
+    actor.role === 'hr_manager' ||
+    actor.department === 'hr' ||
+    resolveUserDepartmentSlug(actor) === 'hr'
+  );
+}
+
 app.get('/api/hr-requests/me', async (req, res) => {
   const actor = req.user!;
   const all = await store.listHrRequests();
@@ -3381,6 +3390,35 @@ app.post('/api/hr-requests', async (req, res) => {
     updatedAt: now,
   };
   await store.saveHrRequest(record);
+
+  // Automatically notify HR Manager, HR Department staff, and Admin so new Leave/Regularization/Comp-Off requests show up live
+  const label =
+    record.type === 'leave'
+      ? `Leave Application (${record.subType || 'Leave'})`
+      : record.type === 'regularization'
+        ? 'Attendance Regularization'
+        : 'Comp-Off Request';
+  const dateRange =
+    record.endDate && record.endDate !== record.date ? `${record.date} → ${record.endDate}` : record.date;
+  const allUsers = await store.listUsers();
+  for (const recipient of allUsers) {
+    if (!recipient.active || recipient.uid === actor.uid) continue;
+    if (!isHrApprover(recipient)) continue;
+    await createNotificationSafe({
+      recipientUid: recipient.uid,
+      type: 'task_completed_pending_review',
+      title: `New ${label}`,
+      message: `${actor.displayName} submitted a ${label} for ${dateRange}: "${record.reason}". Open HR & Attendance → Approvals to review.`,
+      taskId: null,
+      taskTitle: label,
+      departmentSlug: record.departmentSlug,
+      assignedByUid: actor.uid,
+      assignedByName: actor.displayName,
+      taskStatus: 'under_review',
+      dedupeKey: `hr_req_new:${record.id}:${recipient.uid}`,
+    });
+  }
+
   await store.addAudit({
     category: 'task',
     actorUid: actor.uid,
@@ -3393,7 +3431,7 @@ app.post('/api/hr-requests', async (req, res) => {
 app.get('/api/hr-requests/approvals', async (req, res) => {
   const actor = req.user!;
   const all = await store.listHrRequests();
-  const canApproveAll = actor.role === 'admin' || actor.role === 'hr_manager';
+  const canApproveAll = isHrApprover(actor);
   res.json({
     canApprove: canApproveAll,
     requests: canApproveAll ? all : all.filter((r) => r.uid === actor.uid),
@@ -3402,7 +3440,7 @@ app.get('/api/hr-requests/approvals', async (req, res) => {
 
 app.patch('/api/hr-requests/:id/decision', async (req, res) => {
   const actor = req.user!;
-  if (actor.role !== 'admin' && actor.role !== 'hr_manager') {
+  if (!isHrApprover(actor)) {
     await store.addAudit({
       category: 'security',
       actorUid: actor.uid,
@@ -3414,7 +3452,7 @@ app.patch('/api/hr-requests/:id/decision', async (req, res) => {
     });
     return;
   }
-  const existing = await store.getHrRequest(req.params.id);
+  const existing = await store.getHrRequest(String(req.params.id));
   if (!existing) {
     res.status(404).json({ error: 'HR request not found.' });
     return;
@@ -3435,6 +3473,32 @@ app.patch('/api/hr-requests/:id/decision', async (req, res) => {
   existing.reviewedAt = new Date().toISOString();
   existing.updatedAt = existing.reviewedAt;
   await store.saveHrRequest(existing);
+
+  // Notify the employee who submitted the request
+  if (existing.uid && existing.uid !== actor.uid) {
+    const label =
+      existing.type === 'leave'
+        ? 'Leave Application'
+        : existing.type === 'regularization'
+          ? 'Attendance Regularization'
+          : 'Comp-Off Request';
+    const dateRange =
+      existing.endDate && existing.endDate !== existing.date ? `${existing.date} → ${existing.endDate}` : existing.date;
+    await createNotificationSafe({
+      recipientUid: existing.uid,
+      type: existing.status === 'approved' ? 'task_approved' : 'task_rejected',
+      title: `${label} ${existing.status === 'approved' ? 'Approved' : 'Rejected'}`,
+      message: `Your ${label} (${dateRange}) was ${existing.status} by ${actor.displayName}.${existing.reviewNote ? ` Note: ${existing.reviewNote}` : ''}`,
+      taskId: null,
+      taskTitle: label,
+      departmentSlug: existing.departmentSlug,
+      assignedByUid: actor.uid,
+      assignedByName: actor.displayName,
+      taskStatus: existing.status === 'approved' ? 'approved' : 'rejected',
+      dedupeKey: `hr_req_dec:${existing.id}:${existing.status}`,
+    });
+  }
+
   await store.addAudit({
     category: 'security',
     actorUid: actor.uid,

@@ -1,6 +1,7 @@
-import { AlertCircle, CheckCircle2, Clock, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, RefreshCw, XCircle } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
+import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { RoleBadge } from '../components/RoleBadge';
 import type { HrRequestRecord, HrRequestType } from '../types';
 
@@ -61,6 +62,7 @@ export function HrRequestFormPage({ type }: { type: HrRequestType }) {
       });
       setReason('');
       setMsg(`${title} submitted and sent to HR & Attendance Approvals.`);
+      broadcastTaskSync();
       await load();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Submission failed.');
@@ -190,51 +192,115 @@ export function HrRequestFormPage({ type }: { type: HrRequestType }) {
 export function HrApprovalsPage() {
   const [requests, setRequests] = useState<HrRequestRecord[]>([]);
   const [canApprove, setCanApprove] = useState(false);
+  const [filter, setFilter] = useState<'all' | 'pending' | 'leave' | 'regularization' | 'comp_off'>('all');
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await api.hrRequests.approvals();
       setCanApprove(res.canApprove);
       setRequests(res.requests);
+      setErr('');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Unable to load approvals.');
+    } finally {
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    load();
+    void load(false);
+    const unsub = subscribeTaskSync(() => void load(true));
+    return () => unsub();
   }, [load]);
 
   const decide = async (id: string, status: 'approved' | 'rejected') => {
     setErr('');
     setMsg('');
+    setBusyId(id);
     try {
       await api.hrRequests.decide(id, status);
-      setMsg(`Request ${status}.`);
-      await load();
+      setMsg(`Request ${status}. Employee has been notified.`);
+      broadcastTaskSync();
+      await load(true);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Action blocked.');
+    } finally {
+      setBusyId(null);
     }
   };
 
+  const pendingCount = requests.filter((r) => r.status === 'pending').length;
+  const filtered = requests.filter((r) => {
+    if (filter === 'pending') return r.status === 'pending';
+    if (filter === 'leave' || filter === 'regularization' || filter === 'comp_off') return r.type === filter;
+    return true;
+  });
+
   return (
     <div className="space-y-4">
-      <div className="card-surface p-5">
-        <h2 className="text-[15px] font-bold text-[#16232e]">HR &amp; Attendance Approvals</h2>
-        <p className="mt-0.5 text-xs text-[#738391]">
-          {canApprove
-            ? 'HR Manager / Admin queue: Approve or reject Regularization, Leave, and Comp-Off requests across all departments.'
-            : 'Showing only your own submitted requests (other employees’ HR records are strictly protected).'}
-        </p>
+      <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-5">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-[15px] font-bold text-[#16232e]">HR &amp; Attendance Approvals</h2>
+            {pendingCount > 0 && (
+              <span className="rounded-full bg-[#fdf4df] px-2.5 py-0.5 text-[11px] font-bold text-[#9b6b12]">
+                {pendingCount} pending
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs text-[#738391]">
+            {canApprove
+              ? 'HR Manager / Admin queue: Approve or reject Regularization, Leave, and Comp-Off requests across all departments.'
+              : 'Showing only your own submitted requests (other employees’ HR records are strictly protected).'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load(false)}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#dce3e9] bg-white px-3 py-1.5 text-xs font-semibold text-[#4c5e6d] hover:bg-[#f4f7f9]"
+        >
+          <RefreshCw className="h-3.5 w-3.5" /> Refresh
+        </button>
+      </div>
+
+      {/* Filter Pills */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {(
+          [
+            { key: 'all', label: `All (${requests.length})` },
+            { key: 'pending', label: `Pending (${pendingCount})` },
+            { key: 'leave', label: `Leave (${requests.filter((r) => r.type === 'leave').length})` },
+            { key: 'regularization', label: `Regularization (${requests.filter((r) => r.type === 'regularization').length})` },
+            { key: 'comp_off', label: `Comp-Off (${requests.filter((r) => r.type === 'comp_off').length})` },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setFilter(tab.key)}
+            className={`rounded-lg border px-3 py-1 text-[11.5px] font-semibold transition ${
+              filter === tab.key
+                ? 'border-[#1b2936] bg-[#1b2936] text-white'
+                : 'border-[#dce3e9] bg-white text-[#4c5e6d] hover:bg-[#f4f7f9]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {err && <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800"><AlertCircle className="h-4 w-4" />{err}</div>}
       {msg && <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800"><CheckCircle2 className="h-4 w-4" />{msg}</div>}
 
       <div className="card-surface overflow-hidden">
-        {requests.length === 0 ? (
+        {loading ? (
+          <div className="p-8 text-center text-xs text-[#738391]">Loading approval requests…</div>
+        ) : filtered.length === 0 ? (
           <div className="p-8 text-center text-xs text-[#738391]">
             <Clock className="mx-auto mb-2 h-6 w-6 text-[#8c9aa6]" />
             No Regularization, Leave, or Comp-Off requests found.
@@ -253,7 +319,7 @@ export function HrApprovalsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#edf1f4]">
-                {requests.map((r) => (
+                {filtered.map((r) => (
                   <tr key={r.id}>
                     <td className="px-5 py-3">
                       <div className="font-semibold text-[#16232e]">{r.displayName}</div>
@@ -262,7 +328,10 @@ export function HrApprovalsPage() {
                         <span className="text-[10.5px] text-[#738391]">{r.departmentSlug}</span>
                       </div>
                     </td>
-                    <td className="px-3 py-3 capitalize font-medium text-[#2c3f4e]">{r.type.replace(/_/g, ' ')}</td>
+                    <td className="px-3 py-3 capitalize font-medium text-[#2c3f4e]">
+                      {r.type.replace(/_/g, ' ')}
+                      {r.subType && <div className="text-[10.5px] font-normal text-[#738391]">{r.subType}</div>}
+                    </td>
                     <td className="px-3 py-3 text-xs text-[#4c5e6d]">
                       {r.date}{r.endDate && r.endDate !== r.date ? ` → ${r.endDate}` : ''}
                     </td>
@@ -275,15 +344,25 @@ export function HrApprovalsPage() {
                     <td className="px-5 py-3">
                       {canApprove && r.status === 'pending' ? (
                         <div className="flex items-center gap-1.5">
-                          <button type="button" onClick={() => decide(r.id, 'approved')} className="inline-flex items-center gap-1 rounded-full bg-[#157547] px-2.5 py-1 text-[11px] font-semibold text-white">
+                          <button
+                            type="button"
+                            disabled={busyId === r.id}
+                            onClick={() => decide(r.id, 'approved')}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#157547] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0f5d38] disabled:opacity-50"
+                          >
                             <CheckCircle2 className="h-3 w-3" /> Approve
                           </button>
-                          <button type="button" onClick={() => decide(r.id, 'rejected')} className="inline-flex items-center gap-1 rounded-full bg-[#c95959] px-2.5 py-1 text-[11px] font-semibold text-white">
+                          <button
+                            type="button"
+                            disabled={busyId === r.id}
+                            onClick={() => decide(r.id, 'rejected')}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#c95959] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#a93b3b] disabled:opacity-50"
+                          >
                             <XCircle className="h-3 w-3" /> Reject
                           </button>
                         </div>
                       ) : (
-                        <span className="text-[11px] text-[#738391]">{r.reviewedByName || '—'}</span>
+                        <span className="text-[11px] text-[#738391]">{r.reviewedByName || (r.status === 'pending' ? 'Pending HR' : '—')}</span>
                       )}
                     </td>
                   </tr>

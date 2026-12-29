@@ -244,9 +244,13 @@ export function DynamicDepartmentDashboard({
         );
         const showProjectsGroup =
           visibleDeptTaskItems.length > 0 || canSee('projects_new');
+        const isHrStaff =
+          portalUser?.role === 'hr_manager' ||
+          portalUser?.department === 'hr' ||
+          portalUser?.departmentSlug === 'hr';
         const showHrGroup =
           canSee('hr_approvals') ||
-          (portalUser?.role === 'hr_manager' && (canSee('hr_employees') || canSee('hr_attendance_sheet'))) ||
+          (isHrStaff && (canSee('hr_employees') || canSee('hr_attendance_sheet'))) ||
           Boolean(portalUser && ['hr_manager', 'sr_pm', 'jr_pm'].includes(portalUser.role) && canSee('hr_reports'));
         const personalItems = [
           { key: 'personal_profile', label: 'Profile', Icon: User },
@@ -408,7 +412,9 @@ export function DynamicDepartmentDashboard({
                     <span>Approvals</span>
                   </button>
                 )}
-                {portalUser?.role === 'hr_manager' && (
+                {(portalUser?.role === 'hr_manager' ||
+                  portalUser?.department === 'hr' ||
+                  portalUser?.departmentSlug === 'hr') && (
                   <>
                     {canSee('hr_employees') && (
                       <button

@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, type HrOverviewResponse } from '../api';
 import { RoleBadge } from '../components/RoleBadge';
 import { useAuth } from '../context/AuthContext';
+import { HrApprovalsPage } from './PersonalHrSection';
 
 export function HrFirewallPage() {
   const { user } = useAuth();
@@ -93,6 +94,9 @@ export function HrFirewallPage() {
           </div>
         </div>
       </div>
+
+      {/* Live Leave / Regularization / Comp-Off Approvals Queue */}
+      <HrApprovalsPage />
 
       {grouped.map(([groupName, pillars]) => (
         <section key={groupName} className="space-y-3">
