@@ -233,9 +233,33 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
     setForm((prev) => ({ ...prev, [key]: Math.max(0, Number(val) || 0) }));
   };
 
+  const validateAllRequired = (): string[] => {
+    const missing: string[] = [];
+    if (!form.employeeUid) missing.push('Employee');
+    if (!/^\d{4}-\d{2}$/.test(form.month)) missing.push('Salary Month');
+    if (!form.employeeCode.trim()) missing.push('Employee Code');
+    if (!form.designation.trim()) missing.push('Designation');
+    if (!form.dateOfJoining.trim()) missing.push('Date of Joining');
+    if (!form.bankName.trim()) missing.push('Bank Name');
+    if (!form.bankAccountNumber.trim()) missing.push('Bank Account No.');
+    if (!form.ifscCode.trim()) missing.push('IFSC Code');
+    if (!form.totalWorkingDays || form.totalWorkingDays <= 0) missing.push('Working Days (> 0)');
+    if (form.attendedWorkingDays < 0 || form.attendedWorkingDays > form.totalWorkingDays) {
+      missing.push('Valid Attended Days');
+    }
+    if (!form.basicSalary || form.basicSalary <= 0) missing.push('Basic Salary (> 0)');
+    if (!form.paymentDate.trim()) missing.push('Payment Date');
+    if (!form.paymentMethod) missing.push('Payment Method');
+    if (!form.paymentStatus) missing.push('Payment Status');
+    return missing;
+  };
+
   const handleSave = async (sendNow: boolean) => {
-    if (!form.employeeUid) {
-      setErr('Please select an employee.');
+    const missing = validateAllRequired();
+    if (missing.length > 0) {
+      setMsg('');
+      setErr(`Please fill all compulsory fields before continuing: ${missing.join(', ')}.`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     setBusy(true);
@@ -507,8 +531,8 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
           </h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Employee *</label>
-              <select value={form.employeeUid} onChange={(e) => handleEmployeePick(e.target.value)} className="field-input text-xs">
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Employee <span className="text-rose-500">*</span></label>
+              <select required value={form.employeeUid} onChange={(e) => handleEmployeePick(e.target.value)} className="field-input text-xs">
                 {employees.map((e) => (
                   <option key={e.uid} value={e.uid}>
                     {e.displayName} ({ROLE_META[e.role].short})
@@ -517,7 +541,7 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Salary Month *</label>
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Salary Month <span className="text-rose-500">*</span></label>
               <MonthPicker
                 value={form.month}
                 allowClear={false}
@@ -526,28 +550,28 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Employee Code</label>
-              <input value={form.employeeCode} onChange={(e) => setForm((p) => ({ ...p, employeeCode: e.target.value }))} className="field-input text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Employee Code <span className="text-rose-500">*</span></label>
+              <input required value={form.employeeCode} onChange={(e) => setForm((p) => ({ ...p, employeeCode: e.target.value }))} className="field-input text-xs" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Designation</label>
-              <input value={form.designation} onChange={(e) => setForm((p) => ({ ...p, designation: e.target.value }))} className="field-input text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Designation <span className="text-rose-500">*</span></label>
+              <input required value={form.designation} onChange={(e) => setForm((p) => ({ ...p, designation: e.target.value }))} className="field-input text-xs" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Date of Joining</label>
-              <input type="date" value={form.dateOfJoining} onChange={(e) => setForm((p) => ({ ...p, dateOfJoining: e.target.value }))} className="field-input text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Date of Joining <span className="text-rose-500">*</span></label>
+              <input required type="date" value={form.dateOfJoining} onChange={(e) => setForm((p) => ({ ...p, dateOfJoining: e.target.value }))} className="field-input text-xs" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Bank Name</label>
-              <input value={form.bankName} onChange={(e) => setForm((p) => ({ ...p, bankName: e.target.value }))} placeholder="e.g., IDBI Bank Ltd." className="field-input text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Bank Name <span className="text-rose-500">*</span></label>
+              <input required value={form.bankName} onChange={(e) => setForm((p) => ({ ...p, bankName: e.target.value }))} placeholder="e.g., IDBI Bank Ltd." className="field-input text-xs" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Bank Account No.</label>
-              <input value={form.bankAccountNumber} onChange={(e) => setForm((p) => ({ ...p, bankAccountNumber: e.target.value }))} className="field-input text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Bank Account No. <span className="text-rose-500">*</span></label>
+              <input required value={form.bankAccountNumber} onChange={(e) => setForm((p) => ({ ...p, bankAccountNumber: e.target.value }))} placeholder="Enter account number" className="field-input text-xs" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">IFSC Code</label>
-              <input value={form.ifscCode} onChange={(e) => setForm((p) => ({ ...p, ifscCode: e.target.value.toUpperCase() }))} placeholder="e.g., IBKL0000282" className="field-input text-xs uppercase" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">IFSC Code <span className="text-rose-500">*</span></label>
+              <input required value={form.ifscCode} onChange={(e) => setForm((p) => ({ ...p, ifscCode: e.target.value.toUpperCase() }))} placeholder="e.g., IBKL0000282" className="field-input text-xs uppercase" />
             </div>
           </div>
 
@@ -556,24 +580,24 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
           </h3>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Working Days</label>
-              <input type="number" min={0} max={31} value={form.totalWorkingDays} onChange={(e) => setNum('totalWorkingDays', e.target.value)} className="field-input text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Working Days <span className="text-rose-500">*</span></label>
+              <input required type="number" min={1} max={31} value={form.totalWorkingDays} onChange={(e) => setNum('totalWorkingDays', e.target.value)} className="field-input text-xs" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Attended Days</label>
-              <input type="number" min={0} max={31} value={form.attendedWorkingDays} onChange={(e) => setNum('attendedWorkingDays', e.target.value)} className="field-input text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Attended Days <span className="text-rose-500">*</span></label>
+              <input required type="number" min={0} max={31} value={form.attendedWorkingDays} onChange={(e) => setNum('attendedWorkingDays', e.target.value)} className="field-input text-xs" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Paid Leave</label>
-              <input type="number" min={0} step="0.5" value={form.casualLeavePaid} onChange={(e) => setNum('casualLeavePaid', e.target.value)} className="field-input text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Paid Leave <span className="text-rose-500">*</span></label>
+              <input required type="number" min={0} step="0.5" value={form.casualLeavePaid} onChange={(e) => setNum('casualLeavePaid', e.target.value)} className="field-input text-xs" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Total Leaves</label>
-              <input type="number" min={0} step="0.5" value={form.totalLeaveDays} onChange={(e) => setNum('totalLeaveDays', e.target.value)} className="field-input text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Total Leaves <span className="text-rose-500">*</span></label>
+              <input required type="number" min={0} step="0.5" value={form.totalLeaveDays} onChange={(e) => setNum('totalLeaveDays', e.target.value)} className="field-input text-xs" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Unpaid Leaves</label>
-              <input type="number" min={0} step="0.5" value={form.unpaidLeaveDays} onChange={(e) => setNum('unpaidLeaveDays', e.target.value)} className="field-input text-xs" />
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Unpaid Leaves <span className="text-rose-500">*</span></label>
+              <input required type="number" min={0} step="0.5" value={form.unpaidLeaveDays} onChange={(e) => setNum('unpaidLeaveDays', e.target.value)} className="field-input text-xs" />
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Per Day (auto)</label>
@@ -598,8 +622,10 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
               ] as [keyof FormState, string][]
             ).map(([k, lbl]) => (
               <div key={k}>
-                <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">{lbl}</label>
-                <input type="number" min={0} value={form[k] as number} onChange={(e) => setNum(k, e.target.value)} className="field-input text-xs" />
+                <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">
+                  {lbl} {k === 'basicSalary' && <span className="text-rose-500">*</span>}
+                </label>
+                <input required type="number" min={k === 'basicSalary' ? 1 : 0} value={form[k] as number} onChange={(e) => setNum(k, e.target.value)} className="field-input text-xs" />
               </div>
             ))}
           </div>
@@ -618,8 +644,10 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
               ] as [keyof FormState, string][]
             ).map(([k, lbl]) => (
               <div key={k}>
-                <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">{lbl}</label>
-                <input type="number" min={0} value={form[k] as number} onChange={(e) => setNum(k, e.target.value)} className="field-input text-xs" />
+                <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">
+                  {lbl} {k === 'basicSalary' && <span className="text-rose-500">*</span>}
+                </label>
+                <input required type="number" min={k === 'basicSalary' ? 1 : 0} value={form[k] as number} onChange={(e) => setNum(k, e.target.value)} className="field-input text-xs" />
               </div>
             ))}
             <div>
@@ -640,12 +668,12 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
           </h3>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">Payment Date</label>
-              <input type="date" value={form.paymentDate} onChange={(e) => setForm((p) => ({ ...p, paymentDate: e.target.value }))} className="field-input text-xs" />
+              <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">Payment Date <span className="text-rose-500">*</span></label>
+              <input required type="date" value={form.paymentDate} onChange={(e) => setForm((p) => ({ ...p, paymentDate: e.target.value }))} className="field-input text-xs" />
             </div>
             <div>
-              <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">Method</label>
-              <select value={form.paymentMethod} onChange={(e) => setForm((p) => ({ ...p, paymentMethod: e.target.value as PayrollSlipRecord['paymentMethod'] }))} className="field-input text-xs">
+              <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">Method <span className="text-rose-500">*</span></label>
+              <select required value={form.paymentMethod} onChange={(e) => setForm((p) => ({ ...p, paymentMethod: e.target.value as PayrollSlipRecord['paymentMethod'] }))} className="field-input text-xs">
                 <option value="BANK TRANSFER">BANK TRANSFER</option>
                 <option value="UPI">UPI</option>
                 <option value="CASH">CASH</option>
@@ -653,8 +681,8 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">Status</label>
-              <select value={form.paymentStatus} onChange={(e) => setForm((p) => ({ ...p, paymentStatus: e.target.value as PayrollSlipRecord['paymentStatus'] }))} className="field-input text-xs">
+              <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">Status <span className="text-rose-500">*</span></label>
+              <select required value={form.paymentStatus} onChange={(e) => setForm((p) => ({ ...p, paymentStatus: e.target.value as PayrollSlipRecord['paymentStatus'] }))} className="field-input text-xs">
                 <option value="PENDING">PENDING</option>
                 <option value="PAID">PAID</option>
               </select>

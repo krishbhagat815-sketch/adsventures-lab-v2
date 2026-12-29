@@ -3617,6 +3617,22 @@ app.post('/api/payroll', async (req, res) => {
     return;
   }
   const d = parsed.data;
+  if (d.sendNow) {
+    const missing: string[] = [];
+    if (!d.employeeCode.trim()) missing.push('Employee Code');
+    if (!d.designation.trim()) missing.push('Designation');
+    if (!d.dateOfJoining.trim()) missing.push('Date of Joining');
+    if (!d.bankName.trim()) missing.push('Bank Name');
+    if (!d.bankAccountNumber.trim()) missing.push('Bank Account No.');
+    if (!d.ifscCode.trim()) missing.push('IFSC Code');
+    if (!d.totalWorkingDays || d.totalWorkingDays <= 0) missing.push('Working Days (> 0)');
+    if (!d.basicSalary || d.basicSalary <= 0) missing.push('Basic Salary (> 0)');
+    if (!d.paymentDate.trim()) missing.push('Payment Date');
+    if (missing.length > 0) {
+      res.status(400).json({ error: `All compulsory fields are required before sending: ${missing.join(', ')}.` });
+      return;
+    }
+  }
   const employee = await store.getUser(d.employeeUid);
   if (!employee) {
     res.status(404).json({ error: 'Selected employee not found.' });
@@ -3735,6 +3751,20 @@ app.post('/api/payroll/:id/send', async (req, res) => {
   const slip = await store.getPayrollSlip(String(req.params.id));
   if (!slip) {
     res.status(404).json({ error: 'Payroll slip not found.' });
+    return;
+  }
+  const missing: string[] = [];
+  if (!slip.employeeCode.trim()) missing.push('Employee Code');
+  if (!slip.designation.trim()) missing.push('Designation');
+  if (!slip.dateOfJoining.trim()) missing.push('Date of Joining');
+  if (!slip.bankName.trim()) missing.push('Bank Name');
+  if (!slip.bankAccountNumber.trim()) missing.push('Bank Account No.');
+  if (!slip.ifscCode.trim()) missing.push('IFSC Code');
+  if (!slip.totalWorkingDays || slip.totalWorkingDays <= 0) missing.push('Working Days (> 0)');
+  if (!slip.basicSalary || slip.basicSalary <= 0) missing.push('Basic Salary (> 0)');
+  if (!slip.paymentDate.trim()) missing.push('Payment Date');
+  if (missing.length > 0) {
+    res.status(400).json({ error: `Please fill all compulsory fields before sending: ${missing.join(', ')}.` });
     return;
   }
   const now = new Date().toISOString();
