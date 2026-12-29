@@ -1215,7 +1215,7 @@ test('Dynamic Dept 19: Only Sr. PM or Admin can assign tasks TO Jr. PM', async (
   assert.equal(adminAssignJrPm.status, 201);
 });
 
-test('Dynamic Dept 20: Non-PMs strictly own department only; PM assigns all except HR', async () => {
+test('Dynamic Dept 20: DMM & PM can assign all except HR/Jr.PM; other non-PMs stay in own dept', async () => {
   const srPmToken = (await req('/api/auth/user/login', {
     method: 'POST',
     body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
@@ -1223,6 +1223,10 @@ test('Dynamic Dept 20: Non-PMs strictly own department only; PM assigns all exce
   const srDmmToken = (await req('/api/auth/user/login', {
     method: 'POST',
     body: { email: 'sr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const jrDmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.dmm@adsventureslab.local', password: 'User@123' },
   })).data.token as string;
   const srGdToken = (await req('/api/auth/user/login', {
     method: 'POST',
@@ -1237,13 +1241,29 @@ test('Dynamic Dept 20: Non-PMs strictly own department only; PM assigns all exce
   });
   assert.equal(dmmOwn.status, 201);
 
-  // Sr. DMM -> cross-dept Jr. GD BLOCKED (403)
+  // Sr. DMM -> cross-dept Jr. GD ALLOWED
   const dmmCross = await req('/api/tasks', {
     method: 'POST',
     token: srDmmToken,
-    body: { title: 'DMM Cross Dept Blocked', assigneeUid: 'u_jr_gd', dueDate: '2026-12-30' },
+    body: { title: 'DMM Cross Dept Allowed', assigneeUid: 'u_jr_gd', dueDate: '2026-12-30' },
   });
-  assert.equal(dmmCross.status, 403);
+  assert.equal(dmmCross.status, 201);
+
+  // Jr. DMM -> cross-dept Jr. VE ALLOWED
+  const jrDmmCross = await req('/api/tasks', {
+    method: 'POST',
+    token: jrDmmToken,
+    body: { title: 'Jr DMM Cross Dept Allowed', assigneeUid: 'u_jr_ve', dueDate: '2026-12-30' },
+  });
+  assert.equal(jrDmmCross.status, 201);
+
+  // Sr. DMM -> HR BLOCKED (403)
+  const dmmToHr = await req('/api/tasks', {
+    method: 'POST',
+    token: srDmmToken,
+    body: { title: 'DMM to HR Blocked', assigneeUid: 'u_hr', dueDate: '2026-12-30' },
+  });
+  assert.equal(dmmToHr.status, 403);
 
   // Sr. GD -> cross-dept Jr. VE BLOCKED (403)
   const gdCross = await req('/api/tasks', {

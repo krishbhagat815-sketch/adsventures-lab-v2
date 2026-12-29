@@ -218,8 +218,10 @@ export function canAssignTaskTo(actor: UserProfile, target: UserProfile): { ok: 
     };
   }
 
-  // Sr. PM can assign to ALL non-HR employees across all departments
-  if (actor.role === 'sr_pm') return { ok: true };
+  // Sr. PM & DMM (Sr. DMM / Jr. DMM) can assign to ALL non-HR employees across all departments (except Jr. PM, guarded above)
+  if (actor.role === 'sr_pm' || actor.role === 'sr_dmm' || actor.role === 'jr_dmm') {
+    return { ok: true };
+  }
 
   // Jr. PM conditional delegation by Sr. PM / Admin (can cover ALL non-HR departments when authorized)
   if (actor.role === 'jr_pm') {

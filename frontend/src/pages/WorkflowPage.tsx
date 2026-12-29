@@ -133,7 +133,8 @@ export function WorkflowPage() {
 
   const juniorOptions = useMemo(() => {
     const jrRoles = new Set(['jr_dmm', 'jr_gd', 'jr_ve', 'jr_vg']);
-    const canCrossDept = user?.role === 'admin' || user?.role === 'sr_pm';
+    const canCrossDept =
+      user?.role === 'admin' || user?.role === 'sr_pm' || user?.role === 'sr_dmm' || user?.role === 'jr_dmm';
     const myDept = user?.departmentSlug || user?.department || '';
     const deptOf = (u: { role: string; departmentSlug?: string; department: string }) => {
       if (u.departmentSlug) return u.departmentSlug;

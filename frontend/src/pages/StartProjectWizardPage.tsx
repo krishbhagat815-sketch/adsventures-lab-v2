@@ -282,7 +282,7 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
       if (user.role === 'admin') return true;
       if (u.role === 'hr_manager' || u.department === 'hr') return false;
       if (u.role === 'jr_pm' && user.role !== 'sr_pm') return false;
-      if (user.role === 'sr_pm') return true;
+      if (user.role === 'sr_pm' || user.role === 'sr_dmm' || user.role === 'jr_dmm') return true;
       return deptOf(u) === myDept;
     });
   }, [users, user]);

@@ -195,7 +195,7 @@ export function GoogleCalendarView() {
   };
 
   const canCreate = Boolean(
-    user && ['admin', 'sr_pm', 'jr_pm', 'sr_dmm', 'sr_gd', 'sr_ve', 'sr_vg', 'hr_manager'].includes(user.role)
+    user && ['admin', 'sr_pm', 'jr_pm', 'sr_dmm', 'jr_dmm', 'sr_gd', 'sr_ve', 'sr_vg', 'hr_manager'].includes(user.role)
   );
 
   const assignableUsers = useMemo(() => {
@@ -217,7 +217,7 @@ export function GoogleCalendarView() {
       if (u.role === 'hr_manager' || u.department === 'hr') return user.role === 'hr_manager';
       if (user.role === 'hr_manager') return false;
       if (u.role === 'jr_pm' && user.role !== 'sr_pm') return false;
-      if (user.role === 'sr_pm') return true;
+      if (user.role === 'sr_pm' || user.role === 'sr_dmm' || user.role === 'jr_dmm') return true;
       if (user.role === 'jr_pm') {
         if (Array.isArray(user.jrPmAssignableDepartments)) {
           return user.jrPmAssignableDepartments.includes(deptOf(u));
