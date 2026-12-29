@@ -1677,6 +1677,150 @@ app.post('/api/tasks/:id/accept', async (req, res) => {
   });
 });
 
+// Forward / Reassign an assigned task to another employee (available to every department for tasks they received/assigned)
+app.post('/api/tasks/:id/reassign', async (req, res) => {
+  const actor = req.user!;
+  const taskId = String(req.params.id);
+  const task = await store.getTask(taskId);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+
+  const canForward =
+    task.assigneeUid === actor.uid ||
+    task.assignedByUid === actor.uid ||
+    actor.role === 'admin' ||
+    (task.department !== 'hr' && actor.role === 'sr_pm');
+  if (!canForward) {
+    res.status(403).json({
+      error: 'Only the current assignee, original assigner, Sr. PM, or Admin can forward this task.',
+    });
+    return;
+  }
+
+  if (['approved', 'completed', 'rejected'].includes(task.status)) {
+    res.status(400).json({ error: 'Approved, completed, or rejected tasks cannot be forwarded.' });
+    return;
+  }
+
+  const schema = z.object({
+    assigneeUid: z.string().min(1, 'Please select an employee to forward this task to.'),
+    note: z.string().max(600).optional(),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid forward request.' });
+    return;
+  }
+
+  const target = await store.getUser(parsed.data.assigneeUid);
+  if (!target || !target.active || target.role === 'client') {
+    res.status(404).json({ error: 'Selected employee was not found or is inactive.' });
+    return;
+  }
+  if (target.uid === task.assigneeUid) {
+    res.status(400).json({ error: 'This task is already assigned to that employee.' });
+    return;
+  }
+
+  // Hard HR Firewall
+  if (target.department === 'hr' || target.role === 'hr_manager') {
+    if (actor.role !== 'hr_manager' && actor.role !== 'admin') {
+      res.status(403).json({ error: 'BLOCKED (HR Firewall): Cannot forward tasks to HR employees.' });
+      return;
+    }
+  } else if (actor.role === 'hr_manager') {
+    res.status(403).json({ error: 'HR Manager can only forward tasks within HR Department.' });
+    return;
+  }
+
+  // Preserve Jr. PM protection rule
+  if (target.role === 'jr_pm' && actor.role !== 'sr_pm' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only Sr. Project Manager or Admin can forward tasks to Jr. Project Manager.' });
+    return;
+  }
+
+  const prevAssigneeName = task.assigneeName || ROLE_META[task.assigneeRole].short;
+  const note = parsed.data.note?.trim() || undefined;
+  const now = new Date().toISOString();
+  const targetDeptSlug = resolveUserDepartmentSlug(target);
+
+  task.department = target.department as Department;
+  task.assigneeUid = target.uid;
+  task.assigneeName = target.displayName;
+  task.assigneeDepartmentSlug = targetDeptSlug;
+  task.assigneeRole = target.role;
+  task.forwardedByUid = actor.uid;
+  task.forwardedByName = actor.displayName;
+  task.forwardedAt = now;
+  task.status = 'assigned';
+  task.acceptedAt = null;
+  task.returnReason = null;
+  task.updatedAt = now;
+
+  appendTaskHistory(
+    task,
+    actor,
+    `Forwarded from ${prevAssigneeName} to ${target.displayName} (${ROLE_META[target.role].short})`,
+    'assigned',
+    note
+  );
+  await store.saveTask(task);
+
+  // Notify the new assignee
+  if (target.uid !== actor.uid) {
+    await createNotificationSafe({
+      recipientUid: target.uid,
+      type: 'task_assigned',
+      title: 'Task Forwarded to You',
+      message: `${actor.displayName} (${ROLE_META[actor.role].short}) forwarded "${task.title}" to you (Due: ${task.dueDate}).${note ? ` Note: ${note}` : ''}`,
+      taskId: task.id,
+      taskTitle: task.title,
+      departmentSlug: targetDeptSlug,
+      assignedByUid: task.assignedByUid,
+      assignedByName: task.assignedByName,
+      taskStatus: 'assigned',
+      dedupeKey: `task_forwarded:${task.id}:${target.uid}:${now}`,
+    });
+  }
+
+  // Also inform the original assigner if someone else forwarded their task
+  if (task.assignedByUid && task.assignedByUid !== actor.uid && task.assignedByUid !== target.uid) {
+    await createNotificationSafe({
+      recipientUid: task.assignedByUid,
+      type: 'task_assigned',
+      title: 'Task Forwarded',
+      message: `${actor.displayName} forwarded "${task.title}" to ${target.displayName} (${ROLE_META[target.role].short}).`,
+      taskId: task.id,
+      taskTitle: task.title,
+      departmentSlug: targetDeptSlug,
+      assignedByUid: task.assignedByUid,
+      assignedByName: task.assignedByName,
+      taskStatus: 'assigned',
+      dedupeKey: `task_forwarded_orig:${task.id}:${task.assignedByUid}:${now}`,
+    });
+  }
+
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: target.uid,
+    message: `${actor.displayName} forwarded task "${task.title}" from ${prevAssigneeName} to ${target.displayName} (${ROLE_META[target.role].short}).`,
+  });
+
+  res.json({
+    ok: true,
+    task,
+    message: `Task forwarded to ${target.displayName} (${ROLE_META[target.role].short}). They have been notified.`,
+  });
+});
+
 // Assignee returns an assigned task back for review with a reason/note -> 'under_review' + notifies assigner (& PMs for non-HR)!
 app.post('/api/tasks/:id/return-for-review', async (req, res) => {
   const actor = req.user!;

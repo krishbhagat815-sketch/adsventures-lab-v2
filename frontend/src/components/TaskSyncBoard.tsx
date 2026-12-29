@@ -4,6 +4,7 @@ import {
   ClipboardCheck,
   Clock,
   Eye,
+  Forward,
   Paperclip,
   Plus,
   RefreshCw,
@@ -63,6 +64,10 @@ export function TaskSyncBoard({
     decision: 'request_changes' | 'reject' | 'return_for_review';
   } | null>(null);
   const [reviewNote, setReviewNote] = useState('');
+  const [forwardTask, setForwardTask] = useState<TaskItem | null>(null);
+  const [forwardDept, setForwardDept] = useState('all');
+  const [forwardToUid, setForwardToUid] = useState('');
+  const [forwardNote, setForwardNote] = useState('');
 
   const load = useCallback(async (manual = false) => {
     if (!user || user.role === 'client') return;
@@ -185,6 +190,17 @@ export function TaskSyncBoard({
     } finally {
       setBusyId(null);
     }
+  };
+
+  const deptSlugOf = (u: { role: string; departmentSlug?: string; department: string }) => {
+    if (u.departmentSlug) return u.departmentSlug;
+    if (u.role === 'sr_dmm' || u.role === 'jr_dmm') return 'social_media_marketing';
+    if (u.role === 'sr_gd' || u.role === 'jr_gd') return 'graphic_design';
+    if (u.role === 'sr_ve' || u.role === 'jr_ve') return 'video_editing';
+    if (u.role === 'sr_vg' || u.role === 'jr_vg') return 'videography';
+    if (u.role === 'sr_pm' || u.role === 'jr_pm') return 'project_management';
+    if (u.role === 'hr_manager') return 'hr';
+    return u.department;
   };
 
   const handleConfirmCommentedReview = async (e: React.FormEvent) => {
@@ -471,6 +487,28 @@ export function TaskSyncBoard({
                       </button>
                     )}
 
+                    {['new', 'assigned', 'accepted', 'in_progress', 'revision_required', 'under_review', 'completed_pending_review'].includes(
+                      t.status
+                    ) &&
+                      (t.assigneeUid === user.uid ||
+                        t.assignedByUid === user.uid ||
+                        user.role === 'admin' ||
+                        (t.department !== 'hr' && user.role === 'sr_pm')) && (
+                        <button
+                          type="button"
+                          disabled={busyId === t.id}
+                          onClick={() => {
+                            setForwardTask(t);
+                            setForwardDept('all');
+                            setForwardToUid('');
+                            setForwardNote('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#d2e3fc] bg-[#eef4ff] px-2.5 py-1 text-[11px] font-bold text-[#1967d2] hover:bg-[#dbeafe] disabled:opacity-50"
+                        >
+                          <Forward className="h-3 w-3" /> Forward
+                        </button>
+                      )}
+
                     {canSubmit && (
                       <button
                         type="button"
@@ -534,6 +572,103 @@ export function TaskSyncBoard({
           </div>
         )}
       </div>
+
+      {/* Forward / Reassign Task Modal */}
+      {forwardTask && (() => {
+        const targets = users.filter((u) => {
+          if (!u.active || u.role === 'client' || u.uid === forwardTask.assigneeUid) return false;
+          if (user.role !== 'admin' && user.role !== 'hr_manager' && (u.department === 'hr' || u.role === 'hr_manager')) {
+            return false;
+          }
+          if (user.role === 'hr_manager' && u.department !== 'hr' && u.role !== 'hr_manager') return false;
+          if (u.role === 'jr_pm' && user.role !== 'sr_pm' && user.role !== 'admin') return false;
+          return true;
+        });
+        const depts = Array.from(new Set(targets.map((u) => deptSlugOf(u)))).sort();
+        const filteredTargets =
+          forwardDept === 'all' ? targets : targets.filter((u) => deptSlugOf(u) === forwardDept);
+        const activeToUid = filteredTargets.some((u) => u.uid === forwardToUid)
+          ? forwardToUid
+          : filteredTargets[0]?.uid || '';
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4" onClick={() => setForwardTask(null)}>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!activeToUid) return;
+                setForwardToUid(activeToUid);
+                void (async () => {
+                  setBusyId(forwardTask.id);
+                  setFeedback(null);
+                  try {
+                    const res = await api.reassignTask(forwardTask.id, activeToUid, forwardNote.trim() || undefined);
+                    setFeedback({ kind: 'ok', text: res.message });
+                    setForwardTask(null);
+                    setForwardDept('all');
+                    setForwardToUid('');
+                    setForwardNote('');
+                    broadcastTaskSync();
+                    await load(false);
+                  } catch (err) {
+                    setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Forward failed.' });
+                  } finally {
+                    setBusyId(null);
+                  }
+                })();
+              }}
+              className="card-surface w-full max-w-md space-y-3 p-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h4 className="flex items-center gap-1.5 text-sm font-bold text-[#16232e]">
+                <Forward className="h-4 w-4 text-[#1967d2]" /> Forward Task — {forwardTask.title}
+              </h4>
+              <p className="text-[11px] text-[#5c6e7e]">
+                Choose a department and team member to forward this task to. They will receive a notification right away.
+              </p>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Department</label>
+                  <select value={forwardDept} onChange={(e) => setForwardDept(e.target.value)} className="field-input text-xs">
+                    <option value="all">All Departments</option>
+                    {depts.map((slug) => (
+                      <option key={slug} value={slug}>
+                        {slug.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Forward To</label>
+                  <select value={activeToUid} onChange={(e) => setForwardToUid(e.target.value)} className="field-input text-xs">
+                    {filteredTargets.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.displayName} ({ROLE_META[u.role].short})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <textarea
+                rows={2}
+                value={forwardNote}
+                onChange={(e) => setForwardNote(e.target.value)}
+                placeholder="Optional note / instructions..."
+                className="field-input text-xs"
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setForwardTask(null)} className="btn-secondary">Cancel</button>
+                <button
+                  type="submit"
+                  disabled={busyId === forwardTask.id || !activeToUid}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1967d2] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1557b0] disabled:opacity-50"
+                >
+                  <Forward className="h-3.5 w-3.5" /> Forward Task
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* Inline Revision / Rejection Reason Modal */}
       {commentTask && (

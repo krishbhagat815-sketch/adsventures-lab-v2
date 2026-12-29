@@ -367,6 +367,11 @@ export const api = {
       `/api/tasks/${encodeURIComponent(id)}/accept`,
       { method: 'POST' }
     ),
+  reassignTask: (id: string, assigneeUid: string, note?: string) =>
+    request<{ ok: boolean; task: TaskItem; message: string }>(
+      `/api/tasks/${encodeURIComponent(id)}/reassign`,
+      { method: 'POST', body: JSON.stringify({ assigneeUid, note }) }
+    ),
   returnTaskForReview: (id: string, reason: string) =>
     request<{ ok: boolean; duplicate: boolean; task: TaskItem; message: string }>(
       `/api/tasks/${encodeURIComponent(id)}/return-for-review`,

@@ -1478,3 +1478,82 @@ test('Dynamic Dept 23: Assignee returns task for review with reason -> assigner 
   assert.equal(rev.data.task.status, 'revision_required');
   assert.equal(rev.data.task.returnReason, null);
 });
+
+test('Dynamic Dept 24: Any department assignee can forward/reassign a task (HR firewall & Jr. PM guard preserved)', async () => {
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srDmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Sr. PM assigns task to Sr. DMM
+  const created = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: { title: 'Forwardable Campaign Brief', assigneeUid: 'u_sr_dmm', dueDate: '2026-12-31' },
+  });
+  assert.equal(created.status, 201);
+  const taskId = created.data.task.id as string;
+
+  // Non-HR cannot forward to HR (403)
+  assert.equal(
+    (await req(`/api/tasks/${taskId}/reassign`, {
+      method: 'POST',
+      token: srDmmToken,
+      body: { assigneeUid: 'u_hr' },
+    })).status,
+    403
+  );
+
+  // Non-PM cannot forward to Jr. PM (403)
+  assert.equal(
+    (await req(`/api/tasks/${taskId}/reassign`, {
+      method: 'POST',
+      token: srDmmToken,
+      body: { assigneeUid: 'u_jr_pm' },
+    })).status,
+    403
+  );
+
+  // Sr. DMM forwards received task to Jr. GD (200)
+  const fwd1 = await req(`/api/tasks/${taskId}/reassign`, {
+    method: 'POST',
+    token: srDmmToken,
+    body: { assigneeUid: 'u_jr_gd', note: 'Please design banner from this brief.' },
+  });
+  assert.equal(fwd1.status, 200);
+  assert.equal(fwd1.data.task.assigneeUid, 'u_jr_gd');
+  assert.equal(fwd1.data.task.forwardedByUid, 'u_sr_dmm');
+
+  // Task leaves Sr. DMM's myPending and appears in Jr. GD's myPending
+  const dmmSync = (await req('/api/tasks/sync', { token: srDmmToken })).data;
+  const gdSync = (await req('/api/tasks/sync', { token: gdToken })).data;
+  assert.equal(dmmSync.employee.myPending.some((t: any) => t.id === taskId), false);
+  assert.ok(gdSync.employee.myPending.some((t: any) => t.id === taskId));
+
+  // Jr. GD (different dept) can ALSO forward received task to Jr. VE (200)
+  const fwd2 = await req(`/api/tasks/${taskId}/reassign`, {
+    method: 'POST',
+    token: gdToken,
+    body: { assigneeUid: 'u_jr_ve', note: 'Passing motion cut over to video editing.' },
+  });
+  assert.equal(fwd2.status, 200);
+  assert.equal(fwd2.data.task.assigneeUid, 'u_jr_ve');
+
+  // Jr. VE sees it in myPending and received notification
+  const veSync = (await req('/api/tasks/sync', { token: veToken })).data;
+  assert.ok(veSync.employee.myPending.some((t: any) => t.id === taskId));
+  const veNotifs = (await req('/api/notifications', { token: veToken })).data.notifications;
+  assert.ok(veNotifs.some((n: any) => n.taskId === taskId && n.title === 'Task Forwarded to You'));
+});

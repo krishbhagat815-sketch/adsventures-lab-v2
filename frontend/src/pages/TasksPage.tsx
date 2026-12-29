@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Clock, Eye, Plus, RotateCcw, Search, ShieldAlert, Trash2, X, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Eye, Forward, Plus, RotateCcw, Search, ShieldAlert, Trash2, X, XCircle } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
@@ -102,6 +102,9 @@ export function TasksPage({
   const [completeNote, setCompleteNote] = useState('');
   const [returnReason, setReturnReason] = useState('');
   const [reviewComment, setReviewComment] = useState('');
+  const [forwardDept, setForwardDept] = useState<string>('all');
+  const [forwardToUid, setForwardToUid] = useState<string>('');
+  const [forwardNote, setForwardNote] = useState<string>('');
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState('');
 
@@ -139,6 +142,9 @@ export function TasksPage({
       setReviewComment('');
       setCompleteNote('');
       setReturnReason('');
+      setForwardDept('all');
+      setForwardToUid('');
+      setForwardNote('');
     }
     const onOpenTask = (ev: Event) => {
       const custom = ev as CustomEvent<{ taskId?: string }>;
@@ -149,6 +155,9 @@ export function TasksPage({
         setReviewComment('');
         setCompleteNote('');
         setReturnReason('');
+        setForwardDept('all');
+        setForwardToUid('');
+        setForwardNote('');
         void loadData(true);
       }
     };
@@ -329,6 +338,31 @@ export function TasksPage({
       broadcastTaskSync();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to accept task.';
+      setModalError(msg);
+      setError(msg);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleForwardTask = async (taskId: string, targetUid: string, note: string) => {
+    setError('');
+    setSuccess('');
+    setModalError('');
+    if (!targetUid) {
+      setModalError('Please select an employee to forward this task to.');
+      return;
+    }
+    setActionBusy(true);
+    try {
+      const res = await api.reassignTask(taskId, targetUid, note.trim() || undefined);
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
+      setSuccess(res.message);
+      setForwardNote('');
+      setForwardToUid('');
+      broadcastTaskSync();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to forward task.';
       setModalError(msg);
       setError(msg);
     } finally {
@@ -654,6 +688,30 @@ export function TasksPage({
                             </button>
                           )}
 
+                          {['new', 'assigned', 'accepted', 'in_progress', 'revision_required', 'under_review', 'completed_pending_review'].includes(task.status) &&
+                            (task.assigneeUid === user?.uid ||
+                              task.assignedByUid === user?.uid ||
+                              user?.role === 'admin' ||
+                              (task.department !== 'hr' && user?.role === 'sr_pm')) && (
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => {
+                                  setSelectedTaskId(task.id);
+                                  setModalError('');
+                                  setReviewComment('');
+                                  setCompleteNote('');
+                                  setReturnReason('');
+                                  setForwardDept('all');
+                                  setForwardToUid('');
+                                  setForwardNote('');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md border border-[#d2e3fc] bg-[#eef4ff] px-2.5 py-1 text-[10.5px] font-bold text-[#1967d2] hover:bg-[#dbeafe] disabled:opacity-50"
+                              >
+                                <Forward className="h-3 w-3" /> Forward
+                              </button>
+                            )}
+
                           {['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(task.status) &&
                             task.assigneeUid === user?.uid && (
                               <button
@@ -889,11 +947,16 @@ export function TasksPage({
                       <label className="mb-1 block text-xs font-semibold text-[#556776]">Link to Project (Optional)</label>
                       <select value={workflowId} onChange={(e) => setWorkflowId(e.target.value)} className="field-input">
                         <option value="">No specific project (Standalone)</option>
-                        {workflows.map((wf) => (
-                          <option key={wf.id} value={wf.id}>
-                            {wf.clientName} — {wf.title}
-                          </option>
-                        ))}
+                        {workflows.map((wf) => {
+                          const label = wf.title.toLowerCase().startsWith(wf.clientName.toLowerCase())
+                            ? wf.title
+                            : `${wf.clientName} — ${wf.title}`;
+                          return (
+                            <option key={wf.id} value={wf.id}>
+                              {label}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
                   )}
@@ -1070,6 +1133,30 @@ export function TasksPage({
         const canAccept =
           ['new', 'assigned'].includes(selectedTask.status) &&
           selectedTask.assigneeUid === user?.uid;
+        const canForward =
+          ['new', 'assigned', 'accepted', 'in_progress', 'revision_required', 'under_review', 'completed_pending_review'].includes(
+            selectedTask.status
+          ) &&
+          (selectedTask.assigneeUid === user?.uid ||
+            selectedTask.assignedByUid === user?.uid ||
+            user?.role === 'admin' ||
+            (selectedTask.department !== 'hr' && user?.role === 'sr_pm'));
+        const forwardTargets = users.filter((u) => {
+          if (!u.active || u.role === 'client') return false;
+          if (u.uid === selectedTask.assigneeUid) return false;
+          if (user?.role !== 'admin' && user?.role !== 'hr_manager' && (u.department === 'hr' || u.role === 'hr_manager')) {
+            return false;
+          }
+          if (user?.role === 'hr_manager' && u.department !== 'hr' && u.role !== 'hr_manager') return false;
+          if (u.role === 'jr_pm' && user?.role !== 'sr_pm' && user?.role !== 'admin') return false;
+          return true;
+        });
+        const forwardDeptOptions = Array.from(new Set(forwardTargets.map((u) => deptSlugOf(u)))).sort();
+        const filteredForwardTargets =
+          forwardDept === 'all' ? forwardTargets : forwardTargets.filter((u) => deptSlugOf(u) === forwardDept);
+        const effectiveForwardToUid = filteredForwardTargets.some((u) => u.uid === forwardToUid)
+          ? forwardToUid
+          : filteredForwardTargets[0]?.uid || '';
         const canReturn =
           ['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(selectedTask.status) &&
           selectedTask.assigneeUid === user?.uid;
@@ -1116,6 +1203,9 @@ export function TasksPage({
                 <div><span className="text-[#738391]">Department:</span> <strong className="capitalize text-[#16232e]">{(selectedTask.assigneeDepartmentSlug || selectedTask.department).replace(/_/g, ' ')}</strong></div>
                 <div><span className="text-[#738391]">Deadline:</span> <strong className="text-[#16232e]">{selectedTask.dueDate}</strong></div>
                 <div><span className="text-[#738391]">Assigned On:</span> <strong className="text-[#16232e]">{new Date(selectedTask.createdAt).toLocaleString()}</strong></div>
+                {selectedTask.forwardedByName && (
+                  <div><span className="text-[#738391]">Forwarded By:</span> <strong className="text-[#1967d2]">{selectedTask.forwardedByName}</strong>{selectedTask.forwardedAt ? ` · ${new Date(selectedTask.forwardedAt).toLocaleString()}` : ''}</div>
+                )}
                 {selectedTask.completedAt && (
                   <div><span className="text-[#738391]">Completed:</span> <strong className="text-[#157547]">{selectedTask.completedByName} · {new Date(selectedTask.completedAt).toLocaleString()}</strong></div>
                 )}
@@ -1166,6 +1256,65 @@ export function TasksPage({
                     className="rounded-xl bg-[#0f766e] px-4 py-2 text-xs font-bold uppercase tracking-wide text-white hover:bg-[#115e59] disabled:opacity-50"
                   >
                     {actionBusy ? 'Accepting…' : 'Accept Task'}
+                  </button>
+                </div>
+              )}
+
+              {/* Forward / Reassign Task Panel (Available to every department!) */}
+              {canForward && forwardTargets.length > 0 && (
+                <div className="mt-4 space-y-2.5 rounded-xl border border-[#d2e3fc] bg-[#f4f8ff] p-4">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#1967d2]">
+                    <Forward className="h-3.5 w-3.5" /> Forward / Send Task to Someone Else
+                  </div>
+                  <p className="text-[11px] text-[#3f5263]">
+                    Pass this exact task to another team member (any non-HR department). They will get a live notification immediately.
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Department</label>
+                      <select
+                        value={forwardDept}
+                        onChange={(e) => setForwardDept(e.target.value)}
+                        className="field-input text-xs"
+                      >
+                        <option value="all">All Departments</option>
+                        {forwardDeptOptions.map((slug) => (
+                          <option key={slug} value={slug}>
+                            {slug.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Forward To</label>
+                      <select
+                        value={effectiveForwardToUid}
+                        onChange={(e) => setForwardToUid(e.target.value)}
+                        className="field-input text-xs"
+                      >
+                        {filteredForwardTargets.map((u) => (
+                          <option key={u.uid} value={u.uid}>
+                            {u.displayName} ({ROLE_META[u.role].short})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={forwardNote}
+                    onChange={(e) => setForwardNote(e.target.value)}
+                    placeholder="Optional note / instructions for the person receiving this task..."
+                    className="field-input text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={actionBusy || !effectiveForwardToUid}
+                    onClick={() => handleForwardTask(selectedTask.id, effectiveForwardToUid, forwardNote)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1967d2] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1557b0] disabled:opacity-50"
+                  >
+                    <Forward className="h-3.5 w-3.5" />
+                    {actionBusy ? 'Forwarding…' : 'Forward Task'}
                   </button>
                 </div>
               )}

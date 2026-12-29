@@ -223,6 +223,9 @@ export interface TaskItem {
   workflowId?: string | null;
   attachments: AssetVersion[];
   acceptedAt?: string | null;
+  forwardedByUid?: string | null;
+  forwardedByName?: string | null;
+  forwardedAt?: string | null;
   completedByUid?: string | null;
   completedByName?: string | null;
   completedAt?: string | null;
