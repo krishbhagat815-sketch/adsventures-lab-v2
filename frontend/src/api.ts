@@ -15,6 +15,7 @@ import type {
   HrRequestType,
   ModulePermissionMap,
   NotificationRecord,
+  PayrollSlipRecord,
   PortalType,
   Role,
   SystemSettings,
@@ -534,6 +535,25 @@ export const api = {
       request<{ request: HrRequestRecord }>(`/api/hr-requests/${id}/decision`, {
         method: 'PATCH',
         body: JSON.stringify({ status, reviewNote }),
+      }),
+  },
+  payroll: {
+    employees: () => request<{ employees: UserProfile[] }>('/api/payroll/employees'),
+    list: () => request<{ slips: PayrollSlipRecord[] }>('/api/payroll'),
+    me: () => request<{ slips: PayrollSlipRecord[] }>('/api/payroll/me'),
+    save: (body: Partial<PayrollSlipRecord> & { month: string; employeeUid: string; sendNow?: boolean }) =>
+      request<{ slip: PayrollSlipRecord }>('/api/payroll', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    send: (id: string) =>
+      request<{ ok: boolean; slip: PayrollSlipRecord; message: string }>(
+        `/api/payroll/${encodeURIComponent(id)}/send`,
+        { method: 'POST' }
+      ),
+    remove: (id: string) =>
+      request<{ ok: boolean; deletedId: string }>(`/api/payroll/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
       }),
   },
 };

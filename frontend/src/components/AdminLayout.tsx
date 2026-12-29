@@ -17,6 +17,7 @@ import {
   Settings,
   ShieldCheck,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -35,6 +36,7 @@ export const ADMIN_NAV: { path: string; accessKey: string; label: string; icon: 
   { path: '/admin/chat', accessKey: 'admin_chat', label: 'Team Chat', icon: MessageSquare },
   { path: '/admin/tasks', accessKey: 'admin_tasks', label: 'Tasks', icon: CheckSquare },
   { path: '/admin/attendance', accessKey: 'admin_attendance', label: 'Attendance Sheet', icon: CalendarCheck },
+  { path: '/admin/payroll', accessKey: 'admin_payroll', label: 'Payroll & Slips', icon: Wallet },
   { path: '/admin/reports', accessKey: 'admin_reports', label: 'Employee Reports', icon: FileBarChart2 },
   { path: '/admin/access', accessKey: 'admin_access', label: 'Access Control', icon: KeyRound },
   { path: '/admin/settings', accessKey: 'admin_settings', label: 'Settings', icon: Settings },

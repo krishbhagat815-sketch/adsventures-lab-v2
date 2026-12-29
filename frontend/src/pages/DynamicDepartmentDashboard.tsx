@@ -24,6 +24,7 @@ import {
   Upload,
   User,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -39,6 +40,7 @@ import { DashboardPage } from './DashboardPage';
 import { EmployeeReportsPage } from './EmployeeReportsPage';
 import { EnhancedProfilePage } from './EnhancedProfilePage';
 import { HrProjectWizardPage } from './HrProjectWizardPage';
+import { PayrollPage } from './PayrollPage';
 import { HrApprovalsPage, HrRequestFormPage } from './PersonalHrSection';
 import { StartProjectWizardPage } from './StartProjectWizardPage';
 import { TasksPage } from './TasksPage';
@@ -179,7 +181,9 @@ export function DynamicDepartmentDashboard({
                 ? 'Employees'
                 : activeKey === 'hr_attendance_sheet'
                   ? 'Attendance Sheet'
-                  : activeKey === 'hr_approvals'
+                  : activeKey === 'hr_payroll'
+                    ? 'Payroll & Salary Slips'
+                    : activeKey === 'hr_approvals'
           ? 'Approvals'
           : activeKey === 'personal_profile'
             ? 'Profile'
@@ -191,7 +195,9 @@ export function DynamicDepartmentDashboard({
                   ? 'Leave'
                   : activeKey === 'personal_comp_off'
                     ? 'Comp-Off'
-                    : activeMenu?.label || 'Dashboard';
+                    : activeKey === 'personal_payroll'
+                      ? 'My Salary Slips'
+                      : activeMenu?.label || 'Dashboard';
 
   // Exact dark slate-blue sidebar styling with orange left accent bar matching user screenshot
   const sideBtnCls = (active: boolean) =>
@@ -252,7 +258,7 @@ export function DynamicDepartmentDashboard({
           portalUser?.departmentSlug === 'hr';
         const showHrGroup =
           canSee('hr_approvals') ||
-          (isHrStaff && (canSee('hr_employees') || canSee('hr_attendance_sheet'))) ||
+          (isHrStaff && (canSee('hr_employees') || canSee('hr_attendance_sheet') || canSee('hr_payroll'))) ||
           Boolean(portalUser && ['hr_manager', 'sr_pm', 'jr_pm'].includes(portalUser.role) && canSee('hr_reports'));
         const personalItems = [
           { key: 'personal_profile', label: 'Profile', Icon: User },
@@ -260,6 +266,7 @@ export function DynamicDepartmentDashboard({
           { key: 'personal_regularization', label: 'Regularization', Icon: Edit3 },
           { key: 'personal_leave', label: 'Leave', Icon: CalendarCheck },
           { key: 'personal_comp_off', label: 'Comp-Off', Icon: CalendarPlus },
+          { key: 'personal_payroll', label: 'My Salary Slips', Icon: Wallet },
           { key: 'personal_report', label: 'Working & Task Report', Icon: FileBarChart2 },
         ].filter((i) => canSee(i.key));
 
@@ -444,6 +451,19 @@ export function DynamicDepartmentDashboard({
                         <span>Attendance Sheet</span>
                       </button>
                     )}
+                    {canSee('hr_payroll') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveKey('hr_payroll');
+                          setMobileOpen(false);
+                        }}
+                        className={sideBtnCls(activeKey === 'hr_payroll')}
+                      >
+                        <Wallet className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
+                        <span>Payroll &amp; Slips</span>
+                      </button>
+                    )}
                   </>
                 )}
                 {portalUser && ['hr_manager', 'sr_pm', 'jr_pm'].includes(portalUser.role) && canSee('hr_reports') && (
@@ -531,7 +551,10 @@ export function DynamicDepartmentDashboard({
         if (tasksMenu) setActiveKey(tasksMenu.key);
       };
       return isHr ? (
-        <HrProjectWizardPage onOpenHrTasks={goTasks} />
+        <HrProjectWizardPage
+          onOpenHrTasks={goTasks}
+          onOpenPayroll={() => setActiveKey('hr_payroll')}
+        />
       ) : (
         <StartProjectWizardPage onNavigate={goTasks} />
       );
@@ -539,8 +562,10 @@ export function DynamicDepartmentDashboard({
     if (activeKey === 'hr_approvals') return <HrApprovalsPage />;
     if (activeKey === 'hr_employees') return <AdminEmployeesPage mode="hr" />;
     if (activeKey === 'hr_attendance_sheet') return <AttendancePage mode="overview" />;
+    if (activeKey === 'hr_payroll') return <PayrollPage mode="manage" />;
     if (activeKey === 'hr_reports') return <EmployeeReportsPage />;
     if (activeKey === 'personal_attendance') return <AttendancePage mode="personal" />;
+    if (activeKey === 'personal_payroll') return <PayrollPage mode="personal" />;
     if (activeKey === 'personal_report') return <EmployeeReportsPage selfOnly />;
     if (activeKey === 'personal_regularization') return <HrRequestFormPage type="regularization" />;
     if (activeKey === 'personal_leave') return <HrRequestFormPage type="leave" />;

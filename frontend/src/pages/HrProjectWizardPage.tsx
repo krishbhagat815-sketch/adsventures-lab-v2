@@ -161,7 +161,13 @@ function formatMonthLong(ym: string): string {
   return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 }
 
-export function HrProjectWizardPage({ onOpenHrTasks }: { onOpenHrTasks: () => void }) {
+export function HrProjectWizardPage({
+  onOpenHrTasks,
+  onOpenPayroll,
+}: {
+  onOpenHrTasks: () => void;
+  onOpenPayroll?: () => void;
+}) {
   const { user, users } = useAuth();
   const [step, setStep] = useState(1);
   const [selectedKey, setSelectedKey] = useState<string>('recruitment');
@@ -432,13 +438,20 @@ export function HrProjectWizardPage({ onOpenHrTasks }: { onOpenHrTasks: () => vo
         {/* Step 2: Details & Timeline */}
         {step === 2 && (
           <div className="space-y-4">
-            <div>
-              <h3 className="text-[15px] font-bold text-[#16232e]">
-                2. {selectedTemplate.title} details
-              </h3>
-              <p className="mt-0.5 text-[11.5px] text-[#738391]">
-                Define the title, target month, dates, priority, and scope for this HR initiative.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-[15px] font-bold text-[#16232e]">
+                  2. {selectedTemplate.title} details
+                </h3>
+                <p className="mt-0.5 text-[11.5px] text-[#738391]">
+                  Define the title, target month, dates, priority, and scope for this HR initiative.
+                </p>
+              </div>
+              {selectedKey === 'payroll' && onOpenPayroll && (
+                <button type="button" onClick={onOpenPayroll} className="btn-primary py-1.5 text-xs">
+                  <DollarSign className="h-3.5 w-3.5" /> Generate &amp; Send Salary Slips →
+                </button>
+              )}
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">

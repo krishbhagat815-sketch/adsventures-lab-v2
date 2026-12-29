@@ -163,11 +163,13 @@ export const SIDEBAR_ACCESS_ITEMS: SidebarAccessItem[] = [
   { key: 'hr_reports', label: 'Working & Task Report (Team)', group: 'HR & Attendance' },
   { key: 'hr_employees', label: 'HR Employees', group: 'HR & Attendance', hrOnly: true },
   { key: 'hr_attendance_sheet', label: 'HR Attendance Sheet', group: 'HR & Attendance', hrOnly: true },
+  { key: 'hr_payroll', label: 'Payroll & Salary Slips', group: 'HR & Attendance', hrOnly: true },
   { key: 'personal_profile', label: 'Profile', group: 'Personal' },
   { key: 'personal_attendance', label: 'My Attendance', group: 'Personal' },
   { key: 'personal_regularization', label: 'Regularization', group: 'Personal' },
   { key: 'personal_leave', label: 'Leave', group: 'Personal' },
   { key: 'personal_comp_off', label: 'Comp-Off', group: 'Personal' },
+  { key: 'personal_payroll', label: 'My Salary Slips', group: 'Personal' },
   { key: 'personal_report', label: 'Working & Task Report (My)', group: 'Personal' },
   // Admin Portal Pages (strictly Admin-grantable to delegated employees)
   { key: 'admin_dashboard', label: 'Admin Dashboard', group: 'Admin Portal Pages', adminOnly: true },
@@ -179,10 +181,64 @@ export const SIDEBAR_ACCESS_ITEMS: SidebarAccessItem[] = [
   { key: 'admin_chat', label: 'Team Chat', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_tasks', label: 'Tasks', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_attendance', label: 'Attendance Sheet', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_payroll', label: 'Payroll & Slips', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_reports', label: 'Employee Reports', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_access', label: 'Access Control', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_settings', label: 'Settings', group: 'Admin Portal Pages', adminOnly: true },
 ];
+
+export interface PayrollSlipRecord {
+  id: string;
+  month: string; // YYYY-MM
+  employeeUid: string;
+  employeeName: string;
+  employeeCode: string;
+  designation: string;
+  departmentSlug: string;
+  dateOfJoining: string;
+  email: string;
+  bankAccountNumber: string;
+  bankName: string;
+  ifscCode: string;
+  // Attendance & Leave Summary
+  totalWorkingDays: number;
+  attendedWorkingDays: number;
+  casualLeavePaid: number;
+  totalLeaveDays: number;
+  unpaidLeaveDays: number;
+  perDaySalary: number;
+  // Earnings (Rs.)
+  basicSalary: number;
+  hra: number;
+  medicalAllowance: number;
+  cityCompensatoryAllowance: number;
+  tiffinAllowance: number;
+  assistantAllowance: number;
+  dearnessAllowance: number;
+  specialBonus: number;
+  // Deductions (Rs.)
+  pf: number;
+  professionalTax: number;
+  tds: number;
+  esic: number;
+  securityDeposit: number;
+  leaveDeduction: number;
+  // Totals
+  grossEarnings: number;
+  totalDeductions: number;
+  netSalary: number;
+  // Payment Info
+  paymentDate: string; // ISO date or '' (shows "Not Paid Yet")
+  paymentMethod: 'BANK TRANSFER' | 'UPI' | 'CASH' | 'CHEQUE';
+  paymentStatus: 'PENDING' | 'PAID';
+  // Delivery metadata
+  sentToEmployee: boolean;
+  sentAt?: string | null;
+  generatedByUid: string;
+  generatedByName: string;
+  generatedAt: string;
+  updatedAt: string;
+}
 
 export interface SystemSettings {
   agencyName: string;

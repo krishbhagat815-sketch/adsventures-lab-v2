@@ -7,6 +7,7 @@ import {
   DepartmentRecord,
   HrRequestRecord,
   NotificationRecord,
+  PayrollSlipRecord,
   ROLE_META,
   SystemSettings,
   TaskItem,
@@ -459,6 +460,7 @@ class LocalStore {
   };
   departments: DepartmentRecord[] = seedDepartments();
   hrRequests: HrRequestRecord[] = [];
+  payrollSlips: PayrollSlipRecord[] = [];
   passwordResets: PasswordResetRecord[] = [];
   notifications: NotificationRecord[] = [];
 }
@@ -1189,5 +1191,63 @@ export const store = {
       return n;
     });
     return count;
+  },
+
+  async listPayrollSlips(): Promise<PayrollSlipRecord[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('payrollSlips').orderBy('updatedAt', 'desc').get();
+      return snap.docs.map((d) => d.data() as PayrollSlipRecord);
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const docs = await mdb.collection('payrollSlips').find({}).sort({ updatedAt: -1 }).toArray();
+      return stripIds<PayrollSlipRecord>(docs as any);
+    }
+    return mem.payrollSlips.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  },
+
+  async getPayrollSlip(id: string): Promise<PayrollSlipRecord | null> {
+    if (useFirestore && db) {
+      const doc = await db.collection('payrollSlips').doc(id).get();
+      return doc.exists ? (doc.data() as PayrollSlipRecord) : null;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const doc = await mdb.collection('payrollSlips').findOne({ _id: id as any });
+      return stripId<PayrollSlipRecord>(doc as any);
+    }
+    return mem.payrollSlips.find((p) => p.id === id) || null;
+  },
+
+  async savePayrollSlip(rec: PayrollSlipRecord): Promise<PayrollSlipRecord> {
+    if (useFirestore && db) {
+      await db.collection('payrollSlips').doc(rec.id).set(rec, { merge: true });
+    } else if (isMongoReady() && getMongoDb()) {
+      await getMongoDb()!.collection('payrollSlips').replaceOne(
+        { _id: rec.id as any },
+        { ...rec, _id: rec.id as any },
+        { upsert: true }
+      );
+    } else {
+      const idx = mem.payrollSlips.findIndex((p) => p.id === rec.id);
+      if (idx >= 0) mem.payrollSlips[idx] = rec;
+      else mem.payrollSlips.unshift(rec);
+    }
+    return rec;
+  },
+
+  async deletePayrollSlip(id: string): Promise<boolean> {
+    if (useFirestore && db) {
+      await db.collection('payrollSlips').doc(id).delete();
+      return true;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const res = await mdb.collection('payrollSlips').deleteOne({ _id: id as any });
+      return res.deletedCount > 0;
+    }
+    const before = mem.payrollSlips.length;
+    mem.payrollSlips = mem.payrollSlips.filter((p) => p.id !== id);
+    return mem.payrollSlips.length < before;
   },
 };

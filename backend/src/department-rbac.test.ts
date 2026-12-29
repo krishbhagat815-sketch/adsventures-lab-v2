@@ -1557,3 +1557,76 @@ test('Dynamic Dept 24: Any department assignee can forward/reassign a task (HR f
   const veNotifs = (await req('/api/notifications', { token: veToken })).data.notifications;
   assert.ok(veNotifs.some((n: any) => n.taskId === taskId && n.title === 'Task Forwarded to You'));
 });
+
+test('Dynamic Dept 25: HR creates & sends letterhead payroll slip -> employee sees ONLY own sent slip (drafts & others blocked)', async () => {
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Non-HR blocked from creating or listing all payroll slips (403)
+  assert.equal((await req('/api/payroll', { token: gdToken })).status, 403);
+  assert.equal(
+    (await req('/api/payroll', {
+      method: 'POST',
+      token: gdToken,
+      body: { month: '2026-12', employeeUid: 'u_jr_gd', basicSalary: 10000 },
+    })).status,
+    403
+  );
+
+  // HR creates a DRAFT slip for Jr. GD
+  const draftRes = await req('/api/payroll', {
+    method: 'POST',
+    token: hrToken,
+    body: {
+      month: '2026-12',
+      employeeUid: 'u_jr_gd',
+      employeeCode: 'AVL/EMP/0027',
+      bankName: 'IDBI Bank Ltd.',
+      bankAccountNumber: '0282104000126748',
+      ifscCode: 'IBKL0000282',
+      totalWorkingDays: 30,
+      attendedWorkingDays: 29,
+      casualLeavePaid: 1,
+      totalLeaveDays: 1,
+      unpaidLeaveDays: 0,
+      basicSalary: 7000,
+      securityDeposit: 1500,
+      paymentMethod: 'BANK TRANSFER',
+      paymentStatus: 'PENDING',
+      sendNow: false,
+    },
+  });
+  assert.equal(draftRes.status, 201);
+  const slipId = draftRes.data.slip.id as string;
+  assert.equal(draftRes.data.slip.grossEarnings, 7000);
+  assert.equal(draftRes.data.slip.totalDeductions, 1500);
+  assert.equal(draftRes.data.slip.netSalary, 5500);
+
+  // Draft slip is NOT visible to employee yet
+  assert.equal((await req('/api/payroll/me', { token: gdToken })).data.slips.some((s: any) => s.id === slipId), false);
+  assert.equal((await req(`/api/payroll/${slipId}`, { token: gdToken })).status, 403);
+
+  // HR sends slip to Jr. GD
+  const sendRes = await req(`/api/payroll/${slipId}/send`, { method: 'POST', token: hrToken });
+  assert.equal(sendRes.status, 200);
+  assert.equal(sendRes.data.slip.sentToEmployee, true);
+
+  // Jr. GD NOW sees their own slip & received notification
+  assert.ok((await req('/api/payroll/me', { token: gdToken })).data.slips.some((s: any) => s.id === slipId));
+  const gdNotifs = (await req('/api/notifications', { token: gdToken })).data.notifications;
+  assert.ok(gdNotifs.some((n: any) => n.title.includes('Salary Slip')));
+
+  // Another employee (Jr. VE) is strictly BLOCKED from viewing Jr. GD's slip (403)
+  assert.equal((await req(`/api/payroll/${slipId}`, { token: veToken })).status, 403);
+  assert.equal((await req('/api/payroll/me', { token: veToken })).data.slips.some((s: any) => s.id === slipId), false);
+});

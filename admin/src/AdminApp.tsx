@@ -10,6 +10,7 @@ import { AttendancePage } from '../../frontend/src/pages/AttendancePage';
 import { ClientsSectionPage } from '../../frontend/src/pages/ClientsSectionPage';
 import { DashboardPage } from '../../frontend/src/pages/DashboardPage';
 import { EmployeeReportsPage } from '../../frontend/src/pages/EmployeeReportsPage';
+import { PayrollPage } from '../../frontend/src/pages/PayrollPage';
 import { ResetPasswordPage } from '../../frontend/src/pages/ResetPasswordPage';
 import { StartProjectWizardPage } from '../../frontend/src/pages/StartProjectWizardPage';
 import { TasksPage } from '../../frontend/src/pages/TasksPage';
@@ -95,6 +96,7 @@ function AdminPortalContent() {
       case '/admin/tasks':
         return <TasksPage showCreateModal={taskModalOpen} onCloseCreateModal={() => setTaskModalOpen(false)} />;
       case '/admin/attendance': return <AttendancePage mode="overview" />;
+      case '/admin/payroll': return <PayrollPage mode="manage" />;
       case '/admin/reports': return <EmployeeReportsPage />;
       case '/admin/access': return <AccessControlPage />;
       case '/admin/settings': return <AdminSettingsPage />;

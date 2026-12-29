@@ -23,6 +23,7 @@ import {
   ModulePermissionMap,
   NotificationRecord,
   NotificationType,
+  PayrollSlipRecord,
   ROLE_META,
   Role,
   TaskHistoryEntry,
@@ -3510,6 +3511,264 @@ app.patch('/api/hr-requests/:id/decision', async (req, res) => {
     message: `${existing.status.toUpperCase()} ${existing.type.replace(/_/g, ' ')} request for ${existing.displayName}.`,
   });
   res.json({ request: existing });
+});
+
+// =========================================================================
+// PAYROLL & SALARY SLIPS (Official AdsVentures Lab Letterhead)
+// Strict Privacy: HR/Admin manage & send slips; employees see ONLY their own sent slips.
+// =========================================================================
+app.get('/api/payroll/employees', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Department or Admin can access payroll employees.' });
+    return;
+  }
+  const allUsers = await store.listUsers();
+  const list = allUsers
+    .filter((u) => u.active && u.role !== 'client')
+    .map((u) => sanitizeUser({ ...u, departmentSlug: resolveUserDepartmentSlug(u) }));
+  res.json({ employees: list });
+});
+
+app.get('/api/payroll/me', async (req, res) => {
+  const actor = req.user!;
+  const all = await store.listPayrollSlips();
+  res.json({
+    slips: all.filter((s) => s.employeeUid === actor.uid && s.sentToEmployee),
+  });
+});
+
+app.get('/api/payroll', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Department or Admin can list all payroll slips.' });
+    return;
+  }
+  const all = await store.listPayrollSlips();
+  res.json({ slips: all });
+});
+
+app.get('/api/payroll/:id', async (req, res) => {
+  const actor = req.user!;
+  const slip = await store.getPayrollSlip(String(req.params.id));
+  if (!slip) {
+    res.status(404).json({ error: 'Payroll slip not found.' });
+    return;
+  }
+  const isOwnerSent = slip.employeeUid === actor.uid && slip.sentToEmployee;
+  if (!isHrApprover(actor) && !isOwnerSent) {
+    res.status(403).json({ error: 'Unauthorized to view this payroll slip.' });
+    return;
+  }
+  res.json({ slip });
+});
+
+app.post('/api/payroll', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Department or Admin can create or edit payroll slips.' });
+    return;
+  }
+  const num = z.number().finite().min(0).default(0);
+  const schema = z.object({
+    id: z.string().optional(),
+    month: z.string().regex(/^\d{4}-\d{2}$/, 'Month must be YYYY-MM'),
+    employeeUid: z.string().min(1),
+    employeeCode: z.string().max(60).optional().default(''),
+    designation: z.string().max(120).optional().default(''),
+    dateOfJoining: z.string().max(40).optional().default(''),
+    bankAccountNumber: z.string().max(60).optional().default(''),
+    bankName: z.string().max(100).optional().default(''),
+    ifscCode: z.string().max(30).optional().default(''),
+    totalWorkingDays: z.number().finite().min(0).max(31).default(30),
+    attendedWorkingDays: z.number().finite().min(0).max(31).default(30),
+    casualLeavePaid: num,
+    totalLeaveDays: num,
+    unpaidLeaveDays: num,
+    basicSalary: num,
+    hra: num,
+    medicalAllowance: num,
+    cityCompensatoryAllowance: num,
+    tiffinAllowance: num,
+    assistantAllowance: num,
+    dearnessAllowance: num,
+    specialBonus: num,
+    pf: num,
+    professionalTax: num,
+    tds: num,
+    esic: num,
+    securityDeposit: num,
+    leaveDeduction: num.optional(),
+    paymentDate: z.string().max(40).optional().default(''),
+    paymentMethod: z.enum(['BANK TRANSFER', 'UPI', 'CASH', 'CHEQUE']).default('BANK TRANSFER'),
+    paymentStatus: z.enum(['PENDING', 'PAID']).default('PENDING'),
+    sendNow: z.boolean().optional().default(false),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid payroll slip payload.' });
+    return;
+  }
+  const d = parsed.data;
+  const employee = await store.getUser(d.employeeUid);
+  if (!employee) {
+    res.status(404).json({ error: 'Selected employee not found.' });
+    return;
+  }
+
+  const perDaySalary = d.totalWorkingDays > 0 ? Math.round(d.basicSalary / d.totalWorkingDays) : 0;
+  const leaveDeduction =
+    typeof d.leaveDeduction === 'number'
+      ? Math.max(0, Math.round(d.leaveDeduction))
+      : Math.round(d.unpaidLeaveDays * perDaySalary);
+
+  const grossEarnings = Math.round(
+    d.basicSalary +
+      d.hra +
+      d.medicalAllowance +
+      d.cityCompensatoryAllowance +
+      d.tiffinAllowance +
+      d.assistantAllowance +
+      d.dearnessAllowance +
+      d.specialBonus
+  );
+  const totalDeductions = Math.round(
+    d.pf + d.professionalTax + d.tds + d.esic + d.securityDeposit + leaveDeduction
+  );
+  const netSalary = Math.round(grossEarnings - totalDeductions);
+
+  const now = new Date().toISOString();
+  const existing = d.id ? await store.getPayrollSlip(d.id) : null;
+  const sentToEmployee = Boolean(existing?.sentToEmployee || d.sendNow);
+
+  const slip: PayrollSlipRecord = {
+    id: existing?.id || `pay_${d.month.replace('-', '')}_${employee.uid}_${Date.now().toString(36)}`,
+    month: d.month,
+    employeeUid: employee.uid,
+    employeeName: employee.displayName,
+    employeeCode: d.employeeCode.trim() || `AVL/EMP/${employee.uid.slice(-4).toUpperCase()}`,
+    designation: d.designation.trim() || employee.designation || ROLE_META[employee.role].label,
+    departmentSlug: resolveUserDepartmentSlug(employee),
+    dateOfJoining: d.dateOfJoining.trim() || employee.createdAt.slice(0, 10),
+    email: employee.email,
+    bankAccountNumber: d.bankAccountNumber.trim(),
+    bankName: d.bankName.trim(),
+    ifscCode: d.ifscCode.trim().toUpperCase(),
+    totalWorkingDays: d.totalWorkingDays,
+    attendedWorkingDays: d.attendedWorkingDays,
+    casualLeavePaid: d.casualLeavePaid,
+    totalLeaveDays: d.totalLeaveDays,
+    unpaidLeaveDays: d.unpaidLeaveDays,
+    perDaySalary,
+    basicSalary: d.basicSalary,
+    hra: d.hra,
+    medicalAllowance: d.medicalAllowance,
+    cityCompensatoryAllowance: d.cityCompensatoryAllowance,
+    tiffinAllowance: d.tiffinAllowance,
+    assistantAllowance: d.assistantAllowance,
+    dearnessAllowance: d.dearnessAllowance,
+    specialBonus: d.specialBonus,
+    pf: d.pf,
+    professionalTax: d.professionalTax,
+    tds: d.tds,
+    esic: d.esic,
+    securityDeposit: d.securityDeposit,
+    leaveDeduction,
+    grossEarnings,
+    totalDeductions,
+    netSalary,
+    paymentDate: d.paymentDate.trim(),
+    paymentMethod: d.paymentMethod,
+    paymentStatus: d.paymentStatus,
+    sentToEmployee,
+    sentAt: d.sendNow ? now : existing?.sentAt || null,
+    generatedByUid: existing?.generatedByUid || actor.uid,
+    generatedByName: existing?.generatedByName || actor.displayName,
+    generatedAt: existing?.generatedAt || now,
+    updatedAt: now,
+  };
+
+  await store.savePayrollSlip(slip);
+
+  if (d.sendNow && employee.uid !== actor.uid) {
+    const [y, m] = slip.month.split('-').map(Number);
+    const monthText = new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    await createNotificationSafe({
+      recipientUid: employee.uid,
+      type: 'task_approved',
+      title: `Salary Slip — ${monthText}`,
+      message: `Your official AdsVentures Lab salary slip for ${monthText} (Net: Rs.${slip.netSalary.toLocaleString('en-IN')}.00/-) has been sent by ${actor.displayName}. Open Personal → My Salary Slips to view & download.`,
+      taskId: null,
+      taskTitle: `Salary Slip (${monthText})`,
+      departmentSlug: slip.departmentSlug,
+      assignedByUid: actor.uid,
+      assignedByName: actor.displayName,
+      taskStatus: 'approved',
+      dedupeKey: `payroll_sent:${slip.id}:${now}`,
+    });
+  }
+
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: employee.uid,
+    message: `${d.sendNow ? 'Sent' : 'Saved'} payroll slip for ${employee.displayName} (${slip.month}, Net Rs.${slip.netSalary}).`,
+  });
+
+  res.status(existing ? 200 : 201).json({ slip });
+});
+
+app.post('/api/payroll/:id/send', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Department or Admin can send payroll slips.' });
+    return;
+  }
+  const slip = await store.getPayrollSlip(String(req.params.id));
+  if (!slip) {
+    res.status(404).json({ error: 'Payroll slip not found.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  slip.sentToEmployee = true;
+  slip.sentAt = now;
+  slip.updatedAt = now;
+  await store.savePayrollSlip(slip);
+
+  const [y, m] = slip.month.split('-').map(Number);
+  const monthText = new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  if (slip.employeeUid !== actor.uid) {
+    await createNotificationSafe({
+      recipientUid: slip.employeeUid,
+      type: 'task_approved',
+      title: `Salary Slip — ${monthText}`,
+      message: `Your official AdsVentures Lab salary slip for ${monthText} (Net: Rs.${slip.netSalary.toLocaleString('en-IN')}.00/-) has been sent by ${actor.displayName}. Open Personal → My Salary Slips to view & download.`,
+      taskId: null,
+      taskTitle: `Salary Slip (${monthText})`,
+      departmentSlug: slip.departmentSlug,
+      assignedByUid: actor.uid,
+      assignedByName: actor.displayName,
+      taskStatus: 'approved',
+      dedupeKey: `payroll_sent:${slip.id}:${now}`,
+    });
+  }
+
+  res.json({ ok: true, slip, message: `Salary slip sent to ${slip.employeeName}.` });
+});
+
+app.delete('/api/payroll/:id', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Department or Admin can delete payroll slips.' });
+    return;
+  }
+  const deleted = await store.deletePayrollSlip(String(req.params.id));
+  if (!deleted) {
+    res.status(404).json({ error: 'Payroll slip not found.' });
+    return;
+  }
+  res.json({ ok: true, deletedId: String(req.params.id) });
 });
 
 // Independent HR Firewall Endpoint (Diagram 6)

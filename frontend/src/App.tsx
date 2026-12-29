@@ -11,6 +11,7 @@ import { ClientsSectionPage } from './pages/ClientsSectionPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DynamicDepartmentDashboard } from './pages/DynamicDepartmentDashboard';
 import { EmployeeReportsPage } from './pages/EmployeeReportsPage';
+import { PayrollPage } from './pages/PayrollPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { StartProjectWizardPage } from './pages/StartProjectWizardPage';
 import { TasksPage } from './pages/TasksPage';
@@ -125,6 +126,7 @@ function AppContent() {
         case '/admin/tasks':
           return <TasksPage showCreateModal={taskModalOpen} onCloseCreateModal={() => setTaskModalOpen(false)} />;
         case '/admin/attendance': return <AttendancePage mode="overview" />;
+        case '/admin/payroll': return <PayrollPage mode="manage" />;
         case '/admin/reports': return <EmployeeReportsPage />;
         case '/admin/access': return <AccessControlPage />;
         case '/admin/settings': return <AdminSettingsPage />;
