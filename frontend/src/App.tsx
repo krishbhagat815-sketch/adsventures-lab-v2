@@ -16,7 +16,6 @@ import { StartProjectWizardPage } from './pages/StartProjectWizardPage';
 import { TasksPage } from './pages/TasksPage';
 import { TeamChatPage } from './pages/TeamChatPage';
 import { UserLoginPage } from './pages/UserLoginPage';
-import { WorkflowPage } from './pages/WorkflowPage';
 import { CalendarPage } from './pages/WorkspaceViewsPage';
 import { usePathname } from './router';
 
@@ -105,7 +104,7 @@ function AppContent() {
         case 'clients': navigate('/admin/clients'); break;
         case 'workflow':
         case 'content_schedule':
-        case 'shoots': navigate('/admin/projects'); break;
+        case 'shoots': navigate('/admin/tasks'); break;
         case 'start_project': navigate('/admin/projects/new'); break;
         case 'tasks': navigate('/admin/tasks'); break;
         default: navigate('/admin/settings'); break;
@@ -118,7 +117,8 @@ function AppContent() {
         case '/admin/departments': return <AdminDepartmentsPage />;
         case '/admin/employees': return <AdminEmployeesPage />;
         case '/admin/clients': return <ClientsSectionPage mode="active" />;
-        case '/admin/projects': return <WorkflowPage />;
+        case '/admin/projects':
+          return <TasksPage showCreateModal={taskModalOpen} onCloseCreateModal={() => setTaskModalOpen(false)} />;
         case '/admin/projects/new': return <StartProjectWizardPage onNavigate={mapPageToAdminRoute} />;
         case '/admin/calendar': return <CalendarPage />;
         case '/admin/chat': return <TeamChatPage />;

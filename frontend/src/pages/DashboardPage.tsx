@@ -304,9 +304,6 @@ export function DashboardPage({
           <button type="button" onClick={() => onNavigate('start_project')} className="btn-secondary">
             Start New Project
           </button>
-          <button type="button" onClick={() => onNavigate('workflow')} className="btn-secondary">
-            Project Progress
-          </button>
           <button type="button" onClick={() => onNavigate('publishing')} className="btn-secondary">
             Reports
           </button>
@@ -643,10 +640,10 @@ export function DashboardPage({
 
           <button
             type="button"
-            onClick={() => onNavigate('workflow')}
+            onClick={() => onNavigate('tasks')}
             className="mt-3 text-left text-[12px] font-semibold text-[#3f5970] hover:underline"
           >
-            Open Project Progress →
+            Open Tasks →
           </button>
         </section>
       </div>

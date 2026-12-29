@@ -226,7 +226,6 @@ export function Layout({
 
           {projectsOpen && !collapsed && (
             <div className="ml-4 space-y-0.5 border-l border-[#374b5d] pl-1.5">
-              {navBtn('workflow', 'Project Progress', GitBranch)}
               {navBtn('start_project', 'Start New Project', PlusCircle)}
             </div>
           )}

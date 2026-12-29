@@ -14,7 +14,6 @@ import { ResetPasswordPage } from '../../frontend/src/pages/ResetPasswordPage';
 import { StartProjectWizardPage } from '../../frontend/src/pages/StartProjectWizardPage';
 import { TasksPage } from '../../frontend/src/pages/TasksPage';
 import { TeamChatPage } from '../../frontend/src/pages/TeamChatPage';
-import { WorkflowPage } from '../../frontend/src/pages/WorkflowPage';
 import { CalendarPage } from '../../frontend/src/pages/WorkspaceViewsPage';
 import { usePathname } from '../../frontend/src/router';
 
@@ -75,7 +74,7 @@ function AdminPortalContent() {
       case 'clients': navigate('/admin/clients'); break;
       case 'workflow':
       case 'content_schedule':
-      case 'shoots': navigate('/admin/projects'); break;
+      case 'shoots': navigate('/admin/tasks'); break;
       case 'start_project': navigate('/admin/projects/new'); break;
       case 'tasks': navigate('/admin/tasks'); break;
       default: navigate('/admin/settings'); break;
@@ -88,7 +87,8 @@ function AdminPortalContent() {
       case '/admin/departments': return <AdminDepartmentsPage />;
       case '/admin/employees': return <AdminEmployeesPage />;
       case '/admin/clients': return <ClientsSectionPage mode="active" />;
-      case '/admin/projects': return <WorkflowPage />;
+      case '/admin/projects':
+        return <TasksPage showCreateModal={taskModalOpen} onCloseCreateModal={() => setTaskModalOpen(false)} />;
       case '/admin/projects/new': return <StartProjectWizardPage onNavigate={mapPageToAdminRoute} />;
       case '/admin/calendar': return <CalendarPage />;
       case '/admin/chat': return <TeamChatPage />;

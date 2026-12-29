@@ -38,11 +38,11 @@ import { AttendancePage } from './AttendancePage';
 import { DashboardPage } from './DashboardPage';
 import { EmployeeReportsPage } from './EmployeeReportsPage';
 import { EnhancedProfilePage } from './EnhancedProfilePage';
+import { HrProjectWizardPage } from './HrProjectWizardPage';
 import { HrApprovalsPage, HrRequestFormPage } from './PersonalHrSection';
 import { StartProjectWizardPage } from './StartProjectWizardPage';
 import { TasksPage } from './TasksPage';
 import { TeamChatPage } from './TeamChatPage';
-import { WorkflowPage } from './WorkflowPage';
 import { CalendarPage } from './WorkspaceViewsPage';
 import type { PageKey } from '../components/Layout';
 
@@ -163,10 +163,12 @@ export function DynamicDepartmentDashboard({
   const activeMenu = ws.department.menuItems.find((m) => m.key === activeKey);
 
   const defaultNavTitle =
-    activeKey === 'projects_progress'
-      ? 'Project Progress'
-      : activeKey === 'projects_new'
-        ? 'Start New Project'
+    activeKey === 'projects_new'
+      ? portalUser?.role === 'hr_manager' ||
+        portalUser?.department === 'hr' ||
+        portalUser?.departmentSlug === 'hr'
+        ? 'Start HR Project'
+        : 'Start New Project'
         : activeKey === 'dept_calendar'
           ? 'Calendar'
           : activeKey === 'dept_chat'
@@ -516,17 +518,22 @@ export function DynamicDepartmentDashboard({
   );
 
   const renderSection = () => {
-    if (activeKey === 'projects_progress') return <WorkflowPage />;
     if (activeKey === 'dept_calendar') return <CalendarPage />;
     if (activeKey === 'dept_chat') return <TeamChatPage />;
     if (activeKey === 'dept_access') return <AccessControlPage />;
     if (activeKey === 'projects_new') {
-      return (
-        <StartProjectWizardPage
-          onNavigate={(p) => {
-            if (p === 'workflow') setActiveKey('projects_progress');
-          }}
-        />
+      const isHr =
+        portalUser?.role === 'hr_manager' ||
+        portalUser?.department === 'hr' ||
+        portalUser?.departmentSlug === 'hr';
+      const goTasks = () => {
+        const tasksMenu = ws.department.menuItems.find((i) => i.section === 'tasks');
+        if (tasksMenu) setActiveKey(tasksMenu.key);
+      };
+      return isHr ? (
+        <HrProjectWizardPage onOpenHrTasks={goTasks} />
+      ) : (
+        <StartProjectWizardPage onNavigate={goTasks} />
       );
     }
     if (activeKey === 'hr_approvals') return <HrApprovalsPage />;
@@ -653,7 +660,8 @@ export function DynamicDepartmentDashboard({
             const m = ws.department.menuItems.find((i) => i.section === 'tasks');
             if (m) setActiveKey(m.key);
           } else if (p === 'workflow') {
-            setActiveKey('projects_progress');
+            const m = ws.department.menuItems.find((i) => i.section === 'tasks');
+            if (m) setActiveKey(m.key);
           } else if (p === 'start_project') {
             setActiveKey('projects_new');
           } else if (p === 'content_schedule') {

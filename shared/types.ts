@@ -174,7 +174,6 @@ export const SIDEBAR_ACCESS_ITEMS: SidebarAccessItem[] = [
   { key: 'admin_departments', label: 'Departments', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_employees', label: 'Employees', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_clients', label: 'Clients', group: 'Admin Portal Pages', adminOnly: true },
-  { key: 'admin_projects', label: 'Project Progress', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_projects_new', label: 'Start New Project', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_calendar', label: 'Calendar', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_chat', label: 'Team Chat', group: 'Admin Portal Pages', adminOnly: true },

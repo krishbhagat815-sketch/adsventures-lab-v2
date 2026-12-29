@@ -323,8 +323,8 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
         dueDate: projectEnd || uploadEnd,
         workflowId: createdWf?.id || null,
       });
-      setSuccess('First task assigned! Opening Project Progress…');
-      setTimeout(() => onNavigate('workflow'), 800);
+      setSuccess('First task assigned! Opening Tasks…');
+      setTimeout(() => onNavigate('tasks'), 800);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Task assignment blocked.');
     } finally {
@@ -770,7 +770,7 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
               </div>
             </div>
             <div className="flex gap-2">
-              <button type="button" onClick={() => onNavigate('workflow')} className="btn-secondary">Skip to Project Progress</button>
+              <button type="button" onClick={() => onNavigate('tasks')} className="btn-secondary">Skip to Tasks</button>
               <button type="submit" disabled={busy} className="btn-primary disabled:opacity-50">
                 {busy ? 'Assigning…' : 'Assign First Task'}
               </button>

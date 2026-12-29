@@ -16,7 +16,6 @@ import {
   PlusCircle,
   Settings,
   ShieldCheck,
-  TrendingUp,
   Users,
   X,
 } from 'lucide-react';
@@ -31,7 +30,6 @@ export const ADMIN_NAV: { path: string; accessKey: string; label: string; icon: 
   { path: '/admin/departments', accessKey: 'admin_departments', label: 'Departments', icon: Layers },
   { path: '/admin/employees', accessKey: 'admin_employees', label: 'Employees', icon: Users },
   { path: '/admin/clients', accessKey: 'admin_clients', label: 'Clients', icon: Building2 },
-  { path: '/admin/projects', accessKey: 'admin_projects', label: 'Project Progress', icon: TrendingUp },
   { path: '/admin/projects/new', accessKey: 'admin_projects_new', label: 'Start New Project', icon: PlusCircle },
   { path: '/admin/calendar', accessKey: 'admin_calendar', label: 'Calendar', icon: Calendar },
   { path: '/admin/chat', accessKey: 'admin_chat', label: 'Team Chat', icon: MessageSquare },
@@ -85,7 +83,7 @@ export function AdminLayout({
     explicitAdminKeys.length === 0 ||
     explicitAdminKeys.includes(key);
   const visibleAdminNav = ADMIN_NAV.filter((n) => canSeeAdminKey(n.accessKey));
-  const showProjectsGroup = canSeeAdminKey('admin_projects') || canSeeAdminKey('admin_projects_new');
+  const showProjectsGroup = canSeeAdminKey('admin_projects_new');
   const projectsAfterPath = visibleAdminNav.some((n) => n.path === '/admin/clients')
     ? '/admin/clients'
     : visibleAdminNav.find((n) => !n.path.startsWith('/admin/projects'))?.path || null;
@@ -158,23 +156,6 @@ export function AdminLayout({
 
                   {projectsOpen && (
                     <div className="ml-4 mt-0.5 space-y-0.5 border-l border-[#374b5d] pl-2">
-                      {canSeeAdminKey('admin_projects') && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onNavigate('/admin/projects');
-                            setMobileOpen(false);
-                          }}
-                          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
-                            pathname === '/admin/projects'
-                              ? 'border border-[#566e83]/80 border-l-[3px] border-l-[#e07b39] bg-[#314658] text-white'
-                              : 'border border-transparent text-[#c2d0db] hover:bg-[#263848] hover:text-white'
-                          }`}
-                        >
-                          <TrendingUp className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
-                          <span>Project Progress</span>
-                        </button>
-                      )}
                       {canSeeAdminKey('admin_projects_new') && (
                         <button
                           type="button"
