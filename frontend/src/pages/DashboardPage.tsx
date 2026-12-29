@@ -333,7 +333,7 @@ export function DashboardPage({
               type="button"
               disabled={punching || attendance?.status === 'in'}
               onClick={() => handlePunch('in')}
-              className="rounded-full bg-[#157547] px-5 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#0f5d38] disabled:opacity-45"
+              className="rounded-full bg-[#157547] px-5 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-[#0f5d38] disabled:cursor-not-allowed disabled:border disabled:border-[#b9e2c9] disabled:bg-[#e6f4ec] disabled:text-[#157547] disabled:shadow-none"
             >
               IN
             </button>
@@ -341,7 +341,7 @@ export function DashboardPage({
               type="button"
               disabled={punching || attendance?.status !== 'in'}
               onClick={() => handlePunch('break')}
-              className="rounded-full bg-[#d3b2a3] px-4 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#c09988] disabled:opacity-55"
+              className="rounded-full bg-[#c25e1a] px-4 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-[#a64e13] disabled:cursor-not-allowed disabled:border disabled:border-[#f0cbb2] disabled:bg-[#fdf1e8] disabled:text-[#a05a2c] disabled:shadow-none"
             >
               BREAK
             </button>
@@ -349,7 +349,7 @@ export function DashboardPage({
               type="button"
               disabled={punching || attendance?.status !== 'on_break'}
               onClick={() => handlePunch('break_end')}
-              className="rounded-full bg-[#9fb1c8] px-4 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#8499b5] disabled:opacity-55"
+              className="rounded-full bg-[#1d63dc] px-4 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-[#1750b5] disabled:cursor-not-allowed disabled:border disabled:border-[#c8dcfb] disabled:bg-[#edf4ff] disabled:text-[#1d4ed8] disabled:shadow-none"
             >
               BREAK END
             </button>
@@ -357,7 +357,7 @@ export function DashboardPage({
               type="button"
               disabled={punching || !attendance || attendance.status === 'not_marked' || attendance.status === 'out'}
               onClick={() => handlePunch('out')}
-              className="rounded-full bg-[#cca7a5] px-5 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#b88c8a] disabled:opacity-55"
+              className="rounded-full bg-[#b91c1c] px-5 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-[#991b1b] disabled:cursor-not-allowed disabled:border disabled:border-[#f5c7c7] disabled:bg-[#fdf2f2] disabled:text-[#b91c1c] disabled:shadow-none"
             >
               OUT
             </button>

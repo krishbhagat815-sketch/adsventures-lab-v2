@@ -531,7 +531,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
             type="button"
             disabled={punching || today?.status === 'in'}
             onClick={() => handlePunch('in')}
-            className="rounded-full bg-[#157547] px-5 py-1.5 text-xs font-bold text-white disabled:opacity-45"
+            className="rounded-full bg-[#157547] px-5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#0f5d38] disabled:cursor-not-allowed disabled:border disabled:border-[#b9e2c9] disabled:bg-[#e6f4ec] disabled:text-[#157547] disabled:shadow-none"
           >
             IN
           </button>
@@ -539,7 +539,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
             type="button"
             disabled={punching || today?.status !== 'in'}
             onClick={() => handlePunch('break')}
-            className="rounded-full bg-[#d3b2a3] px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+            className="rounded-full bg-[#c25e1a] px-4 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#a64e13] disabled:cursor-not-allowed disabled:border disabled:border-[#f0cbb2] disabled:bg-[#fdf1e8] disabled:text-[#a05a2c] disabled:shadow-none"
           >
             BREAK
           </button>
@@ -547,7 +547,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
             type="button"
             disabled={punching || today?.status !== 'on_break'}
             onClick={() => handlePunch('break_end')}
-            className="rounded-full bg-[#9fb1c8] px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+            className="rounded-full bg-[#1d63dc] px-4 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#1750b5] disabled:cursor-not-allowed disabled:border disabled:border-[#c8dcfb] disabled:bg-[#edf4ff] disabled:text-[#1d4ed8] disabled:shadow-none"
           >
             BREAK END
           </button>
@@ -555,7 +555,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
             type="button"
             disabled={punching || !today || today.status === 'not_marked' || today.status === 'out'}
             onClick={() => handlePunch('out')}
-            className="rounded-full bg-[#cca7a5] px-5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+            className="rounded-full bg-[#b91c1c] px-5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#991b1b] disabled:cursor-not-allowed disabled:border disabled:border-[#f5c7c7] disabled:bg-[#fdf2f2] disabled:text-[#b91c1c] disabled:shadow-none"
           >
             OUT
           </button>
