@@ -98,10 +98,8 @@ export function DashboardPage({
   useEffect(() => {
     loadAll();
     const unsub = subscribeTaskSync(loadAll);
-    const id = setInterval(loadAll, 8000);
     return () => {
       unsub();
-      clearInterval(id);
     };
   }, [loadAll]);
 

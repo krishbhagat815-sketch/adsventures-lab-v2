@@ -7,6 +7,7 @@ import {
   Clock,
   Eye,
   RefreshCw,
+  RotateCcw,
   Volume2,
   VolumeX,
   X,
@@ -108,6 +109,8 @@ function typeMeta(type: NotificationType): { icon: React.ComponentType<{ classNa
   switch (type) {
     case 'task_completed_pending_review':
       return { icon: ClipboardCheck, cls: 'bg-[#fdf4df] text-[#9b6b12]' };
+    case 'task_returned_for_review':
+      return { icon: RotateCcw, cls: 'bg-amber-50 text-amber-700' };
     case 'task_accepted':
       return { icon: CheckCircle2, cls: 'bg-[#e6f7f5] text-[#0f766e]' };
     case 'task_approved':
@@ -420,6 +423,7 @@ export function NotificationBell({
                   const meta = typeMeta(n.type);
                   const Icon = meta.icon;
                   const isCompletion = n.type === 'task_completed_pending_review';
+                  const isReviewable = isCompletion || n.type === 'task_returned_for_review';
                   return (
                     <div
                       key={n.id}
@@ -436,13 +440,20 @@ export function NotificationBell({
                           </div>
                           <p className="mt-0.5 text-[11.5px] leading-snug text-[#455c70]">{n.message}</p>
 
-                          {isCompletion && (
+                          {isReviewable && (
                             <div className="mt-2 space-y-0.5 rounded-lg border border-[#e3eaf0] bg-white px-2.5 py-2 text-[11px] text-[#455c70]">
                               {n.taskTitle && <div><strong>Task:</strong> {n.taskTitle}</div>}
                               {n.departmentSlug && <div><strong>Department:</strong> {deptLabel(n.departmentSlug)}</div>}
                               {n.assignedByName && <div><strong>Assigned By:</strong> {n.assignedByName}</div>}
-                              {n.completedByName && <div><strong>Completed By:</strong> {n.completedByName}</div>}
-                              <div><strong>Status:</strong> Completed - Pending Review</div>
+                              {n.completedByName && (
+                                <div>
+                                  <strong>{isCompletion ? 'Completed By:' : 'Returned By:'}</strong> {n.completedByName}
+                                </div>
+                              )}
+                              <div>
+                                <strong>Status:</strong>{' '}
+                                {isCompletion ? 'Completed - Pending Review' : 'Returned for Review'}
+                              </div>
                             </div>
                           )}
 
@@ -459,7 +470,7 @@ export function NotificationBell({
                             )}
                           </div>
 
-                          {n.taskId && isCompletion && (
+                          {n.taskId && isReviewable && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                               <button
                                 type="button"
@@ -493,7 +504,7 @@ export function NotificationBell({
                             </div>
                           )}
 
-                          {n.taskId && !isCompletion && (
+                          {n.taskId && !isReviewable && (
                             <div className="mt-2">
                               <button
                                 type="button"

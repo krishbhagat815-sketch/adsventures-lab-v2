@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Clock, Eye, Search, ShieldAlert, Trash2, X, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Eye, RotateCcw, Search, ShieldAlert, Trash2, X, XCircle } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
@@ -89,6 +89,7 @@ export function TasksPage({
   // Task Details & PM Review modal state
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [completeNote, setCompleteNote] = useState('');
+  const [returnReason, setReturnReason] = useState('');
   const [reviewComment, setReviewComment] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState('');
@@ -126,6 +127,7 @@ export function TasksPage({
       setModalError('');
       setReviewComment('');
       setCompleteNote('');
+      setReturnReason('');
     }
     const onOpenTask = (ev: Event) => {
       const custom = ev as CustomEvent<{ taskId?: string }>;
@@ -135,6 +137,7 @@ export function TasksPage({
         setModalError('');
         setReviewComment('');
         setCompleteNote('');
+        setReturnReason('');
         void loadData(true);
       }
     };
@@ -281,6 +284,30 @@ export function TasksPage({
       broadcastTaskSync();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to accept task.';
+      setModalError(msg);
+      setError(msg);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleReturnForReview = async (taskId: string, reason: string) => {
+    setError('');
+    setSuccess('');
+    setModalError('');
+    if (reason.trim().length < 2) {
+      setModalError('Please enter a reason or note before returning this task for review.');
+      return;
+    }
+    setActionBusy(true);
+    try {
+      const res = await api.returnTaskForReview(taskId, reason.trim());
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
+      setSuccess(res.message);
+      setReturnReason('');
+      broadcastTaskSync();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not return task for review.';
       setModalError(msg);
       setError(msg);
     } finally {
@@ -556,6 +583,7 @@ export function TasksPage({
                               setModalError('');
                               setReviewComment('');
                               setCompleteNote('');
+                              setReturnReason('');
                             }}
                             className="inline-flex items-center gap-1 rounded-md border border-[#dce3e9] bg-white px-2 py-1 text-[11px] font-semibold text-[#2c3f4e] hover:bg-[#f1f4f7]"
                           >
@@ -574,6 +602,24 @@ export function TasksPage({
                           )}
 
                           {['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(task.status) &&
+                            task.assigneeUid === user?.uid && (
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => {
+                                  setSelectedTaskId(task.id);
+                                  setModalError('');
+                                  setReviewComment('');
+                                  setCompleteNote('');
+                                  setReturnReason('');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10.5px] font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                              >
+                                <RotateCcw className="h-3 w-3" /> Return for Review
+                              </button>
+                            )}
+
+                          {['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(task.status) &&
                             (task.assigneeUid === user?.uid || user?.role === 'admin') && (
                               <button
                                 type="button"
@@ -585,7 +631,7 @@ export function TasksPage({
                               </button>
                             )}
 
-                          {task.status === 'completed_pending_review' &&
+                          {['completed_pending_review', 'under_review'].includes(task.status) &&
                             (task.assignedByUid === user?.uid ||
                               user?.role === 'admin' ||
                               (task.department !== 'hr' && (user?.role === 'sr_pm' || user?.role === 'jr_pm'))) && (
@@ -685,11 +731,14 @@ export function TasksPage({
         const canAccept =
           ['new', 'assigned'].includes(selectedTask.status) &&
           selectedTask.assigneeUid === user?.uid;
+        const canReturn =
+          ['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(selectedTask.status) &&
+          selectedTask.assigneeUid === user?.uid;
         const canComplete =
           ['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(selectedTask.status) &&
           (selectedTask.assigneeUid === user?.uid || user?.role === 'admin');
         const canReview =
-          selectedTask.status === 'completed_pending_review' &&
+          ['completed_pending_review', 'under_review'].includes(selectedTask.status) &&
           (selectedTask.assignedByUid === user?.uid ||
             user?.role === 'admin' ||
             (selectedTask.department !== 'hr' && (user?.role === 'sr_pm' || user?.role === 'jr_pm')));
@@ -743,7 +792,17 @@ export function TasksPage({
                 </div>
               )}
 
-              {(selectedTask.reviewComment || selectedTask.rejectionReason) && (
+              {selectedTask.returnReason && selectedTask.status === 'under_review' && (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950">
+                  <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                    <RotateCcw className="h-3.5 w-3.5" /> Returned for Review — Reason
+                  </div>
+                  <p className="mt-1">{selectedTask.returnReason}</p>
+                </div>
+              )}
+
+              {(selectedTask.reviewComment || selectedTask.rejectionReason) &&
+                !(selectedTask.returnReason && selectedTask.status === 'under_review' && !selectedTask.rejectionReason) && (
                 <div className={`mt-3 rounded-xl border p-3.5 text-xs ${selectedTask.status === 'approved' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-rose-200 bg-rose-50 text-rose-900'}`}>
                   <div className="font-bold">
                     {selectedTask.rejectionReason ? 'Rejection Reason' : 'Project Manager Review Comment'}
@@ -768,6 +827,34 @@ export function TasksPage({
                     className="rounded-xl bg-[#0f766e] px-4 py-2 text-xs font-bold uppercase tracking-wide text-white hover:bg-[#115e59] disabled:opacity-50"
                   >
                     {actionBusy ? 'Accepting…' : 'Accept Task'}
+                  </button>
+                </div>
+              )}
+
+              {/* Employee Return for Review Panel */}
+              {canReturn && (
+                <div className="mt-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                    <RotateCcw className="h-3.5 w-3.5" /> Return Task for Review
+                  </div>
+                  <p className="text-[11.5px] text-amber-900/90">
+                    Need clarification or want <strong>{assignerName}</strong> to review this task before marking it complete? Add your reason below.
+                  </p>
+                  <textarea
+                    rows={2}
+                    value={returnReason}
+                    onChange={(e) => setReturnReason(e.target.value)}
+                    placeholder="Reason / note for returning this task for review (required)..."
+                    className="field-input text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleReturnForReview(selectedTask.id, returnReason)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    {actionBusy ? 'Sending…' : 'Send Back for Review'}
                   </button>
                 </div>
               )}

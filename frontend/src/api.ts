@@ -367,6 +367,11 @@ export const api = {
       `/api/tasks/${encodeURIComponent(id)}/accept`,
       { method: 'POST' }
     ),
+  returnTaskForReview: (id: string, reason: string) =>
+    request<{ ok: boolean; duplicate: boolean; task: TaskItem; message: string }>(
+      `/api/tasks/${encodeURIComponent(id)}/return-for-review`,
+      { method: 'POST', body: JSON.stringify({ reason }) }
+    ),
   reviewTask: (id: string, decision: 'approve' | 'request_changes' | 'reject', comment?: string) =>
     request<{ ok: boolean; task: TaskItem }>(
       `/api/tasks/${encodeURIComponent(id)}/review`,

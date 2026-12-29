@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, type DepartmentWorkspaceResponse } from '../api';
-import { NotificationBell } from '../components/NotificationBell';
+import { NotificationBell, NotificationsPanel } from '../components/NotificationBell';
 import { RoleBadge } from '../components/RoleBadge';
 import { useAuth } from '../context/AuthContext';
 import { ALL_MODULES, PERMISSION_LEVELS, ROLE_META, type DepartmentMenuItem, type TaskStatus } from '../types';
@@ -233,7 +233,11 @@ export function DynamicDepartmentDashboard({
           return allowedSet.has(item.section) || allowedSet.has(item.key);
         };
         const visibleDeptItems = ws.department.menuItems.filter(
-          (item) => item.section !== 'profile' && canSeeDeptItem(item)
+          (item) =>
+            item.section !== 'profile' &&
+            item.section !== 'projects' &&
+            item.section !== 'revisions' &&
+            canSeeDeptItem(item)
         );
         const showProjectsGroup = canSee('projects_progress') || canSee('projects_new');
         const showHrGroup =
@@ -620,10 +624,12 @@ export function DynamicDepartmentDashboard({
 
       case 'notifications':
         return (
-          <div className="card-surface p-6 text-center text-xs text-[#738391]">
-            <Bell className="mx-auto mb-2 h-6 w-6 text-[#4e6c87]" />
-            {ws.stats.tasksOpen} open tasks and {ws.stats.revisionsCount} items in review inside {ws.department.name}.
-          </div>
+          <NotificationsPanel
+            onOpenTask={() => {
+              const tasksMenu = ws.department.menuItems.find((i) => i.section === 'tasks');
+              if (tasksMenu) setActiveKey(tasksMenu.key);
+            }}
+          />
         );
 
       case 'overview':

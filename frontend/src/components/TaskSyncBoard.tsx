@@ -6,6 +6,7 @@ import {
   Eye,
   Paperclip,
   RefreshCw,
+  RotateCcw,
   Send,
   Trash2,
   XCircle,
@@ -52,7 +53,10 @@ export function TaskSyncBoard({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const [commentTask, setCommentTask] = useState<{ task: TaskItem; decision: 'request_changes' | 'reject' } | null>(null);
+  const [commentTask, setCommentTask] = useState<{
+    task: TaskItem;
+    decision: 'request_changes' | 'reject' | 'return_for_review';
+  } | null>(null);
   const [reviewNote, setReviewNote] = useState('');
 
   const load = useCallback(async (manual = false) => {
@@ -188,20 +192,25 @@ export function TaskSyncBoard({
     setBusyId(commentTask.task.id);
     setFeedback(null);
     try {
-      await api.reviewTask(commentTask.task.id, commentTask.decision, reviewNote.trim());
-      setFeedback({
-        kind: 'ok',
-        text:
-          commentTask.decision === 'request_changes'
-            ? `Changes requested on "${commentTask.task.title}" — returned to employee's My Pending Tasks.`
-            : `"${commentTask.task.title}" rejected & employee notified.`,
-      });
+      if (commentTask.decision === 'return_for_review') {
+        const res = await api.returnTaskForReview(commentTask.task.id, reviewNote.trim());
+        setFeedback({ kind: 'ok', text: res.message });
+      } else {
+        await api.reviewTask(commentTask.task.id, commentTask.decision, reviewNote.trim());
+        setFeedback({
+          kind: 'ok',
+          text:
+            commentTask.decision === 'request_changes'
+              ? `Changes requested on "${commentTask.task.title}" — returned to employee's My Pending Tasks.`
+              : `"${commentTask.task.title}" rejected & employee notified.`,
+        });
+      }
       setCommentTask(null);
       setReviewNote('');
       broadcastTaskSync();
       await load();
     } catch (err) {
-      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Review failed.' });
+      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Action failed.' });
     } finally {
       setBusyId(null);
     }
@@ -335,6 +344,10 @@ export function TaskSyncBoard({
                 mode === 'employee' &&
                 ['new', 'assigned'].includes(t.status) &&
                 t.assigneeUid === user.uid;
+              const canReturn =
+                mode === 'employee' &&
+                ['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(t.status) &&
+                t.assigneeUid === user.uid;
               const canSubmit =
                 mode === 'employee' &&
                 ['new', 'assigned', 'accepted', 'in_progress', 'revision_required'].includes(t.status) &&
@@ -383,6 +396,11 @@ export function TaskSyncBoard({
                       )}
                     </div>
 
+                    {t.returnReason && t.status === 'under_review' && (
+                      <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                        <strong>Return Note:</strong> {t.returnReason}
+                      </div>
+                    )}
                     {t.reviewComment && (t.status === 'revision_required' || t.status === 'approved') && (
                       <div className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] ${t.status === 'revision_required' ? 'bg-rose-50 text-rose-800 border border-rose-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'}`}>
                         <strong>{t.status === 'revision_required' ? 'Revision Comment:' : 'PM Note:'}</strong> {t.reviewComment}
@@ -413,6 +431,20 @@ export function TaskSyncBoard({
                       >
                         <CheckCircle2 className="h-3 w-3" />
                         {busyId === t.id ? 'Accepting…' : 'Accept Task'}
+                      </button>
+                    )}
+
+                    {canReturn && (
+                      <button
+                        type="button"
+                        disabled={busyId === t.id}
+                        onClick={() => {
+                          setCommentTask({ task: t, decision: 'return_for_review' });
+                          setReviewNote('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3 w-3" /> Return for Review
                       </button>
                     )}
 
@@ -485,7 +517,12 @@ export function TaskSyncBoard({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4" onClick={() => setCommentTask(null)}>
           <form onSubmit={handleConfirmCommentedReview} className="card-surface w-full max-w-md space-y-3 p-5" onClick={(e) => e.stopPropagation()}>
             <h4 className="text-sm font-bold text-[#16232e]">
-              {commentTask.decision === 'request_changes' ? 'Request Changes' : 'Reject Task'} — {commentTask.task.title}
+              {commentTask.decision === 'return_for_review'
+                ? 'Return for Review'
+                : commentTask.decision === 'request_changes'
+                  ? 'Request Changes'
+                  : 'Reject Task'}{' '}
+              — {commentTask.task.title}
             </h4>
             <textarea
               rows={3}
@@ -493,9 +530,11 @@ export function TaskSyncBoard({
               value={reviewNote}
               onChange={(e) => setReviewNote(e.target.value)}
               placeholder={
-                commentTask.decision === 'request_changes'
-                  ? 'Describe the required revisions for the employee...'
-                  : 'Enter rejection reason...'
+                commentTask.decision === 'return_for_review'
+                  ? 'Enter reason or note for returning this task for review...'
+                  : commentTask.decision === 'request_changes'
+                    ? 'Describe the required revisions for the employee...'
+                    : 'Enter rejection reason...'
               }
               className="field-input text-xs"
             />
@@ -504,9 +543,19 @@ export function TaskSyncBoard({
               <button
                 type="submit"
                 disabled={busyId === commentTask.task.id}
-                className={commentTask.decision === 'request_changes' ? 'btn-primary' : 'btn-danger'}
+                className={
+                  commentTask.decision === 'reject'
+                    ? 'btn-danger'
+                    : commentTask.decision === 'return_for_review'
+                      ? 'rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50'
+                      : 'btn-primary'
+                }
               >
-                {commentTask.decision === 'request_changes' ? 'Send Revision Request' : 'Confirm Rejection'}
+                {commentTask.decision === 'return_for_review'
+                  ? 'Send Back for Review'
+                  : commentTask.decision === 'request_changes'
+                    ? 'Send Revision Request'
+                    : 'Confirm Rejection'}
               </button>
             </div>
           </form>

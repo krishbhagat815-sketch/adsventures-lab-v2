@@ -1677,6 +1677,115 @@ app.post('/api/tasks/:id/accept', async (req, res) => {
   });
 });
 
+// Assignee returns an assigned task back for review with a reason/note -> 'under_review' + notifies assigner (& PMs for non-HR)!
+app.post('/api/tasks/:id/return-for-review', async (req, res) => {
+  const actor = req.user!;
+  const taskId = String(req.params.id);
+  const task = await store.getTask(taskId);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  if (task.assigneeUid !== actor.uid) {
+    res.status(403).json({ error: 'Only the assigned employee can return this task for review.' });
+    return;
+  }
+
+  const schema = z.object({
+    reason: z.string().trim().min(2, 'Please enter a reason or note for review (at least 2 characters).').max(600).optional(),
+    comment: z.string().trim().min(2, 'Please enter a reason or note for review (at least 2 characters).').max(600).optional(),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please enter a valid reason for review.' });
+    return;
+  }
+  const reason = (parsed.data.reason || parsed.data.comment || '').trim();
+  if (reason.length < 2) {
+    res.status(400).json({ error: 'Please enter a reason or note before returning this task for review.' });
+    return;
+  }
+
+  if (task.status === 'under_review') {
+    res.json({
+      ok: true,
+      duplicate: true,
+      task,
+      message: 'This task is already returned for review.',
+    });
+    return;
+  }
+  if (['approved', 'completed', 'rejected'].includes(task.status)) {
+    res.status(400).json({ error: 'Approved, completed, or rejected tasks cannot be returned for review.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const nextSubmission = (task.submissionCount || 0) + 1;
+  task.status = 'under_review';
+  task.returnReason = reason;
+  task.reviewComment = reason;
+  task.submissionCount = nextSubmission;
+  task.updatedAt = now;
+  appendTaskHistory(task, actor, 'Returned Task for Review', 'under_review', reason);
+  await store.saveTask(task);
+
+  const assigner = await store.getUser(task.assignedByUid);
+  const assignerName = task.assignedByName || assigner?.displayName || ROLE_META[task.assignedByRole].label;
+  const deptSlug = task.assigneeDepartmentSlug || resolveUserDepartmentSlug(actor);
+
+  const allUsers = await store.listUsers();
+  const recipientSet = new Map<string, UserProfile>();
+  if (assigner && assigner.active && assigner.uid !== actor.uid) {
+    recipientSet.set(assigner.uid, assigner);
+  }
+  if (task.department !== 'hr') {
+    for (const u of allUsers) {
+      if (u.active && (u.role === 'sr_pm' || u.role === 'jr_pm') && u.uid !== actor.uid) {
+        recipientSet.set(u.uid, u);
+      }
+    }
+  }
+
+  for (const recipient of recipientSet.values()) {
+    await createNotificationSafe({
+      recipientUid: recipient.uid,
+      type: 'task_returned_for_review',
+      title: 'Task Returned for Review',
+      message: `${actor.displayName} (${ROLE_META[actor.role].short}) returned "${task.title}" for review: ${reason}`,
+      taskId: task.id,
+      taskTitle: task.title,
+      departmentSlug: deptSlug,
+      assignedByUid: task.assignedByUid,
+      assignedByName: assignerName,
+      completedByUid: actor.uid,
+      completedByName: actor.displayName,
+      taskStatus: 'under_review',
+      dedupeKey: `task_returned:${task.id}:sub${nextSubmission}:${recipient.uid}`,
+    });
+  }
+
+  const notifiedNames = Array.from(recipientSet.values()).map((u) => u.displayName).join(', ') || assignerName;
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: task.assignedByUid,
+    message: `${actor.displayName} returned task "${task.title}" for review (notified ${notifiedNames}). Reason: ${reason}`,
+  });
+
+  res.json({
+    ok: true,
+    duplicate: false,
+    task,
+    message: 'Task returned for review. The assigner has been notified.',
+  });
+});
+
 // Employee MARK AS COMPLETE -> Completed - Pending Review + auto-notify EXACT assigning Project Manager!
 app.post('/api/tasks/:id/complete', async (req, res) => {
   const actor = req.user!;
@@ -1825,6 +1934,7 @@ app.post('/api/tasks/:id/review', async (req, res) => {
   task.reviewedByUid = actor.uid;
   task.reviewedByName = actor.displayName;
   task.reviewedAt = now;
+  task.returnReason = null;
   task.updatedAt = now;
 
   let notifType: NotificationType = 'task_approved';

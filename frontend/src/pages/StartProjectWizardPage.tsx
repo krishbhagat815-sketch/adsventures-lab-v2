@@ -1,5 +1,5 @@
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { AlertCircle, Check, CheckCircle2, Plus, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import type { PageKey } from '../components/Layout';
 import { useAuth } from '../context/AuthContext';
@@ -12,68 +12,322 @@ const STEPS = [
   { num: 4, label: 'First task' },
 ];
 
+type CycleStatus = 'Planning' | 'In Production' | 'Ready to Upload' | 'Live / Active' | 'Completed';
+
+interface CustomContentType {
+  id: string;
+  label: string;
+  count: number;
+}
+
+function monthLabel(ym: string): string {
+  if (!/^\d{4}-\d{2}$/.test(ym)) return ym;
+  const [y, m] = ym.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+}
+
+function toIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function suggestedWindowsForMonth(ym: string) {
+  const [y, m] = ym.split('-').map(Number);
+  const uploadStart = new Date(y, m - 1, 1);
+  const uploadEnd = new Date(y, m, 0);
+  const projectEnd = new Date(y, m - 1, 0); // last day of previous month
+  const projectStart = new Date(projectEnd);
+  projectStart.setDate(projectEnd.getDate() - 14);
+  return {
+    projectStart: toIsoDate(projectStart),
+    projectEnd: toIsoDate(projectEnd),
+    uploadStart: toIsoDate(uploadStart),
+    uploadEnd: toIsoDate(uploadEnd),
+  };
+}
+
+function defaultNextMonth(): string {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
 export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
-  const { users } = useAuth();
+  const { user, users } = useAuth();
   const [step, setStep] = useState(1);
   const [clients, setClients] = useState<ClientRecord[]>([]);
+  const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [selectedClient, setSelectedClient] = useState('');
-  const [title, setTitle] = useState('');
-  const [contentType, setContentType] = useState<WorkflowItem['contentType']>('Reel');
-  const [platform, setPlatform] = useState<WorkflowItem['platform']>('Instagram');
-  const [dueDate, setDueDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 14);
-    return d.toISOString().slice(0, 10);
-  });
-  const [strategyNotes, setStrategyNotes] = useState('');
+
+  // Step 2: Project Cycle Details
+  const initialMonth = useMemo(() => defaultNextMonth(), []);
+  const initialWin = useMemo(() => suggestedWindowsForMonth(initialMonth), [initialMonth]);
+  const [month, setMonth] = useState(initialMonth);
+  const [cycleName, setCycleName] = useState(() => monthLabel(initialMonth));
+  const [projectStart, setProjectStart] = useState(initialWin.projectStart);
+  const [projectEnd, setProjectEnd] = useState(initialWin.projectEnd);
+  const [uploadStart, setUploadStart] = useState(initialWin.uploadStart);
+  const [uploadEnd, setUploadEnd] = useState(initialWin.uploadEnd);
+  const [plannedReels, setPlannedReels] = useState(8);
+  const [plannedPosts, setPlannedPosts] = useState(4);
+  const [customTypes, setCustomTypes] = useState<CustomContentType[]>([]);
+  const [responsibleManagerUid, setResponsibleManagerUid] = useState('');
+  const [cycleStatus, setCycleStatus] = useState<CycleStatus>('Planning');
+  const [selectedDepartment, setSelectedDepartment] = useState('');
+
+  // Optional format/platform used for the underlying workflow record
+  const [contentType] = useState<WorkflowItem['contentType']>('Reel');
+  const [platform] = useState<WorkflowItem['platform']>('Instagram');
+
+  // Step 4: First task
   const [createdWf, setCreatedWf] = useState<WorkflowItem | null>(null);
   const [taskTitle, setTaskTitle] = useState('Floor Plan & Hook Script');
   const [assigneeUid, setAssigneeUid] = useState('u_jr_dmm');
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  const managerOptions = useMemo(
+    () => users.filter((u) => u.active && u.role !== 'client' && u.role !== 'hr_manager'),
+    [users]
+  );
+
+  useEffect(() => {
+    if (!responsibleManagerUid && managerOptions.length > 0) {
+      const preferred =
+        (user && managerOptions.find((u) => u.uid === user.uid)) ||
+        managerOptions.find((u) => u.role === 'sr_pm') ||
+        managerOptions[0];
+      setResponsibleManagerUid(preferred.uid);
+    }
+  }, [managerOptions, responsibleManagerUid, user]);
 
   useEffect(() => {
     api
       .clients()
       .then((r) => setClients(r.clients.filter((c) => c.status === 'Active')))
       .catch(() => {});
-  }, []);
+    if (user?.role !== 'hr_manager') {
+      api
+        .workflows()
+        .then((r) => setWorkflows(r.workflows))
+        .catch(() => {});
+    }
+  }, [user?.role]);
+
+  const selectedClientRecord = useMemo(
+    () => clients.find((c) => c.name === selectedClient) || null,
+    [clients, selectedClient]
+  );
+
+  const existingCycles = useMemo(() => {
+    if (!selectedClient) return [];
+    return workflows.filter(
+      (w) => w.clientName.trim().toLowerCase() === selectedClient.trim().toLowerCase()
+    );
+  }, [workflows, selectedClient]);
+
+  const cycleMetaForCard = (wf: WorkflowItem) => {
+    const notes = wf.strategyNotes || '';
+    const statusMatch = notes.match(/Status:\s*([^|]+)/i);
+    const projMatch = notes.match(/Project Window:\s*([^|]+)/i);
+    const uploadMatch = notes.match(/Upload Window:\s*([^|]+)/i);
+    const totalMatch = notes.match(/Total:\s*(\d+)/i);
+    const rawStage = wf.stage.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    const badgeLabel =
+      statusMatch?.[1]?.trim() ||
+      (wf.stage === 'strategy'
+        ? 'Floor Plan Pending'
+        : wf.stage === 'reported'
+          ? 'Completed'
+          : wf.stage === 'client_review'
+            ? 'Client Review'
+            : rawStage);
+    const badgeCls =
+      /pending|review/i.test(badgeLabel)
+        ? 'bg-[#fdf4d8] text-[#8a6108]'
+        : /completed|published|live/i.test(badgeLabel)
+          ? 'bg-[#e4f3ea] text-[#157547]'
+          : 'bg-[#edf2f6] text-[#455c70]';
+    const parts: string[] = [];
+    if (projMatch) parts.push(`production ${projMatch[1].trim()}`);
+    if (uploadMatch) parts.push(`upload ${uploadMatch[1].trim()}`);
+    if (totalMatch) parts.push(`${totalMatch[1]} planned`);
+    if (parts.length === 0) {
+      parts.push(`${wf.contentType} · ${wf.platform}`);
+      if (wf.dueDate) parts.push(`Due ${wf.dueDate}`);
+    }
+    const cleanTitle = wf.title.includes('—')
+      ? wf.title.split('—').slice(1).join('—').trim()
+      : wf.title;
+    return { badgeLabel, badgeCls, summary: parts.join(' · '), cleanTitle };
+  };
+
+  const totalPlannedContent = useMemo(() => {
+    const customSum = customTypes.reduce((sum, c) => sum + Math.max(0, Number(c.count) || 0), 0);
+    return Math.max(0, Number(plannedReels) || 0) + Math.max(0, Number(plannedPosts) || 0) + customSum;
+  }, [plannedReels, plannedPosts, customTypes]);
+
+  const handleMonthChange = (nextYm: string) => {
+    setMonth(nextYm);
+    if (!nextYm) return;
+    setCycleName(monthLabel(nextYm));
+    const win = suggestedWindowsForMonth(nextYm);
+    setProjectStart(win.projectStart);
+    setProjectEnd(win.projectEnd);
+    setUploadStart(win.uploadStart);
+    setUploadEnd(win.uploadEnd);
+  };
+
+  const addCustomType = () => {
+    setCustomTypes((prev) => [
+      ...prev,
+      { id: `ct_${Date.now()}_${prev.length}`, label: '', count: 2 },
+    ]);
+  };
+
+  const updateCustomType = (id: string, patch: Partial<CustomContentType>) => {
+    setCustomTypes((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  };
+
+  const removeCustomType = (id: string) => {
+    setCustomTypes((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const responsibleManager = managerOptions.find((u) => u.uid === responsibleManagerUid) || null;
+
+  const canAdvanceStep2 =
+    Boolean(cycleName.trim()) &&
+    Boolean(month) &&
+    Boolean(projectStart) &&
+    Boolean(projectEnd) &&
+    Boolean(uploadStart) &&
+    Boolean(uploadEnd);
+
+  const handleGoReview = () => {
+    setError('');
+    if (!canAdvanceStep2) {
+      setError('Please fill all required cycle fields and dates.');
+      return;
+    }
+    if (projectEnd < projectStart) {
+      setError('Project end date cannot be before project start date.');
+      return;
+    }
+    if (uploadEnd < uploadStart) {
+      setError('Upload end date cannot be before upload start date.');
+      return;
+    }
+    setStep(3);
+  };
 
   const handleCreateCycle = async () => {
     setError('');
+    setBusy(true);
     try {
+      const extras = customTypes
+        .filter((c) => c.label.trim())
+        .map((c) => `${c.label.trim()}: ${Math.max(0, Number(c.count) || 0)}`);
+      const summaryNotes = [
+        `Month: ${monthLabel(month)}`,
+        `Status: ${cycleStatus}`,
+        `Project Window: ${projectStart} → ${projectEnd}`,
+        `Upload Window: ${uploadStart} → ${uploadEnd}`,
+        `Planned: ${plannedReels} Reels, ${plannedPosts} Posts${extras.length ? `, ${extras.join(', ')}` : ''} (Total: ${totalPlannedContent})`,
+        responsibleManager ? `Responsible Manager: ${responsibleManager.displayName} (${ROLE_META[responsibleManager.role].short})` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
       const res = await api.createWorkflow({
-        title: title.trim() || `${selectedClient} Monthly Cycle`,
+        title: `${selectedClient} — ${cycleName.trim() || monthLabel(month)}`,
         clientName: selectedClient,
         contentType,
         platform,
-        strategyNotes: strategyNotes.trim(),
-        dueDate,
+        strategyNotes: summaryNotes,
+        dueDate: uploadEnd || projectEnd,
       });
       setCreatedWf(res.workflow);
       setStep(4);
       setSuccess(`Project cycle "${res.workflow.title}" created.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create project cycle.');
+    } finally {
+      setBusy(false);
     }
   };
+
+  const deptOf = (u: { role: string; departmentSlug?: string; department: string }) => {
+    if (u.departmentSlug) return u.departmentSlug;
+    if (u.role === 'sr_dmm' || u.role === 'jr_dmm') return 'social_media_marketing';
+    if (u.role === 'sr_gd' || u.role === 'jr_gd') return 'graphic_design';
+    if (u.role === 'sr_ve' || u.role === 'jr_ve') return 'video_editing';
+    if (u.role === 'sr_vg' || u.role === 'jr_vg') return 'videography';
+    if (u.role === 'sr_pm' || u.role === 'jr_pm') return 'project_management';
+    if (u.role === 'hr_manager') return 'hr';
+    return u.department;
+  };
+  const deptLabel = (slug: string) =>
+    slug.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+  const assignableTaskTargets = useMemo(() => {
+    if (!user) return [];
+    const myDept = deptOf(user);
+    return users.filter((u) => {
+      if (!u.active || u.role === 'client') return false;
+      if (user.role === 'admin') return true;
+      if (u.role === 'hr_manager' || u.department === 'hr') return false;
+      if (u.role === 'jr_pm' && user.role !== 'sr_pm') return false;
+      if (user.role === 'sr_pm') return true;
+      return deptOf(u) === myDept;
+    });
+  }, [users, user]);
+
+  const departmentOptions = useMemo(() => {
+    const slugs = new Set<string>();
+    assignableTaskTargets.forEach((u) => slugs.add(deptOf(u)));
+    return Array.from(slugs).sort();
+  }, [assignableTaskTargets]);
+
+  useEffect(() => {
+    if (departmentOptions.length > 0 && (!selectedDepartment || !departmentOptions.includes(selectedDepartment))) {
+      setSelectedDepartment(departmentOptions[0]);
+    }
+  }, [departmentOptions, selectedDepartment]);
+
+  const filteredAssignees = useMemo(() => {
+    if (!selectedDepartment) return assignableTaskTargets;
+    return assignableTaskTargets.filter((u) => deptOf(u) === selectedDepartment);
+  }, [assignableTaskTargets, selectedDepartment]);
+
+  useEffect(() => {
+    if (filteredAssignees.length > 0 && !filteredAssignees.some((u) => u.uid === assigneeUid)) {
+      setAssigneeUid(filteredAssignees[0].uid);
+    }
+  }, [filteredAssignees, assigneeUid]);
 
   const handleCreateFirstTask = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setBusy(true);
     try {
       await api.createTask({
         title: taskTitle.trim(),
-        description: `Initial task for ${selectedClient} (${createdWf?.title || title})`,
+        description: `Initial task for ${selectedClient} (${cycleName.trim() || monthLabel(month)})`,
         assigneeUid,
         priority: 'high',
-        dueDate,
+        dueDate: projectEnd || uploadEnd,
         workflowId: createdWf?.id || null,
       });
       setSuccess('First task assigned! Opening Project Progress…');
       setTimeout(() => onNavigate('workflow'), 800);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Task assignment blocked.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -86,7 +340,7 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
         </p>
       </div>
 
-      {/* 4 Step Pills matching screenshot */}
+      {/* 4 Step Pills */}
       <div className="flex flex-wrap items-center gap-2">
         {STEPS.map((s) => {
           const active = step === s.num;
@@ -105,11 +359,11 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
               }`}
             >
               <span
-                className={`flex h-4.5 w-4.5 h-[18px] w-[18px] items-center justify-center rounded-full text-[10px] font-bold ${
+                className={`flex h-[18px] w-[18px] items-center justify-center rounded-full text-[10px] font-bold ${
                   active ? 'bg-[#334e66] text-white' : done ? 'bg-[#177045] text-white' : 'bg-[#e3e9ee] text-[#6d7f8e]'
                 }`}
               >
-                {s.num}
+                {done ? <Check className="h-3 w-3" /> : s.num}
               </span>
               {s.label}
             </button>
@@ -150,13 +404,61 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
                 ))}
               </select>
             </div>
-            <p className="text-[11.5px] text-[#738391]">
-              New client?{' '}
-              <button type="button" onClick={() => onNavigate('clients')} className="font-semibold text-[#334e66] underline">
-                Add a client
-              </button>{' '}
-              — it opens the usual client form; then return here to start the cycle.
-            </p>
+            {/* Client Summary & Existing Project Cycles Card */}
+            {selectedClientRecord && (
+              <div className="mt-2 rounded-xl border border-[#e3e9ee] bg-[#f8fafc] p-4 space-y-2.5">
+                <div>
+                  <div className="text-[13.5px] font-bold text-[#16232e]">
+                    {selectedClientRecord.name}
+                    {selectedClientRecord.city ? ` · ${selectedClientRecord.city}` : ''}
+                  </div>
+                  <div className="mt-0.5 text-[11.5px] text-[#5e707f]">
+                    {[
+                      selectedClientRecord.industry ? `Industry: ${selectedClientRecord.industry}` : '',
+                      selectedClientRecord.pointOfContact ? `Contact: ${selectedClientRecord.pointOfContact}` : '',
+                      selectedClientRecord.phone ? selectedClientRecord.phone : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || 'Active client'}
+                  </div>
+                </div>
+
+                <div className="border-t border-[#e8edf1] pt-2.5 space-y-2">
+                  <div className="text-[11.5px] font-medium text-[#5e707f]">
+                    Existing project cycles ({existingCycles.length}) — they stay as they are; the new cycle may overlap them:
+                  </div>
+                  {existingCycles.length === 0 ? (
+                    <div className="text-[11.5px] italic text-[#8ea3b5]">
+                      No existing cycles yet for {selectedClientRecord.name}.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {existingCycles.slice(0, 6).map((wf) => {
+                        const meta = cycleMetaForCard(wf);
+                        return (
+                          <div
+                            key={wf.id}
+                            className="flex flex-wrap items-center gap-2 text-[12px] text-[#455c70]"
+                          >
+                            <span className={`inline-flex shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${meta.badgeCls}`}>
+                              {meta.badgeLabel}
+                            </span>
+                            <strong className="text-[#16232e]">{meta.cleanTitle}</strong>
+                            <span className="text-[11.5px] text-[#6d7f8e]">{meta.summary}</span>
+                          </div>
+                        );
+                      })}
+                      {existingCycles.length > 6 && (
+                        <div className="text-[11px] font-medium text-[#738391]">
+                          + {existingCycles.length - 6} more cycle(s)
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="pt-2">
               <button
                 type="button"
@@ -172,46 +474,239 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
 
         {step === 2 && (
           <div className="space-y-4">
-            <h3 className="text-[14.5px] font-bold text-[#16232e]">2. Cycle details</h3>
-            <div className="grid gap-3 md:grid-cols-2">
-              <div className="md:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Cycle / Deliverable Title</label>
+            <div>
+              <h3 className="text-[15.5px] font-bold text-[#16232e]">
+                2. Project cycle details — {selectedClient}
+              </h3>
+              <p className="mt-1 text-[11.5px] text-[#738391]">
+                Production (project) dates and upload dates are separate and fully editable; nothing is fixed to a number of days. Planned reels and posts start from the client&apos;s monthly plan.
+              </p>
+            </div>
+
+            {/* Row 1: Cycle name & Month */}
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                  Cycle name <span className="text-rose-500">*</span>
+                </label>
                 <input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder={`e.g., ${selectedClient} — Q1 Launch Reels`}
+                  required
+                  value={cycleName}
+                  onChange={(e) => setCycleName(e.target.value)}
+                  placeholder="e.g., January 2027"
                   className="field-input"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Content Type</label>
-                <select value={contentType} onChange={(e) => setContentType(e.target.value as WorkflowItem['contentType'])} className="field-input">
-                  <option value="Reel">Reel</option>
-                  <option value="Poster">Poster</option>
-                  <option value="Carousel">Carousel</option>
-                  <option value="Promo Video">Promo Video</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Platform</label>
-                <select value={platform} onChange={(e) => setPlatform(e.target.value as WorkflowItem['platform'])} className="field-input">
-                  <option value="Instagram">Instagram</option>
-                  <option value="Facebook">Facebook</option>
-                  <option value="YouTube">YouTube</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Target Due Date</label>
-                <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="field-input" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Strategy Notes</label>
-                <input value={strategyNotes} onChange={(e) => setStrategyNotes(e.target.value)} placeholder="Monthly deliverables / hooks" className="field-input" />
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                  Month <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="month"
+                  required
+                  value={month}
+                  onChange={(e) => handleMonthChange(e.target.value)}
+                  className="field-input"
+                />
               </div>
             </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setStep(1)} className="btn-secondary">← Back</button>
-              <button type="button" onClick={() => setStep(3)} className="btn-primary">Review &amp; create →</button>
+
+            <p className="text-[11px] text-[#738391]">
+              Production and upload windows are separate and cycles may overlap. The suggested dates are only a starting point — every date is editable.
+            </p>
+
+            {/* Row 2: Project start & end dates */}
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                  Project start date <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={projectStart}
+                  onChange={(e) => setProjectStart(e.target.value)}
+                  className="field-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                  Project end date <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={projectEnd}
+                  onChange={(e) => setProjectEnd(e.target.value)}
+                  className="field-input"
+                />
+              </div>
+            </div>
+
+            {/* Row 3: Upload start & end dates */}
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                  Upload start date <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={uploadStart}
+                  onChange={(e) => setUploadStart(e.target.value)}
+                  className="field-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                  Upload end date <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={uploadEnd}
+                  onChange={(e) => setUploadEnd(e.target.value)}
+                  className="field-input"
+                />
+              </div>
+            </div>
+
+            {/* Row 4: Planned reels & posts */}
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                  Planned reels
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={plannedReels}
+                  onChange={(e) => setPlannedReels(Math.max(0, Number(e.target.value) || 0))}
+                  className="field-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                  Planned posts
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={plannedPosts}
+                  onChange={(e) => setPlannedPosts(Math.max(0, Number(e.target.value) || 0))}
+                  className="field-input"
+                />
+              </div>
+            </div>
+
+            {/* Custom content type rows */}
+            {customTypes.length > 0 && (
+              <div className="space-y-2.5">
+                {customTypes.map((ct) => (
+                  <div key={ct.id} className="grid items-end gap-3 sm:grid-cols-12">
+                    <div className="sm:col-span-7">
+                      <label className="mb-1 block text-[11px] font-semibold text-[#556776]">
+                        Content type name
+                      </label>
+                      <input
+                        value={ct.label}
+                        onChange={(e) => updateCustomType(ct.id, { label: e.target.value })}
+                        placeholder="e.g., Carousels, Stories, YouTube Shorts"
+                        className="field-input"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label className="mb-1 block text-[11px] font-semibold text-[#556776]">
+                        Planned count
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={ct.count}
+                        onChange={(e) => updateCustomType(ct.id, { count: Math.max(0, Number(e.target.value) || 0) })}
+                        className="field-input"
+                      />
+                    </div>
+                    <div className="sm:col-span-1">
+                      <button
+                        type="button"
+                        aria-label="Remove content type"
+                        onClick={() => removeCustomType(ct.id)}
+                        className="flex h-[38px] w-full items-center justify-center rounded-xl border border-[#e3e9ee] bg-white text-[#738391] transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-2 pt-0.5">
+              <button
+                type="button"
+                onClick={addCustomType}
+                className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#2f4b63] hover:text-[#16232e]"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add another content type
+              </button>
+              <div className="text-[11.5px] font-medium text-[#5e707f]">
+                Total planned content: <strong className="text-[#16232e]">{totalPlannedContent}</strong>
+              </div>
+            </div>
+
+            {/* Row 5: Responsible manager & Status */}
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                  Responsible manager
+                </label>
+                <select
+                  value={responsibleManagerUid}
+                  onChange={(e) => setResponsibleManagerUid(e.target.value)}
+                  className="field-input"
+                >
+                  {managerOptions.map((u) => (
+                    <option key={u.uid} value={u.uid}>
+                      {u.displayName} ({ROLE_META[u.role].short})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                  Status
+                </label>
+                <select
+                  value={cycleStatus}
+                  onChange={(e) => setCycleStatus(e.target.value as CycleStatus)}
+                  className="field-input"
+                >
+                  <option value="Planning">Planning</option>
+                  <option value="In Production">In Production</option>
+                  <option value="Ready to Upload">Ready to Upload</option>
+                  <option value="Live / Active">Live / Active</option>
+                  <option value="Completed">Completed</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="inline-flex items-center gap-1 rounded-xl px-4 py-2 text-[12.5px] font-semibold text-[#4c5e6d] transition hover:bg-[#f1f5f9] hover:text-[#16232e]"
+              >
+                ← Back
+              </button>
+              <button
+                type="button"
+                disabled={!canAdvanceStep2}
+                onClick={handleGoReview}
+                className="btn-primary px-5 py-2 text-[12.5px] disabled:opacity-50"
+              >
+                Review →
+              </button>
             </div>
           </div>
         )}
@@ -219,16 +714,33 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
         {step === 3 && (
           <div className="space-y-4">
             <h3 className="text-[14.5px] font-bold text-[#16232e]">3. Review &amp; create</h3>
-            <div className="rounded-xl border border-[#e8edf1] bg-[#fafbfc] p-4 text-[12.5px] space-y-1.5">
+            <div className="grid gap-3 rounded-xl border border-[#e8edf1] bg-[#fafbfc] p-4 text-[12.5px] sm:grid-cols-2">
               <div><strong className="text-[#556776]">Client:</strong> {selectedClient}</div>
-              <div><strong className="text-[#556776]">Title:</strong> {title || `${selectedClient} Monthly Cycle`}</div>
-              <div><strong className="text-[#556776]">Format:</strong> {contentType} · {platform}</div>
-              <div><strong className="text-[#556776]">Target Due:</strong> {dueDate}</div>
-              {strategyNotes && <div><strong className="text-[#556776]">Notes:</strong> {strategyNotes}</div>}
+              <div><strong className="text-[#556776]">Cycle Name:</strong> {cycleName}</div>
+              <div><strong className="text-[#556776]">Month:</strong> {monthLabel(month)}</div>
+              <div><strong className="text-[#556776]">Status:</strong> {cycleStatus}</div>
+              <div><strong className="text-[#556776]">Project Dates:</strong> {projectStart} → {projectEnd}</div>
+              <div><strong className="text-[#556776]">Upload Dates:</strong> {uploadStart} → {uploadEnd}</div>
+              <div className="sm:col-span-2">
+                <strong className="text-[#556776]">Planned Content:</strong> {plannedReels} Reels · {plannedPosts} Posts
+                {customTypes
+                  .filter((c) => c.label.trim())
+                  .map((c) => ` · ${c.count} ${c.label.trim()}`)
+                  .join('')}
+                {' '}<span className="font-bold text-[#16232e]">(Total: {totalPlannedContent})</span>
+              </div>
+              <div className="sm:col-span-2">
+                <strong className="text-[#556776]">Responsible Manager:</strong>{' '}
+                {responsibleManager
+                  ? `${responsibleManager.displayName} (${ROLE_META[responsibleManager.role].short})`
+                  : '—'}
+              </div>
             </div>
             <div className="flex gap-2">
               <button type="button" onClick={() => setStep(2)} className="btn-secondary">← Edit details</button>
-              <button type="button" onClick={handleCreateCycle} className="btn-success">Create Project Cycle</button>
+              <button type="button" disabled={busy} onClick={handleCreateCycle} className="btn-success disabled:opacity-50">
+                {busy ? 'Creating…' : 'Create Project Cycle'}
+              </button>
             </div>
           </div>
         )}
@@ -236,15 +748,23 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
         {step === 4 && (
           <form onSubmit={handleCreateFirstTask} className="space-y-4">
             <h3 className="text-[14.5px] font-bold text-[#16232e]">4. Assign the first task</h3>
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid gap-3 md:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Task Title</label>
                 <input required value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} className="field-input" />
               </div>
               <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Department</label>
+                <select value={selectedDepartment} onChange={(e) => setSelectedDepartment(e.target.value)} className="field-input">
+                  {departmentOptions.map((slug) => (
+                    <option key={slug} value={slug}>{deptLabel(slug)}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Assign To</label>
                 <select value={assigneeUid} onChange={(e) => setAssigneeUid(e.target.value)} className="field-input">
-                  {users.filter((u) => u.role !== 'client' && u.department !== 'hr').map((u) => (
+                  {filteredAssignees.map((u) => (
                     <option key={u.uid} value={u.uid}>{ROLE_META[u.role].short} — {u.displayName}</option>
                   ))}
                 </select>
@@ -252,7 +772,9 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
             </div>
             <div className="flex gap-2">
               <button type="button" onClick={() => onNavigate('workflow')} className="btn-secondary">Skip to Project Progress</button>
-              <button type="submit" className="btn-primary">Assign First Task</button>
+              <button type="submit" disabled={busy} className="btn-primary disabled:opacity-50">
+                {busy ? 'Assigning…' : 'Assign First Task'}
+              </button>
             </div>
           </form>
         )}

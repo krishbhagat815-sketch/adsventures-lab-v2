@@ -168,8 +168,6 @@ export function defaultMenuItemsForDepartment(slug: string): DepartmentMenuItem[
       return [
         { key: 'dashboard', label: 'Dashboard', section: 'overview' },
         { key: 'tasks', label: 'Department Tasks', section: 'tasks' },
-        { key: 'projects', label: 'Active Projects', section: 'projects' },
-        { key: 'revisions', label: 'Reviews & Approvals', section: 'revisions' },
         { key: 'progress', label: 'Production Progress', section: 'progress' },
         { key: 'notifications', label: 'Notifications', section: 'notifications' },
         { key: 'profile', label: 'My Profile', section: 'profile' },

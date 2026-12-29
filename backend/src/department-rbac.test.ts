@@ -1368,3 +1368,93 @@ test('Dynamic Dept 22: Assignee accepts task -> assigner receives deduped task_a
   const gdSync = (await req('/api/tasks/sync', { token: gdToken })).data;
   assert.ok(gdSync.employee.myPending.some((t: any) => t.id === taskId));
 });
+
+test('Dynamic Dept 23: Assignee returns task for review with reason -> assigner notified & sees it in pendingReviews', async () => {
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srDmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const jrDmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Sr. DMM assigns a task to Jr. DMM
+  const created = await req('/api/tasks', {
+    method: 'POST',
+    token: srDmmToken,
+    body: { title: 'Caption Copy Check', assigneeUid: 'u_jr_dmm', dueDate: '2026-12-31' },
+  });
+  assert.equal(created.status, 201);
+  const taskId = created.data.task.id as string;
+
+  // Assigner (not assignee) cannot return task for review (403)
+  assert.equal(
+    (await req(`/api/tasks/${taskId}/return-for-review`, {
+      method: 'POST',
+      token: srDmmToken,
+      body: { reason: 'Not allowed' },
+    })).status,
+    403
+  );
+
+  // Reason is required (400 when missing/too short)
+  assert.equal(
+    (await req(`/api/tasks/${taskId}/return-for-review`, {
+      method: 'POST',
+      token: jrDmmToken,
+      body: { reason: ' ' },
+    })).status,
+    400
+  );
+
+  // Assignee returns task for review with valid reason (200)
+  const ret1 = await req(`/api/tasks/${taskId}/return-for-review`, {
+    method: 'POST',
+    token: jrDmmToken,
+    body: { reason: 'Need client offer price confirmation before finalizing.' },
+  });
+  assert.equal(ret1.status, 200);
+  assert.equal(ret1.data.duplicate, false);
+  assert.equal(ret1.data.task.status, 'under_review');
+  assert.equal(ret1.data.task.returnReason, 'Need client offer price confirmation before finalizing.');
+
+  // Rapid double-click does NOT duplicate notification
+  const ret2 = await req(`/api/tasks/${taskId}/return-for-review`, {
+    method: 'POST',
+    token: jrDmmToken,
+    body: { reason: 'Need client offer price confirmation before finalizing.' },
+  });
+  assert.equal(ret2.status, 200);
+  assert.equal(ret2.data.duplicate, true);
+
+  // Original assigner (Sr. DMM) receives exactly 1 task_returned_for_review notification & Sr. PM is notified too
+  const dmmNotifs = (await req('/api/notifications', { token: srDmmToken })).data.notifications;
+  assert.equal(dmmNotifs.filter((n: any) => n.type === 'task_returned_for_review' && n.taskId === taskId).length, 1);
+
+  const pmNotifs = (await req('/api/notifications', { token: srPmToken })).data.notifications;
+  assert.equal(pmNotifs.filter((n: any) => n.type === 'task_returned_for_review' && n.taskId === taskId).length, 1);
+
+  // Sync buckets: moved out of assignee's myPending -> into submitted, and appears in assigner's & PM's pendingReviews
+  const jrSync = (await req('/api/tasks/sync', { token: jrDmmToken })).data;
+  const srDmmSync = (await req('/api/tasks/sync', { token: srDmmToken })).data;
+  const pmSync = (await req('/api/tasks/sync', { token: srPmToken })).data;
+  assert.equal(jrSync.employee.myPending.some((t: any) => t.id === taskId), false);
+  assert.ok(jrSync.employee.submitted.some((t: any) => t.id === taskId));
+  assert.ok(srDmmSync.manager.pendingReviews.some((t: any) => t.id === taskId));
+  assert.ok(pmSync.manager.pendingReviews.some((t: any) => t.id === taskId));
+
+  // Assigner requests changes -> returnReason cleared & task returns to assignee's myPending
+  const rev = await req(`/api/tasks/${taskId}/review`, {
+    method: 'POST',
+    token: srDmmToken,
+    body: { decision: 'request_changes', comment: 'Use ₹999 flat offer price and resend.' },
+  });
+  assert.equal(rev.status, 200);
+  assert.equal(rev.data.task.status, 'revision_required');
+  assert.equal(rev.data.task.returnReason, null);
+});

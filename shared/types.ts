@@ -230,6 +230,7 @@ export interface TaskItem {
   reviewedByName?: string | null;
   reviewedAt?: string | null;
   reviewComment?: string | null;
+  returnReason?: string | null;
   rejectionReason?: string | null;
   revisionCount?: number;
   submissionCount?: number;
@@ -242,6 +243,7 @@ export type NotificationType =
   | 'task_assigned'
   | 'task_accepted'
   | 'task_completed_pending_review'
+  | 'task_returned_for_review'
   | 'task_approved'
   | 'task_revision_required'
   | 'task_rejected'

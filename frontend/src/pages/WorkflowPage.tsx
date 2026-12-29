@@ -113,12 +113,8 @@ export function WorkflowPage() {
     const unsub = subscribeTaskSync(() => {
       void loadWorkflows(true);
     });
-    const poll = setInterval(() => {
-      void loadWorkflows(true);
-    }, 5000);
     return () => {
       unsub();
-      clearInterval(poll);
     };
   }, [loadWorkflows]);
 
@@ -514,7 +510,7 @@ export function WorkflowPage() {
                 {(() => {
                   const hasLeftContext = Boolean(wf.strategyNotes || wf.scriptText || wf.clientFeedback);
                   return (
-                <div className={hasLeftContext ? 'grid gap-4 p-5 lg:grid-cols-3' : 'flex justify-center p-5'}>
+                <div className={hasLeftContext ? 'grid gap-4 p-5 lg:grid-cols-3' : 'flex justify-end p-5'}>
                   {/* Left: Context */}
                   {hasLeftContext && (
                     <div className="space-y-3 lg:col-span-2">
