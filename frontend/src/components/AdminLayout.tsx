@@ -26,20 +26,20 @@ import { NotificationBell } from './NotificationBell';
 import { useAuth } from '../context/AuthContext';
 import type { AttendanceRecord } from '../types';
 
-export const ADMIN_NAV: { path: string; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { path: '/admin/dashboard', label: 'Dashboard', icon: Home },
-  { path: '/admin/departments', label: 'Departments', icon: Layers },
-  { path: '/admin/employees', label: 'Employees', icon: Users },
-  { path: '/admin/clients', label: 'Clients', icon: Building2 },
-  { path: '/admin/projects', label: 'Project Progress', icon: TrendingUp },
-  { path: '/admin/projects/new', label: 'Start New Project', icon: PlusCircle },
-  { path: '/admin/calendar', label: 'Calendar', icon: Calendar },
-  { path: '/admin/chat', label: 'Team Chat', icon: MessageSquare },
-  { path: '/admin/tasks', label: 'Tasks', icon: CheckSquare },
-  { path: '/admin/attendance', label: 'Attendance Sheet', icon: CalendarCheck },
-  { path: '/admin/reports', label: 'Employee Reports', icon: FileBarChart2 },
-  { path: '/admin/access', label: 'Access Control', icon: KeyRound },
-  { path: '/admin/settings', label: 'Settings', icon: Settings },
+export const ADMIN_NAV: { path: string; accessKey: string; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { path: '/admin/dashboard', accessKey: 'admin_dashboard', label: 'Dashboard', icon: Home },
+  { path: '/admin/departments', accessKey: 'admin_departments', label: 'Departments', icon: Layers },
+  { path: '/admin/employees', accessKey: 'admin_employees', label: 'Employees', icon: Users },
+  { path: '/admin/clients', accessKey: 'admin_clients', label: 'Clients', icon: Building2 },
+  { path: '/admin/projects', accessKey: 'admin_projects', label: 'Project Progress', icon: TrendingUp },
+  { path: '/admin/projects/new', accessKey: 'admin_projects_new', label: 'Start New Project', icon: PlusCircle },
+  { path: '/admin/calendar', accessKey: 'admin_calendar', label: 'Calendar', icon: Calendar },
+  { path: '/admin/chat', accessKey: 'admin_chat', label: 'Team Chat', icon: MessageSquare },
+  { path: '/admin/tasks', accessKey: 'admin_tasks', label: 'Tasks', icon: CheckSquare },
+  { path: '/admin/attendance', accessKey: 'admin_attendance', label: 'Attendance Sheet', icon: CalendarCheck },
+  { path: '/admin/reports', accessKey: 'admin_reports', label: 'Employee Reports', icon: FileBarChart2 },
+  { path: '/admin/access', accessKey: 'admin_access', label: 'Access Control', icon: KeyRound },
+  { path: '/admin/settings', accessKey: 'admin_settings', label: 'Settings', icon: Settings },
 ];
 
 export function AdminLayout({
@@ -75,7 +75,22 @@ export function AdminLayout({
 
   if (!adminUser) return null;
 
-  const activeItem = ADMIN_NAV.find((n) => n.path === pathname) || ADMIN_NAV[0];
+  const explicitAdminKeys =
+    adminUser.role !== 'admin' && Array.isArray(adminUser.allowedSidebarKeys)
+      ? adminUser.allowedSidebarKeys.filter((k) => k.startsWith('admin_'))
+      : null;
+  const canSeeAdminKey = (key: string) =>
+    adminUser.role === 'admin' ||
+    explicitAdminKeys === null ||
+    explicitAdminKeys.length === 0 ||
+    explicitAdminKeys.includes(key);
+  const visibleAdminNav = ADMIN_NAV.filter((n) => canSeeAdminKey(n.accessKey));
+  const showProjectsGroup = canSeeAdminKey('admin_projects') || canSeeAdminKey('admin_projects_new');
+  const projectsAfterPath = visibleAdminNav.some((n) => n.path === '/admin/clients')
+    ? '/admin/clients'
+    : visibleAdminNav.find((n) => !n.path.startsWith('/admin/projects'))?.path || null;
+
+  const activeItem = ADMIN_NAV.find((n) => n.path === pathname) || visibleAdminNav[0] || ADMIN_NAV[0];
 
   const sidebar = (
     <div style={{ background: 'var(--avl-sidebar-bg, #1b2936)' }} className="flex h-full flex-col text-[#d6e0e8] transition-all">
@@ -102,7 +117,7 @@ export function AdminLayout({
       </div>
 
       <nav className="flex-1 space-y-1 px-2.5 py-4" aria-label="Admin navigation">
-        {ADMIN_NAV.filter((n) => !n.path.startsWith('/admin/projects')).map((item) => {
+        {visibleAdminNav.filter((n) => !n.path.startsWith('/admin/projects')).map((item) => {
           const Icon = item.icon;
           const active = pathname === item.path;
           return (
@@ -123,7 +138,7 @@ export function AdminLayout({
                 <span>{item.label}</span>
               </button>
 
-              {item.path === '/admin/clients' && (
+              {item.path === projectsAfterPath && showProjectsGroup && (
                 <div className="pt-0.5">
                   <button
                     type="button"
@@ -143,36 +158,40 @@ export function AdminLayout({
 
                   {projectsOpen && (
                     <div className="ml-4 mt-0.5 space-y-0.5 border-l border-[#374b5d] pl-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onNavigate('/admin/projects');
-                          setMobileOpen(false);
-                        }}
-                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
-                          pathname === '/admin/projects'
-                            ? 'border border-[#566e83]/80 border-l-[3px] border-l-[#e07b39] bg-[#314658] text-white'
-                            : 'border border-transparent text-[#c2d0db] hover:bg-[#263848] hover:text-white'
-                        }`}
-                      >
-                        <TrendingUp className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
-                        <span>Project Progress</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onNavigate('/admin/projects/new');
-                          setMobileOpen(false);
-                        }}
-                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
-                          pathname === '/admin/projects/new'
-                            ? 'border border-[#566e83]/80 border-l-[3px] border-l-[#e07b39] bg-[#314658] text-white'
-                            : 'border border-transparent text-[#c2d0db] hover:bg-[#263848] hover:text-white'
-                        }`}
-                      >
-                        <PlusCircle className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
-                        <span>Start New Project</span>
-                      </button>
+                      {canSeeAdminKey('admin_projects') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onNavigate('/admin/projects');
+                            setMobileOpen(false);
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
+                            pathname === '/admin/projects'
+                              ? 'border border-[#566e83]/80 border-l-[3px] border-l-[#e07b39] bg-[#314658] text-white'
+                              : 'border border-transparent text-[#c2d0db] hover:bg-[#263848] hover:text-white'
+                          }`}
+                        >
+                          <TrendingUp className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
+                          <span>Project Progress</span>
+                        </button>
+                      )}
+                      {canSeeAdminKey('admin_projects_new') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onNavigate('/admin/projects/new');
+                            setMobileOpen(false);
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
+                            pathname === '/admin/projects/new'
+                              ? 'border border-[#566e83]/80 border-l-[3px] border-l-[#e07b39] bg-[#314658] text-white'
+                              : 'border border-transparent text-[#c2d0db] hover:bg-[#263848] hover:text-white'
+                          }`}
+                        >
+                          <PlusCircle className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
+                          <span>Start New Project</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

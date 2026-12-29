@@ -1261,6 +1261,9 @@ app.put('/api/permissions/:targetUid', async (req, res) => {
           .map((k) => k.trim())
           .filter(Boolean)
           .filter((k) => {
+            if (actor.role !== 'admin' && k.startsWith('admin_')) {
+              return false;
+            }
             if (target.role !== 'hr_manager' && actor.role !== 'admin') {
               return k !== 'hr_employees' && k !== 'hr_attendance_sheet';
             }

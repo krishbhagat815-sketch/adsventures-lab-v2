@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, CheckSquare, Save, ShieldAlert, Square } from 'lucide-react';
+import { AlertCircle, CheckCircle2, CheckSquare, Save, ShieldAlert, ShieldCheck, Square } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { RoleBadge } from '../components/RoleBadge';
@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import {
   ROLE_META,
   SIDEBAR_ACCESS_ITEMS,
+  type PortalType,
   type SidebarAccessItem,
   type UserProfile,
 } from '../types';
@@ -15,12 +16,13 @@ const GROUPS: SidebarAccessItem['group'][] = [
   'Projects & Workspace',
   'HR & Attendance',
   'Personal',
+  'Admin Portal Pages',
 ];
 
 function visibleItemsForTarget(target: UserProfile | undefined, actorRole: string): SidebarAccessItem[] {
   if (!target) return [];
   return SIDEBAR_ACCESS_ITEMS.filter((item) => {
-    if (item.hrOnly && target.role !== 'hr_manager' && actorRole !== 'admin') return false;
+    if (item.adminOnly && actorRole !== 'admin') return false;
     if (item.hrOnly && target.role !== 'hr_manager') return false;
     return true;
   });
@@ -31,6 +33,7 @@ export function AccessControlPage() {
   const [selectedUid, setSelectedUid] = useState('');
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [togglingPortal, setTogglingPortal] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -55,11 +58,13 @@ export function AccessControlPage() {
     if (chosen.uid !== selectedUid) {
       setSelectedUid(chosen.uid);
     }
-    const available = visibleItemsForTarget(chosen, user?.role || '').map((i) => i.key);
+    const allTargetItems = visibleItemsForTarget(chosen, user?.role || '');
+    const defaultUserKeys = allTargetItems.filter((i) => !i.adminOnly).map((i) => i.key);
+    const available = allTargetItems.map((i) => i.key);
     setSelectedKeys(
       Array.isArray(chosen.allowedSidebarKeys)
         ? chosen.allowedSidebarKeys.filter((k) => available.includes(k))
-        : available
+        : defaultUserKeys
     );
   }, [manageableTargets, selectedUid, user?.role]);
 
@@ -74,6 +79,35 @@ export function AccessControlPage() {
     setSelectedKeys((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
     );
+  };
+
+  const handleToggleAdminPortal = async (enable: boolean) => {
+    if (!target || user?.role !== 'admin') return;
+    setTogglingPortal(true);
+    setMessage('');
+    setError('');
+    try {
+      const currentPortals: PortalType[] = target.portalAccess?.length
+        ? target.portalAccess
+        : target.role === 'admin'
+          ? ['admin']
+          : ['user'];
+      const nextPortals: PortalType[] = enable
+        ? Array.from(new Set<PortalType>([...currentPortals, 'admin']))
+        : currentPortals.filter((p) => p !== 'admin');
+      const finalPortals: PortalType[] = nextPortals.length > 0 ? nextPortals : ['user'];
+      await api.admin.updatePortalAccess(target.uid, finalPortals, enable);
+      setMessage(
+        enable
+          ? `Admin Portal login ENABLED for ${target.displayName}. Remember to check the specific Admin pages below and click Save Sidebar Access.`
+          : `Admin Portal login DISABLED for ${target.displayName}.`
+      );
+      await refreshData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update Admin Portal access.');
+    } finally {
+      setTogglingPortal(false);
+    }
   };
 
   const handleSave = async () => {
@@ -144,7 +178,16 @@ export function AccessControlPage() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setSelectedKeys(availableItems.map((i) => i.key))}
+                  onClick={() =>
+                    setSelectedKeys((prev) =>
+                      Array.from(
+                        new Set([
+                          ...availableItems.filter((i) => !i.adminOnly).map((i) => i.key),
+                          ...prev.filter((k) => k.startsWith('admin_')),
+                        ])
+                      )
+                    )
+                  }
                   className="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
                 >
                   <CheckSquare className="h-3.5 w-3.5" /> Select All
@@ -159,20 +202,108 @@ export function AccessControlPage() {
               </div>
             </div>
 
+            {/* Admin Portal Delegation Switch (Strictly visible to Admin) */}
+            {user.role === 'admin' && target && (() => {
+              const hasAdminAccess = Boolean(
+                target.role === 'admin' ||
+                  (target.portalAccess?.includes('admin') && target.isAdminAuthorized)
+              );
+              const selectedAdminCount = selectedKeys.filter((k) => k.startsWith('admin_')).length;
+              return (
+                <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${hasAdminAccess ? 'border-[#d2e3fc] bg-[#f4f8ff]' : 'border-slate-200 bg-[#fafbfc]'}`}>
+                  <div className="flex items-start gap-3">
+                    <div className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${hasAdminAccess ? 'bg-[#1b2936] text-[#f3a878]' : 'bg-slate-200 text-slate-500'}`}>
+                      <ShieldCheck className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[13px] font-bold text-[#16232e]">Admin Portal Login Access</span>
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${hasAdminAccess ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
+                          {hasAdminAccess ? 'ENABLED' : 'USER PORTAL ONLY'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11.5px] text-[#5e707f]">
+                        Enable this to let <strong>{target.displayName}</strong> sign in at <code>/admin/login</code> and open the Admin Portal pages you check below.
+                        {!hasAdminAccess && selectedAdminCount > 0 && (
+                          <span className="ml-1 font-semibold text-amber-700">
+                            ({selectedAdminCount} Admin page(s) checked — enable login to activate.)
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  {target.role !== 'admin' && (
+                    <button
+                      type="button"
+                      disabled={togglingPortal}
+                      onClick={() => handleToggleAdminPortal(!hasAdminAccess)}
+                      className={`rounded-xl px-4 py-2 text-xs font-bold transition disabled:opacity-60 ${
+                        hasAdminAccess
+                          ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                          : 'bg-[#1b2936] text-white hover:bg-[#2a3f52]'
+                      }`}
+                    >
+                      {togglingPortal
+                        ? 'Updating…'
+                        : hasAdminAccess
+                          ? 'Revoke Admin Login'
+                          : 'Allow Admin Login'}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Grouped Sidebar Checklist */}
             <div className="grid gap-4 md:grid-cols-2">
               {GROUPS.map((group) => {
                 const itemsInGroup = availableItems.filter((i) => i.group === group);
                 if (itemsInGroup.length === 0) return null;
+                const isAdminGroup = group === 'Admin Portal Pages';
                 return (
-                  <div key={group} className="rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-                    <div className="mb-3 flex items-center justify-between">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">{group}</h3>
-                      <span className="rounded-full bg-white px-2 py-0.5 text-[10.5px] font-bold text-slate-500 border border-slate-200">
-                        {itemsInGroup.filter((i) => selectedKeys.includes(i.key)).length} / {itemsInGroup.length}
-                      </span>
+                  <div
+                    key={group}
+                    className={`rounded-xl border p-4 ${
+                      isAdminGroup
+                        ? 'border-[#d2e3fc] bg-[#f4f8ff]/60 md:col-span-2'
+                        : 'border-slate-200 bg-slate-50/50'
+                    }`}
+                  >
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h3 className={`text-xs font-bold uppercase tracking-wider ${isAdminGroup ? 'text-[#1b2936]' : 'text-slate-600'}`}>
+                          {group}
+                        </h3>
+                        <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-bold text-slate-500">
+                          {itemsInGroup.filter((i) => selectedKeys.includes(i.key)).length} / {itemsInGroup.length}
+                        </span>
+                      </div>
+                      {isAdminGroup && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedKeys((prev) =>
+                                Array.from(new Set([...prev, ...itemsInGroup.map((i) => i.key)]))
+                              )
+                            }
+                            className="rounded-lg border border-[#b9d2f5] bg-white px-2.5 py-1 text-[10.5px] font-bold text-[#1967d2] hover:bg-[#e8f0fe]"
+                          >
+                            Grant All Admin Pages
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedKeys((prev) => prev.filter((k) => !k.startsWith('admin_')))
+                            }
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10.5px] font-bold text-slate-600 hover:bg-slate-100"
+                          >
+                            Clear Admin Pages
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <div className="space-y-2">
+                    <div className={isAdminGroup ? 'grid gap-2 sm:grid-cols-2 lg:grid-cols-3' : 'space-y-2'}>
                       {itemsInGroup.map((item) => {
                         const checked = selectedKeys.includes(item.key);
                         return (

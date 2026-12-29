@@ -145,8 +145,9 @@ export interface UserProfile {
 export interface SidebarAccessItem {
   key: string;
   label: string;
-  group: 'Main / Department' | 'Projects & Workspace' | 'HR & Attendance' | 'Personal';
+  group: 'Main / Department' | 'Projects & Workspace' | 'HR & Attendance' | 'Personal' | 'Admin Portal Pages';
   hrOnly?: boolean;
+  adminOnly?: boolean;
 }
 
 export const SIDEBAR_ACCESS_ITEMS: SidebarAccessItem[] = [
@@ -168,6 +169,20 @@ export const SIDEBAR_ACCESS_ITEMS: SidebarAccessItem[] = [
   { key: 'personal_leave', label: 'Leave', group: 'Personal' },
   { key: 'personal_comp_off', label: 'Comp-Off', group: 'Personal' },
   { key: 'personal_report', label: 'Working & Task Report (My)', group: 'Personal' },
+  // Admin Portal Pages (strictly Admin-grantable to delegated employees)
+  { key: 'admin_dashboard', label: 'Admin Dashboard', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_departments', label: 'Departments', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_employees', label: 'Employees', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_clients', label: 'Clients', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_projects', label: 'Project Progress', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_projects_new', label: 'Start New Project', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_calendar', label: 'Calendar', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_chat', label: 'Team Chat', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_tasks', label: 'Tasks', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_attendance', label: 'Attendance Sheet', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_reports', label: 'Employee Reports', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_access', label: 'Access Control', group: 'Admin Portal Pages', adminOnly: true },
+  { key: 'admin_settings', label: 'Settings', group: 'Admin Portal Pages', adminOnly: true },
 ];
 
 export interface SystemSettings {
