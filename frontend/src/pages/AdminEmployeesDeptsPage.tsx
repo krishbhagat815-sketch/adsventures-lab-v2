@@ -26,6 +26,27 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
   const [password, setPassword] = useState('');
   const [departmentSlug, setDepartmentSlug] = useState('graphic_design');
   const [designation, setDesignation] = useState('');
+  const [employeeCode, setEmployeeCode] = useState('');
+  const [dateOfJoining, setDateOfJoining] = useState(() => new Date().toISOString().slice(0, 10));
+  const [bankName, setBankName] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [ifscCode, setIfscCode] = useState('');
+  const [isProbation, setIsProbation] = useState(false);
+  const [salary, setSalary] = useState({
+    basicSalary: 0,
+    hra: 0,
+    medicalAllowance: 0,
+    cityCompensatoryAllowance: 0,
+    tiffinAllowance: 0,
+    assistantAllowance: 0,
+    dearnessAllowance: 0,
+    specialBonus: 0,
+    pf: 0,
+    professionalTax: 0,
+    tds: 0,
+    esic: 0,
+    securityDeposit: 0,
+  });
   const [role, setRole] = useState<Role>('jr_gd');
   const [seniorUid, setSeniorUid] = useState<string>('');
   const [allowedDepts, setAllowedDepts] = useState<string[]>([]);
@@ -52,6 +73,27 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     setPassword('');
     setDepartmentSlug(departments[0]?.slug || 'graphic_design');
     setDesignation('');
+    setEmployeeCode('');
+    setDateOfJoining(new Date().toISOString().slice(0, 10));
+    setBankName('');
+    setBankAccountNumber('');
+    setIfscCode('');
+    setIsProbation(false);
+    setSalary({
+      basicSalary: 0,
+      hra: 0,
+      medicalAllowance: 0,
+      cityCompensatoryAllowance: 0,
+      tiffinAllowance: 0,
+      assistantAllowance: 0,
+      dearnessAllowance: 0,
+      specialBonus: 0,
+      pf: 0,
+      professionalTax: 0,
+      tds: 0,
+      esic: 0,
+      securityDeposit: 0,
+    });
     setRole('jr_gd');
     setSeniorUid('u_sr_pm');
     setAllowedDepts([]);
@@ -67,6 +109,27 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     setEmail(emp.email);
     setDepartmentSlug(emp.departmentSlug || 'project_management');
     setDesignation(emp.designation || ROLE_META[emp.role].label);
+    setEmployeeCode(emp.employeeCode || '');
+    setDateOfJoining(emp.dateOfJoining || emp.createdAt.slice(0, 10));
+    setBankName(emp.bankName || '');
+    setBankAccountNumber(emp.bankAccountNumber || '');
+    setIfscCode(emp.ifscCode || '');
+    setIsProbation(Boolean(emp.isProbation));
+    setSalary({
+      basicSalary: emp.salaryStructure?.basicSalary ?? 0,
+      hra: emp.salaryStructure?.hra ?? 0,
+      medicalAllowance: emp.salaryStructure?.medicalAllowance ?? 0,
+      cityCompensatoryAllowance: emp.salaryStructure?.cityCompensatoryAllowance ?? 0,
+      tiffinAllowance: emp.salaryStructure?.tiffinAllowance ?? 0,
+      assistantAllowance: emp.salaryStructure?.assistantAllowance ?? 0,
+      dearnessAllowance: emp.salaryStructure?.dearnessAllowance ?? 0,
+      specialBonus: emp.salaryStructure?.specialBonus ?? 0,
+      pf: emp.salaryStructure?.pf ?? 0,
+      professionalTax: emp.salaryStructure?.professionalTax ?? 0,
+      tds: emp.salaryStructure?.tds ?? 0,
+      esic: emp.salaryStructure?.esic ?? 0,
+      securityDeposit: emp.salaryStructure?.securityDeposit ?? 0,
+    });
     setRole(emp.role);
     setSeniorUid(emp.seniorUid || '');
     setAllowedDepts(emp.allowedDepartments || [emp.departmentSlug || 'project_management']);
@@ -86,6 +149,13 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
           displayName: displayName.trim(),
           departmentSlug,
           designation: designation.trim(),
+          employeeCode: employeeCode.trim(),
+          dateOfJoining: dateOfJoining.trim(),
+          bankName: bankName.trim(),
+          bankAccountNumber: bankAccountNumber.trim(),
+          ifscCode: ifscCode.trim().toUpperCase(),
+          isProbation,
+          salaryStructure: salary,
           role,
           seniorUid: seniorUid || null,
           allowedDepartments: Array.from(new Set([departmentSlug, ...allowedDepts])),
@@ -99,6 +169,13 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
           password: password || undefined,
           departmentSlug,
           designation: designation.trim() || undefined,
+          employeeCode: employeeCode.trim() || undefined,
+          dateOfJoining: dateOfJoining.trim() || undefined,
+          bankName: bankName.trim() || undefined,
+          bankAccountNumber: bankAccountNumber.trim() || undefined,
+          ifscCode: ifscCode.trim().toUpperCase() || undefined,
+          isProbation,
+          salaryStructure: salary,
           role,
           seniorUid: seniorUid || null,
           allowedDepartments: Array.from(new Set([departmentSlug, ...allowedDepts])),
@@ -271,6 +348,143 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                     <option key={e.uid} value={e.uid}>{e.displayName} ({ROLE_META[e.role].short})</option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            {/* Payroll & Bank Details (auto-fetched into Payroll & Salary Slips!) */}
+            <div className="space-y-3 rounded-xl border border-[#d2e3fc] bg-[#f4f8ff]/60 p-3.5">
+              <div className="text-[11.5px] font-bold uppercase tracking-wider text-[#1b2936]">
+                Payroll &amp; Bank Details (Auto-fetched in Salary Slip)
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Employee Code</label>
+                  <input
+                    value={employeeCode}
+                    onChange={(e) => setEmployeeCode(e.target.value)}
+                    placeholder="e.g., AVL/EMP/0027"
+                    className="field-input text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Date of Joining</label>
+                  <input
+                    type="date"
+                    value={dateOfJoining}
+                    onChange={(e) => setDateOfJoining(e.target.value)}
+                    className="field-input text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Bank Name</label>
+                  <input
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    placeholder="e.g., IDBI Bank Ltd."
+                    className="field-input text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Bank Account No.</label>
+                  <input
+                    value={bankAccountNumber}
+                    onChange={(e) => setBankAccountNumber(e.target.value)}
+                    placeholder="Enter account number"
+                    className="field-input text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">IFSC Code</label>
+                  <input
+                    value={ifscCode}
+                    onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                    placeholder="e.g., IBKL0000282"
+                    className="field-input text-xs uppercase"
+                  />
+                </div>
+                <label className="mt-5 flex items-center gap-2 text-xs font-semibold text-[#9b6b12]">
+                  <input
+                    type="checkbox"
+                    checked={isProbation}
+                    onChange={(e) => setIsProbation(e.target.checked)}
+                  />
+                  <span>On Probation (0 Paid Leave / month)</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Monthly Salary Structure (Auto-fetched into Payroll & Salary Slips!) */}
+            <div className="space-y-3 rounded-xl border border-[#cde6d8] bg-[#f4fbf7] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11.5px] font-bold uppercase tracking-wider text-[#157547]">
+                  Monthly Salary Structure (Auto-fetched in Payroll)
+                </div>
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#157547] border border-[#cde6d8]">
+                  Est. Net: Rs.
+                  {(
+                    salary.basicSalary +
+                    salary.hra +
+                    salary.medicalAllowance +
+                    salary.cityCompensatoryAllowance +
+                    salary.tiffinAllowance +
+                    salary.assistantAllowance +
+                    salary.dearnessAllowance +
+                    salary.specialBonus -
+                    (salary.pf + salary.professionalTax + salary.tds + salary.esic + salary.securityDeposit)
+                  ).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {(
+                  [
+                    ['basicSalary', 'Basic Salary'],
+                    ['hra', 'HRA'],
+                    ['medicalAllowance', 'Medical'],
+                    ['cityCompensatoryAllowance', 'City Comp.'],
+                    ['tiffinAllowance', 'Tiffin'],
+                    ['assistantAllowance', 'Assistant'],
+                    ['dearnessAllowance', 'Dearness'],
+                    ['specialBonus', 'Special Bonus'],
+                  ] as [keyof typeof salary, string][]
+                ).map(([k, lbl]) => (
+                  <div key={k}>
+                    <label className="mb-0.5 block text-[10.5px] font-semibold text-[#556776]">{lbl}</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={salary[k]}
+                      onChange={(e) => setSalary((p) => ({ ...p, [k]: Math.max(0, Number(e.target.value) || 0) }))}
+                      className="field-input py-1.5 text-xs"
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="border-t border-[#d8eee1] pt-2.5">
+                <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-[#a93b3b]">
+                  Default Monthly Deductions (Rs.)
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                  {(
+                    [
+                      ['pf', 'PF'],
+                      ['professionalTax', 'PT'],
+                      ['tds', 'TDS'],
+                      ['esic', 'ESIC'],
+                      ['securityDeposit', 'Sec. Deposit'],
+                    ] as [keyof typeof salary, string][]
+                  ).map(([k, lbl]) => (
+                    <div key={k}>
+                      <label className="mb-0.5 block text-[10.5px] font-semibold text-[#556776]">{lbl}</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={salary[k]}
+                        onChange={(e) => setSalary((p) => ({ ...p, [k]: Math.max(0, Number(e.target.value) || 0) }))}
+                        className="field-input py-1.5 text-xs"
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
 

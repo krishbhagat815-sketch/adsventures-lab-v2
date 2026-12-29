@@ -141,6 +141,27 @@ export interface UserProfile {
   isProbation?: boolean;
   /** Optional explicit joining date (YYYY-MM-DD) used for paid leave accrual & payroll slips. */
   dateOfJoining?: string;
+  /** Saved employee payroll/bank details auto-fetched inside Payroll & Salary Slips. */
+  employeeCode?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  ifscCode?: string;
+  /** Saved monthly salary structure auto-fetched inside Payroll & Salary Slips. */
+  salaryStructure?: {
+    basicSalary: number;
+    hra: number;
+    medicalAllowance: number;
+    cityCompensatoryAllowance: number;
+    tiffinAllowance: number;
+    assistantAllowance: number;
+    dearnessAllowance: number;
+    specialBonus: number;
+    pf: number;
+    professionalTax: number;
+    tds: number;
+    esic: number;
+    securityDeposit: number;
+  };
   permissions: ModulePermissionMap;
   createdAt: string;
   updatedAt: string;
