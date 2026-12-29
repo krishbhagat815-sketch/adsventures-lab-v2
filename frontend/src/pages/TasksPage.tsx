@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Clock, Eye, RotateCcw, Search, ShieldAlert, Trash2, X, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Eye, Plus, RotateCcw, Search, ShieldAlert, Trash2, X, XCircle } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
@@ -69,7 +69,17 @@ export function TasksPage({
 
   // Create modal fields
   const [localCreateOpen, setLocalCreateOpen] = useState(false);
+  const [taskMode, setTaskMode] = useState<'project' | 'extra'>('project');
+  const [modalDept, setModalDept] = useState<string>('all');
+  const [workflowId, setWorkflowId] = useState<string>('');
   const createOpen = Boolean(showCreateModal || localCreateOpen);
+  const openCreateModal = (mode: 'project' | 'extra') => {
+    setTaskMode(mode);
+    setModalDept('all');
+    if (mode === 'extra') setWorkflowId('');
+    setError('');
+    setLocalCreateOpen(true);
+  };
   const closeCreate = () => {
     setLocalCreateOpen(false);
     onCloseCreateModal?.();
@@ -180,11 +190,33 @@ export function TasksPage({
       return deptOf(u) === myDept;
     });
   }, [users, user]);
+  const deptSlugOf = useCallback((u: { role: string; departmentSlug?: string; department: string }) => {
+    if (u.departmentSlug) return u.departmentSlug;
+    if (u.role === 'sr_dmm' || u.role === 'jr_dmm') return 'social_media_marketing';
+    if (u.role === 'sr_gd' || u.role === 'jr_gd') return 'graphic_design';
+    if (u.role === 'sr_ve' || u.role === 'jr_ve') return 'video_editing';
+    if (u.role === 'sr_vg' || u.role === 'jr_vg') return 'videography';
+    if (u.role === 'sr_pm' || u.role === 'jr_pm') return 'project_management';
+    if (u.role === 'hr_manager') return 'hr';
+    return u.department;
+  }, []);
+
+  const modalDeptOptions = useMemo(() => {
+    const slugs = new Set<string>();
+    assignableTargets.forEach((u) => slugs.add(deptSlugOf(u)));
+    return Array.from(slugs).sort();
+  }, [assignableTargets, deptSlugOf]);
+
+  const modalAssignees = useMemo(() => {
+    if (modalDept === 'all') return assignableTargets;
+    return assignableTargets.filter((u) => deptSlugOf(u) === modalDept);
+  }, [assignableTargets, modalDept, deptSlugOf]);
+
   useEffect(() => {
-    if (!assigneeUid && assignableTargets.length > 0) {
-      setAssigneeUid((assignableTargets.find((u) => u.uid !== user?.uid) || assignableTargets[0]).uid);
+    if (modalAssignees.length > 0 && !modalAssignees.some((u) => u.uid === assigneeUid)) {
+      setAssigneeUid((modalAssignees.find((u) => u.uid !== user?.uid) || modalAssignees[0]).uid);
     }
-  }, [assignableTargets, assigneeUid, user?.uid]);
+  }, [modalAssignees, assigneeUid, user?.uid]);
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.uid, u])), [users]);
   const wfMap = useMemo(() => new Map(workflows.map((w) => [w.id, w])), [workflows]);
@@ -258,10 +290,22 @@ export function TasksPage({
     setSuccess('');
     setSubmitting(true);
     try {
-      await api.createTask({ title: title.trim(), description: description.trim(), assigneeUid, priority, dueDate });
+      await api.createTask({
+        title: title.trim(),
+        description: description.trim(),
+        assigneeUid,
+        priority,
+        dueDate,
+        workflowId: taskMode === 'extra' ? null : workflowId || null,
+      });
       setTitle('');
       setDescription('');
-      setSuccess('Task assigned successfully. Employee has been notified.');
+      setWorkflowId('');
+      setSuccess(
+        taskMode === 'extra'
+          ? 'Extra task assigned successfully! Employee has been notified.'
+          : 'Task assigned successfully. Employee has been notified.'
+      );
       closeCreate();
       broadcastTaskSync();
       await loadData();
@@ -425,7 +469,10 @@ export function TasksPage({
       )}
 
       {/* Automatic Live-Synced Employee & PM Task Sections */}
-      <TaskSyncBoard />
+      <TaskSyncBoard
+        onAssignTask={assignableTargets.length > 0 ? () => openCreateModal('project') : undefined}
+        onAssignExtraTask={assignableTargets.length > 0 ? () => openCreateModal('extra') : undefined}
+      />
 
       {/* Search + 5 Filter Dropdowns + Clear (exact match to screenshot) */}
       <div className="flex flex-wrap items-center gap-2">
@@ -535,12 +582,17 @@ export function TasksPage({
                     <tr key={task.id} className="hover:bg-[#f8fafb]">
                       <td className="px-4 py-3"><input type="checkbox" aria-label={`Select ${task.title}`} className="rounded border-[#cfd8e0]" /></td>
                       <td className="px-3 py-3">
-                        <div className="flex items-center gap-1.5 font-semibold text-[#16232e]">
+                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#16232e]">
                           <span className={`h-2 w-2 rounded-full ${DOT_COLORS[task.priority]}`} />
-                          <span className="truncate max-w-[230px]">{task.title}</span>
+                          <span className="truncate max-w-[210px]">{task.title}</span>
+                          {!task.workflowId && (
+                            <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-800">
+                              Extra
+                            </span>
+                          )}
                         </div>
                         <div className="truncate max-w-[240px] pl-3.5 text-[11px] text-[#7c8c99]">
-                          {contentType}{task.description ? ` · ${task.description}` : ''}
+                          {task.workflowId ? contentType : 'Extra Task'}{task.description ? ` · ${task.description}` : ''}
                         </div>
                       </td>
                       <td className="px-3 py-3 text-[#2f4252]">{clientName}</td>
@@ -670,32 +722,105 @@ export function TasksPage({
         )}
       </div>
 
-      {/* Add Task Modal */}
+      {/* Assign Task / Extra Task Modal */}
       {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4">
-          <form onSubmit={handleCreate} className="card-surface w-full max-w-lg p-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4" onClick={closeCreate}>
+          <form onSubmit={handleCreate} className="card-surface w-full max-w-lg p-5" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-[#edf1f4] pb-3">
-              <h3 className="text-[15px] font-bold text-[#16232e]">Add Task (RBAC Enforced)</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-[15px] font-bold text-[#16232e]">
+                  {taskMode === 'extra' ? 'Assign Extra Task' : 'Assign Task'}
+                </h3>
+                {taskMode === 'extra' && (
+                  <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    Extra Task
+                  </span>
+                )}
+              </div>
               <button type="button" onClick={closeCreate} aria-label="Close modal" className="rounded-lg p-1 text-[#738391] hover:bg-[#f1f5f9]">
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mt-4 space-y-3">
+
+            {/* Project Task vs Extra Task toggle */}
+            <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl bg-[#f1f5f9] p-1">
+              <button
+                type="button"
+                onClick={() => setTaskMode('project')}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                  taskMode === 'project' ? 'bg-white text-[#16232e] shadow-sm' : 'text-[#556776] hover:text-[#16232e]'
+                }`}
+              >
+                Regular / Project Task
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTaskMode('extra');
+                  setWorkflowId('');
+                }}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                  taskMode === 'extra' ? 'bg-amber-500 text-white shadow-sm' : 'text-[#556776] hover:text-[#16232e]'
+                }`}
+              >
+                Extra Task
+              </button>
+            </div>
+
+            {taskMode === 'extra' && (
+              <p className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                This task will be saved as an <strong>Extra Task</strong> and shown under the <strong>Extra Tasks</strong> filter tab.
+              </p>
+            )}
+
+            <div className="mt-3.5 space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Title</label>
-                <input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g., Floor Plan Draft" className="field-input" />
+                <input
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={taskMode === 'extra' ? 'e.g., Urgent Story Resize or Backup Export' : 'e.g., Floor Plan Draft'}
+                  className="field-input"
+                />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Assign To</label>
-                  <select value={assigneeUid} onChange={(e) => setAssigneeUid(e.target.value)} className="field-input">
-                    {assignableTargets.map((u) => (
-                      <option key={u.uid} value={u.uid}>
-                        {ROLE_META[u.role].short} — {u.displayName} {u.department === 'hr' ? '(HR Blocked)' : ''}
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Department</label>
+                  <select value={modalDept} onChange={(e) => setModalDept(e.target.value)} className="field-input">
+                    <option value="all">All Departments</option>
+                    {modalDeptOptions.map((slug) => (
+                      <option key={slug} value={slug}>
+                        {slug.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
                       </option>
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Assign To</label>
+                  <select value={assigneeUid} onChange={(e) => setAssigneeUid(e.target.value)} className="field-input">
+                    {modalAssignees.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.displayName} ({ROLE_META[u.role].short})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {taskMode === 'project' && workflows.length > 0 && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Link to Project (Optional)</label>
+                  <select value={workflowId} onChange={(e) => setWorkflowId(e.target.value)} className="field-input">
+                    <option value="">No specific project (Standalone)</option>
+                    {workflows.map((wf) => (
+                      <option key={wf.id} value={wf.id}>
+                        {wf.clientName} — {wf.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#556776]">Priority</label>
                   <select value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)} className="field-input">
@@ -705,19 +830,30 @@ export function TasksPage({
                     <option value="urgent">Urgent</option>
                   </select>
                 </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Internal Deadline</label>
-                <input type="date" required value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="field-input" />
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Internal Deadline</label>
+                  <input type="date" required value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="field-input" />
+                </div>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Instructions</label>
-                <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="field-input" />
+                <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Add details, links, or notes..." className="field-input" />
               </div>
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={closeCreate} className="btn-secondary">Cancel</button>
-              <button type="submit" disabled={submitting} className="btn-primary">{submitting ? 'Checking RBAC…' : 'Create Task'}</button>
+              <button
+                type="submit"
+                disabled={submitting || !assigneeUid}
+                className={
+                  taskMode === 'extra'
+                    ? 'inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50'
+                    : 'btn-primary'
+                }
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {submitting ? 'Assigning…' : taskMode === 'extra' ? 'Assign Extra Task' : 'Assign Task'}
+              </button>
             </div>
           </form>
         </div>
