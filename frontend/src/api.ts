@@ -8,6 +8,8 @@ import type {
   ClientRecord,
   Department,
   DepartmentRecord,
+  EmployeeLeaveMonthSummary,
+  EmployeeMonthlyRecordResponse,
   EmployeeReportPeriod,
   EmployeeReportResponse,
   HrRequestRecord,
@@ -448,9 +450,31 @@ export const api = {
   attendancePunch: (action: AttendanceAction) =>
     request<{ today: AttendanceRecord }>('/api/attendance/punch', { method: 'POST', body: JSON.stringify({ action }) }),
   attendanceOverview: (date?: string) =>
-    request<{ date: string; records: AttendanceRecord[] }>(
+    request<{
+      date: string;
+      month?: string;
+      records: AttendanceRecord[];
+      leaveSummaries?: Record<string, EmployeeLeaveMonthSummary>;
+    }>(
       date ? `/api/attendance/overview?date=${encodeURIComponent(date)}` : '/api/attendance/overview'
     ),
+  attendanceMonthly: (month: string) =>
+    request<{ month: string; summaries: EmployeeLeaveMonthSummary[] }>(
+      `/api/attendance/monthly?month=${encodeURIComponent(month)}`
+    ),
+  attendanceSummary: (uid: string, month: string) =>
+    request<{ summary: EmployeeLeaveMonthSummary; monthHistory: EmployeeMonthlyRecordResponse['monthHistory'] }>(
+      `/api/attendance/summary?uid=${encodeURIComponent(uid)}&month=${encodeURIComponent(month)}`
+    ),
+  attendanceEmployeeRecord: (uid: string, month: string) =>
+    request<EmployeeMonthlyRecordResponse>(
+      `/api/attendance/employee/${encodeURIComponent(uid)}?month=${encodeURIComponent(month)}`
+    ),
+  updateEmployeeProbation: (uid: string, isProbation: boolean, dateOfJoining?: string) =>
+    request<{ user: UserProfile }>(`/api/attendance/probation/${encodeURIComponent(uid)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ isProbation, dateOfJoining }),
+    }),
   updateAttendance: (
     uid: string,
     date: string,

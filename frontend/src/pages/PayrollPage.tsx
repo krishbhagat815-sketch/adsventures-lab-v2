@@ -15,7 +15,7 @@ import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { MonthPicker } from '../components/MonthPicker';
 import { printSalarySlipElement, SalarySlipLetterhead } from '../components/SalarySlipLetterhead';
 import { useAuth } from '../context/AuthContext';
-import { ROLE_META, type PayrollSlipRecord, type UserProfile } from '../types';
+import { ROLE_META, type EmployeeLeaveMonthSummary, type PayrollSlipRecord, type UserProfile } from '../types';
 
 function currentYm(): string {
   const d = new Date();
@@ -107,6 +107,39 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [previewModalSlip, setPreviewModalSlip] = useState<PayrollSlipRecord | null>(null);
+  const [attSummary, setAttSummary] = useState<EmployeeLeaveMonthSummary | null>(null);
+  const [fetchingAtt, setFetchingAtt] = useState(false);
+
+  const fetchAttendanceIntoPayroll = useCallback(async (uid: string, month: string) => {
+    if (!uid || !/^\d{4}-\d{2}$/.test(month)) return;
+    setFetchingAtt(true);
+    try {
+      const res = await api.attendanceSummary(uid, month);
+      const s = res.summary;
+      setAttSummary(s);
+      setForm((prev) => ({
+        ...prev,
+        dateOfJoining: prev.id ? prev.dateOfJoining : s.dateOfJoining,
+        totalWorkingDays: s.totalWorkingDays,
+        attendedWorkingDays: s.attendedWorkingDays,
+        casualLeavePaid: s.paidLeaveUsed,
+        totalLeaveDays: s.leavesTakenThisMonth,
+        unpaidLeaveDays: s.unpaidLeaveDays,
+        leaveDeductionManual: '',
+      }));
+    } catch {
+      setAttSummary(null);
+    } finally {
+      setFetchingAtt(false);
+    }
+  }, []);
+
+  // Automatically fetch Attendance & Paid Leave balance whenever Employee or Month changes!
+  useEffect(() => {
+    if (mode === 'manage' && form.employeeUid && !form.id) {
+      void fetchAttendanceIntoPayroll(form.employeeUid, form.month);
+    }
+  }, [mode, form.employeeUid, form.month, form.id, fetchAttendanceIntoPayroll]);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -575,9 +608,34 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
             </div>
           </div>
 
-          <h3 className="border-b border-[#edf1f4] pb-2 pt-1 text-[13.5px] font-bold text-[#16232e]">
-            2. Attendance &amp; Leave Summary
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#edf1f4] pb-2 pt-1">
+            <h3 className="text-[13.5px] font-bold text-[#16232e]">
+              2. Attendance &amp; Leave Summary
+            </h3>
+            {form.employeeUid && (
+              <button
+                type="button"
+                disabled={fetchingAtt}
+                onClick={() => void fetchAttendanceIntoPayroll(form.employeeUid, form.month)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#d2e3fc] bg-[#eef4ff] px-2.5 py-1 text-[10.5px] font-bold text-[#1967d2] hover:bg-[#dbeafe] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${fetchingAtt ? 'animate-spin' : ''}`} />
+                {fetchingAtt ? 'Syncing…' : 'Fetch from Attendance'}
+              </button>
+            )}
+          </div>
+          {attSummary && (
+            <div className={`rounded-xl border px-3 py-2 text-[11px] font-medium ${attSummary.isProbation ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+              <strong>Auto-fetched from Attendance Sheet ({monthLabel(attSummary.month)}):</strong>{' '}
+              {attSummary.isProbation ? (
+                <span>Probation Employee — <strong>0 Paid Leave/mo</strong> · Unpaid: <strong>{attSummary.unpaidLeaveDays}</strong></span>
+              ) : (
+                <span>
+                  Carry In: <strong>{attSummary.carryForwardIn}</strong> · Earned: <strong>+{attSummary.earnedThisMonth}</strong> · Paid Used: <strong>{attSummary.paidLeaveUsed}</strong> · Paid Left: <strong>{attSummary.paidLeaveRemaining}</strong> · Unpaid: <strong>{attSummary.unpaidLeaveDays}</strong>
+                </span>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Working Days <span className="text-rose-500">*</span></label>

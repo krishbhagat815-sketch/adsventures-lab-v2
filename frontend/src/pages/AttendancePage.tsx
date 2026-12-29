@@ -1,6 +1,7 @@
-import { AlertCircle, Calculator, CheckCircle2, Clock, Lock, Pencil, RefreshCw, ShieldAlert, Users, X } from 'lucide-react';
+import { AlertCircle, Calculator, CalendarDays, CheckCircle2, Clock, Eye, Lock, Pencil, RefreshCw, ShieldAlert, User, Users, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { MonthPicker } from '../components/MonthPicker';
 import { RoleBadge } from '../components/RoleBadge';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -12,6 +13,8 @@ import {
   type AttendanceDayStatus,
   type AttendanceRecord,
   type AttendanceStatus,
+  type EmployeeLeaveMonthSummary,
+  type EmployeeMonthlyRecordResponse,
 } from '../types';
 
 function fmtTime(iso?: string | null) {
@@ -55,7 +58,19 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
   const [today, setToday] = useState<AttendanceRecord | null>(null);
   const [history, setHistory] = useState<AttendanceRecord[]>([]);
   const [sheetDate, setSheetDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [overview, setOverview] = useState<{ date: string; records: AttendanceRecord[] } | null>(null);
+  const [sheetView, setSheetView] = useState<'daily' | 'monthly' | 'employee'>('daily');
+  const [sheetMonth, setSheetMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [overview, setOverview] = useState<{
+    date: string;
+    month?: string;
+    records: AttendanceRecord[];
+    leaveSummaries?: Record<string, EmployeeLeaveMonthSummary>;
+  } | null>(null);
+  const [monthlySummaries, setMonthlySummaries] = useState<EmployeeLeaveMonthSummary[]>([]);
+  const [selectedEmpUid, setSelectedEmpUid] = useState('');
+  const [empRecord, setEmpRecord] = useState<EmployeeMonthlyRecordResponse | null>(null);
+  const [empLoading, setEmpLoading] = useState(false);
+  const [probationBusyUid, setProbationBusyUid] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
@@ -80,15 +95,64 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
         setToday(res.today);
         setHistory(res.history);
       } else {
-        const res = await api.attendanceOverview(sheetDate);
+        const [res, mRes] = await Promise.all([
+          api.attendanceOverview(sheetDate),
+          api.attendanceMonthly(sheetMonth),
+        ]);
         setOverview(res);
+        setMonthlySummaries(mRes.summaries);
+        if (!selectedEmpUid && mRes.summaries.length > 0) {
+          setSelectedEmpUid(mRes.summaries[0].uid);
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load attendance.');
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [mode, sheetDate, user?.uid]);
+  }, [mode, sheetDate, sheetMonth, selectedEmpUid, user?.uid]);
+
+  const loadEmpRecord = useCallback(async (uid: string, month: string) => {
+    if (!uid) return;
+    setEmpLoading(true);
+    try {
+      const data = await api.attendanceEmployeeRecord(uid, month);
+      setEmpRecord(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to load employee record.');
+    } finally {
+      setEmpLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (mode === 'overview' && sheetView === 'employee' && selectedEmpUid) {
+      void loadEmpRecord(selectedEmpUid, sheetMonth);
+    }
+  }, [mode, sheetView, selectedEmpUid, sheetMonth, loadEmpRecord]);
+
+  const handleToggleProbation = async (emp: EmployeeLeaveMonthSummary) => {
+    setProbationBusyUid(emp.uid);
+    setError('');
+    setMsg('');
+    try {
+      const nextProb = !emp.isProbation;
+      await api.updateEmployeeProbation(emp.uid, nextProb);
+      setMsg(
+        nextProb
+          ? `${emp.displayName} marked on PROBATION (0 paid leave/month).`
+          : `${emp.displayName} confirmed as REGULAR (+1 paid leave/month with carry-forward).`
+      );
+      await load(true);
+      if (selectedEmpUid === emp.uid && sheetView === 'employee') {
+        await loadEmpRecord(emp.uid, sheetMonth);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update probation status.');
+    } finally {
+      setProbationBusyUid(null);
+    }
+  };
 
   useEffect(() => {
     load();
@@ -272,20 +336,71 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
               <span>Half Day: {HALF_DAY_MINUTES / 60}h – &lt; {FULL_DAY_MINUTES / 60}h</span>
               <span>·</span>
               <span>Short / Absent: &lt; {HALF_DAY_MINUTES / 60}h</span>
+              <span>·</span>
+              <span className="text-[#157547]">Paid Leave: +1/month (Carry-forward) · Probation: 0</span>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="date"
-              aria-label="Attendance date"
-              value={sheetDate}
-              onChange={(e) => setSheetDate(e.target.value)}
-              className="rounded-xl border border-[#dce3e9] bg-white px-3 py-1.5 text-xs font-semibold text-[#16232e]"
-            />
-            <button type="button" onClick={() => load()} className="btn-secondary py-1.5 text-xs">
+            {sheetView === 'daily' ? (
+              <input
+                type="date"
+                aria-label="Attendance date"
+                value={sheetDate}
+                onChange={(e) => {
+                  setSheetDate(e.target.value);
+                  if (e.target.value) setSheetMonth(e.target.value.slice(0, 7));
+                }}
+                className="rounded-xl border border-[#dce3e9] bg-white px-3 py-1.5 text-xs font-semibold text-[#16232e]"
+              />
+            ) : (
+              <div className="w-[178px]">
+                <MonthPicker
+                  value={sheetMonth}
+                  allowClear={false}
+                  align="right"
+                  ariaLabel="Attendance month"
+                  onChange={(ym) => {
+                    if (ym) setSheetMonth(ym);
+                  }}
+                  className="w-full rounded-xl border border-[#dce3e9] bg-white px-3 py-1.5 text-xs font-semibold text-[#16232e]"
+                />
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                void load();
+                if (sheetView === 'employee' && selectedEmpUid) void loadEmpRecord(selectedEmpUid, sheetMonth);
+              }}
+              className="btn-secondary py-1.5 text-xs"
+            >
               <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </button>
           </div>
+        </div>
+
+        {/* View Mode Switcher: Daily Sheet | Monthly & Leave Balance | Employee-wise Record */}
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { key: 'daily', label: 'Daily Sheet', Icon: Clock },
+              { key: 'monthly', label: 'Monthly & Paid Leave Balance', Icon: CalendarDays },
+              { key: 'employee', label: 'Employee-wise Record', Icon: User },
+            ] as const
+          ).map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setSheetView(key)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                sheetView === key
+                  ? 'border-[#1b2936] bg-[#1b2936] text-white shadow-sm'
+                  : 'border-[#dce3e9] bg-white text-[#4c5e6d] hover:bg-[#f4f7f9]'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" /> {label}
+            </button>
+          ))}
         </div>
 
         {/* Summary KPI Chips */}
@@ -312,6 +427,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
           </div>
         )}
 
+        {sheetView === 'daily' && (
         <div className="card-surface overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[12.5px]">
@@ -323,6 +439,8 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                   <th className="px-3 py-3">OUT Time</th>
                   <th className="px-3 py-3">Logged Time</th>
                   <th className="px-3 py-3">Day Type (Auto)</th>
+                  <th className="px-3 py-3">Paid Leave Left</th>
+                  <th className="px-3 py-3">Extra / Unpaid</th>
                   <th className="px-3 py-3">Note / Edited By</th>
                   <th className="px-5 py-3">Action</th>
                 </tr>
@@ -331,10 +449,18 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                 {(overview?.records || []).map((r) => {
                   const st = STATUS_BADGE[r.status] || STATUS_BADGE.not_marked;
                   const dayMeta = DAY_STATUS_META[getDayStatus(r)];
+                  const ls = overview?.leaveSummaries?.[r.uid];
                   return (
                     <tr key={r.id} className="hover:bg-[#f8fafb]">
                       <td className="px-5 py-3">
-                        <div className="font-semibold text-[#16232e]">{r.displayName}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#16232e]">
+                          <span>{r.displayName}</span>
+                          {ls?.isProbation && (
+                            <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-800">
+                              Probation
+                            </span>
+                          )}
+                        </div>
                         <div className="mt-1"><RoleBadge role={r.role} /></div>
                       </td>
                       <td className="px-3 py-3">
@@ -355,18 +481,54 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                           {dayMeta.label}
                         </span>
                       </td>
+                      <td className="px-3 py-3">
+                        {ls ? (
+                          ls.isProbation ? (
+                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">0 (Probation)</span>
+                          ) : (
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-extrabold text-emerald-700">
+                              {ls.paidLeaveRemaining} left
+                            </span>
+                          )
+                        ) : '—'}
+                      </td>
+                      <td className="px-3 py-3">
+                        {ls ? (
+                          ls.unpaidLeaveDays > 0 ? (
+                            <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+                              {ls.unpaidLeaveDays} unpaid
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-[#738391]">0</span>
+                          )
+                        ) : '—'}
+                      </td>
                       <td className="px-3 py-3 text-[11px] text-[#738391]">
                         {r.note && <div className="text-[#2c3f4e]">{r.note}</div>}
                         {r.editedByName ? `Edited by ${r.editedByName}` : r.punches.length > 0 ? `${r.punches.length} punch(es)` : '—'}
                       </td>
                       <td className="px-5 py-3">
-                        <button
-                          type="button"
-                          onClick={() => openEdit(r)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
-                        >
-                          <Pencil className="h-3 w-3" /> Edit
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(r)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
+                          >
+                            <Pencil className="h-3 w-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            title="View Employee Monthly Record"
+                            onClick={() => {
+                              setSelectedEmpUid(r.uid);
+                              setSheetMonth(sheetDate.slice(0, 7));
+                              setSheetView('employee');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#d2e3fc] bg-[#eef4ff] px-2 py-1 text-[11px] font-semibold text-[#1967d2] hover:bg-[#dbeafe]"
+                          >
+                            <Eye className="h-3 w-3" /> Record
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -375,6 +537,244 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
             </table>
           </div>
         </div>
+        )}
+
+        {/* Monthly & Paid Leave Balance Sheet */}
+        {sheetView === 'monthly' && (
+          <div className="card-surface overflow-hidden">
+            <div className="border-b border-[#e8edf1] bg-[#fafbfc] px-5 py-3.5">
+              <h3 className="text-[14px] font-bold text-[#16232e]">
+                Monthly Attendance &amp; Paid Leave Balance — {sheetMonth}
+              </h3>
+              <p className="text-[11px] text-[#738391]">
+                Regular employees get <strong>+1 Paid Leave/month</strong> (unused leaves carry forward). Toggle <strong>Probation</strong> to set 0 Paid Leave/month.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[12px]">
+                <thead className="border-b border-[#e8edf1] bg-[#fafbfc] text-[10.5px] font-semibold text-[#6d7f8e]">
+                  <tr>
+                    <th className="px-4 py-3">Employee</th>
+                    <th className="px-2.5 py-3 text-center">Probation</th>
+                    <th className="px-2.5 py-3 text-center">Total Days</th>
+                    <th className="px-2.5 py-3 text-center">Attended</th>
+                    <th className="px-2.5 py-3 text-center">Carry In</th>
+                    <th className="px-2.5 py-3 text-center">Earned</th>
+                    <th className="px-2.5 py-3 text-center">Total Leave</th>
+                    <th className="px-2.5 py-3 text-center">Paid Used</th>
+                    <th className="px-2.5 py-3 text-center">Paid Left</th>
+                    <th className="px-2.5 py-3 text-center">Unpaid (Extra)</th>
+                    <th className="px-4 py-3 text-right">Record</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#edf1f4]">
+                  {monthlySummaries.map((s) => (
+                    <tr key={s.uid} className="hover:bg-[#f8fafb]">
+                      <td className="px-4 py-3">
+                        <div className="font-bold text-[#16232e]">{s.displayName}</div>
+                        <div className="mt-0.5 flex items-center gap-1.5">
+                          <RoleBadge role={s.role} />
+                          <span className="text-[10.5px] text-[#738391]">Joined {s.dateOfJoining}</span>
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-3 text-center">
+                        <button
+                          type="button"
+                          disabled={probationBusyUid === s.uid}
+                          onClick={() => handleToggleProbation(s)}
+                          className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold transition disabled:opacity-50 ${
+                            s.isProbation
+                              ? 'border-amber-300 bg-amber-100 text-amber-800 hover:bg-amber-200'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                          }`}
+                        >
+                          {s.isProbation ? 'Probation (0)' : 'Regular (+1)'}
+                        </button>
+                      </td>
+                      <td className="px-2.5 py-3 text-center font-medium text-[#334656]">{s.totalWorkingDays}</td>
+                      <td className="px-2.5 py-3 text-center font-bold text-[#16232e]">{s.attendedWorkingDays}</td>
+                      <td className="px-2.5 py-3 text-center text-[#3b5973] font-semibold">{s.carryForwardIn}</td>
+                      <td className="px-2.5 py-3 text-center text-[#157547] font-semibold">+{s.earnedThisMonth}</td>
+                      <td className="px-2.5 py-3 text-center font-bold text-[#16232e]">{s.leavesTakenThisMonth}</td>
+                      <td className="px-2.5 py-3 text-center text-[#1967d2] font-bold">{s.paidLeaveUsed}</td>
+                      <td className="px-2.5 py-3 text-center">
+                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${s.paidLeaveRemaining > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                          {s.paidLeaveRemaining}
+                        </span>
+                      </td>
+                      <td className="px-2.5 py-3 text-center">
+                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${s.unpaidLeaveDays > 0 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-500'}`}>
+                          {s.unpaidLeaveDays}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedEmpUid(s.uid);
+                            setSheetView('employee');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#d2e3fc] bg-[#eef4ff] px-2.5 py-1 text-[11px] font-bold text-[#1967d2] hover:bg-[#dbeafe]"
+                        >
+                          <Eye className="h-3 w-3" /> View Record
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Employee-wise Monthly Record View */}
+        {sheetView === 'employee' && (
+          <div className="space-y-4">
+            <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="text-xs font-bold uppercase text-[#556776]">Employee:</label>
+                <select
+                  value={selectedEmpUid}
+                  onChange={(e) => setSelectedEmpUid(e.target.value)}
+                  className="field-input max-w-xs text-xs font-semibold"
+                >
+                  {monthlySummaries.map((s) => (
+                    <option key={s.uid} value={s.uid}>
+                      {s.displayName} {s.isProbation ? '(Probation)' : ''}
+                    </option>
+                  ))}
+                </select>
+                {empRecord && (
+                  <button
+                    type="button"
+                    disabled={probationBusyUid === empRecord.summary.uid}
+                    onClick={() => handleToggleProbation(empRecord.summary)}
+                    className={`rounded-full border px-3 py-1 text-[11px] font-bold transition ${
+                      empRecord.summary.isProbation
+                        ? 'border-amber-300 bg-amber-100 text-amber-800'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    {empRecord.summary.isProbation ? 'Probation: ON (0 Paid Leave)' : 'Regular: +1 Paid Leave / month'}
+                  </button>
+                )}
+              </div>
+              {empRecord && (
+                <div className="text-[11.5px] font-semibold text-[#5e707f]">
+                  Joined: <strong className="text-[#16232e]">{empRecord.summary.dateOfJoining}</strong>
+                </div>
+              )}
+            </div>
+
+            {empLoading || !empRecord ? (
+              <div className="card-surface p-8 text-center text-xs text-[#738391]">Loading employee record…</div>
+            ) : (
+              <>
+                {/* Employee Leave KPI Cards */}
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#738391]">Attended / Days</div><div className="mt-1 text-lg font-extrabold text-[#16232e]">{empRecord.summary.attendedWorkingDays} / {empRecord.summary.totalWorkingDays}</div></div>
+                  <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#3b5973]">Carry Forward In</div><div className="mt-1 text-lg font-extrabold text-[#3b5973]">{empRecord.summary.carryForwardIn}</div></div>
+                  <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#157547]">Earned This Month</div><div className="mt-1 text-lg font-extrabold text-[#157547]">+{empRecord.summary.earnedThisMonth}</div></div>
+                  <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#556776]">Leaves Taken</div><div className="mt-1 text-lg font-extrabold text-[#16232e]">{empRecord.summary.leavesTakenThisMonth}</div></div>
+                  <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#157547]">Paid Leave Left</div><div className="mt-1 text-lg font-extrabold text-[#157547]">{empRecord.summary.paidLeaveRemaining}</div></div>
+                  <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#b43c3c]">Unpaid (Extra)</div><div className="mt-1 text-lg font-extrabold text-[#b43c3c]">{empRecord.summary.unpaidLeaveDays}</div></div>
+                </div>
+
+                {/* Month-by-Month Carry-Forward Ledger */}
+                {empRecord.monthHistory.length > 0 && (
+                  <div className="card-surface overflow-hidden">
+                    <div className="border-b border-[#e8edf1] bg-[#fafbfc] px-5 py-2.5 text-xs font-bold text-[#16232e]">
+                      Paid Leave Carry-Forward History
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-[11.5px]">
+                        <thead className="bg-[#fafbfc] text-[10.5px] font-semibold text-[#6d7f8e]">
+                          <tr>
+                            <th className="px-4 py-2">Month</th>
+                            <th className="px-3 py-2 text-center">Carry In</th>
+                            <th className="px-3 py-2 text-center">Earned</th>
+                            <th className="px-3 py-2 text-center">Leaves Taken</th>
+                            <th className="px-3 py-2 text-center">Paid Used</th>
+                            <th className="px-3 py-2 text-center">Unpaid</th>
+                            <th className="px-4 py-2 text-center">Closing Balance</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#edf1f4]">
+                          {empRecord.monthHistory.slice(-6).reverse().map((mh) => (
+                            <tr key={mh.month}>
+                              <td className="px-4 py-2 font-bold text-[#16232e]">{mh.month}</td>
+                              <td className="px-3 py-2 text-center">{mh.carryIn}</td>
+                              <td className="px-3 py-2 text-center text-[#157547] font-semibold">+{mh.earned}</td>
+                              <td className="px-3 py-2 text-center font-semibold">{mh.leavesTaken}</td>
+                              <td className="px-3 py-2 text-center text-[#1967d2] font-semibold">{mh.paidUsed}</td>
+                              <td className="px-3 py-2 text-center text-[#b43c3c] font-semibold">{mh.unpaid}</td>
+                              <td className="px-4 py-2 text-center font-extrabold text-[#157547]">{mh.closingBalance}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* Day-by-Day Attendance Table */}
+                <div className="card-surface overflow-hidden">
+                  <div className="border-b border-[#e8edf1] bg-[#fafbfc] px-5 py-2.5 text-xs font-bold text-[#16232e]">
+                    Daily Record — {empRecord.summary.displayName} ({sheetMonth})
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-[12px]">
+                      <thead className="bg-[#fafbfc] text-[10.5px] font-semibold text-[#6d7f8e]">
+                        <tr>
+                          <th className="px-4 py-2.5">Date</th>
+                          <th className="px-3 py-2.5">Status</th>
+                          <th className="px-3 py-2.5">IN Time</th>
+                          <th className="px-3 py-2.5">OUT Time</th>
+                          <th className="px-3 py-2.5">Logged Time</th>
+                          <th className="px-3 py-2.5">Day Type / Leave</th>
+                          <th className="px-4 py-2.5 text-right">Edit</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#edf1f4]">
+                        {empRecord.days.map((d) => {
+                          const st = STATUS_BADGE[d.status] || STATUS_BADGE.not_marked;
+                          const dm = DAY_STATUS_META[getDayStatus(d)];
+                          return (
+                            <tr key={d.date} className={d.isOnApprovedLeave ? 'bg-amber-50/50' : 'hover:bg-[#f8fafb]'}>
+                              <td className="px-4 py-2 font-semibold text-[#16232e]">{d.date}</td>
+                              <td className="px-3 py-2"><span className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${st.cls}`}>{st.label}</span></td>
+                              <td className="px-3 py-2 text-xs">{fmtTime(d.inTime)}</td>
+                              <td className="px-3 py-2 text-xs">{fmtTime(d.outTime)}</td>
+                              <td className="px-3 py-2 font-bold">{fmtMins(d.loggedMinutes)}</td>
+                              <td className="px-3 py-2">
+                                {d.isOnApprovedLeave ? (
+                                  <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">
+                                    Approved Leave ({d.leaveType || 'Leave'})
+                                  </span>
+                                ) : (
+                                  <span className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${dm.cls}`}>{dm.label}</span>
+                                )}
+                              </td>
+                              <td className="px-4 py-2 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => openEdit(d)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
+                                >
+                                  <Pencil className="h-3 w-3" /> Edit
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {/* HR / Admin Edit Attendance Modal */}
         {editing && (

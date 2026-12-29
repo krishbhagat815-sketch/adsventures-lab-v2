@@ -16,6 +16,8 @@ import {
   Department,
   DepartmentMenuItem,
   DepartmentRecord,
+  EmployeeLeaveMonthSummary,
+  EmployeeMonthlyRecordResponse,
   EmployeeReportPeriod,
   EmployeeReportResponse,
   EmployeeReportRow,
@@ -2895,7 +2897,341 @@ app.get('/api/attendance/overview', async (req, res) => {
       });
     });
 
-  res.json({ date, records: sheet });
+  const targetYm = date.slice(0, 7);
+  const [allHrRequests, allAttendance] = await Promise.all([
+    store.listHrRequests(),
+    store.listAllAttendance(),
+  ]);
+  const leaveSummaries: Record<string, EmployeeLeaveMonthSummary> = {};
+  for (const u of users) {
+    if (u.role === 'client') continue;
+    if (actor.role !== 'admin' && u.role === 'admin') continue;
+    leaveSummaries[u.uid] = computeEmployeeLeaveMonth(u, targetYm, allHrRequests, allAttendance).summary;
+  }
+
+  res.json({ date, month: targetYm, records: sheet, leaveSummaries });
+});
+
+// =========================================================================
+// PAID LEAVE ACCRUAL & CARRY-FORWARD ENGINE
+// Company Rule:
+//   - Regular employees earn +1 Paid Leave every month.
+//   - Probation employees earn 0 Paid Leave per month (all leaves are unpaid).
+//   - Unused Paid Leave automatically carries forward to the next month.
+// =========================================================================
+function daysInMonth(ym: string): number {
+  const [y, m] = ym.split('-').map(Number);
+  return new Date(y, m, 0).getDate();
+}
+
+function addMonthsYm(ym: string, delta: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function listMonthsInclusive(startYm: string, endYm: string): string[] {
+  const out: string[] = [];
+  if (!/^\d{4}-\d{2}$/.test(startYm) || !/^\d{4}-\d{2}$/.test(endYm) || startYm > endYm) {
+    return [endYm];
+  }
+  let cur = startYm;
+  let guard = 0;
+  while (cur <= endYm && guard < 36) {
+    out.push(cur);
+    cur = addMonthsYm(cur, 1);
+    guard += 1;
+  }
+  if (out[out.length - 1] !== endYm) out.push(endYm);
+  return out;
+}
+
+function approvedLeaveMapForMonth(
+  uid: string,
+  ym: string,
+  allHrRequests: HrRequestRecord[]
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const r of allHrRequests) {
+    if (r.uid !== uid || r.type !== 'leave' || r.status !== 'approved') continue;
+    const startStr = r.date;
+    const endStr = r.endDate && r.endDate >= r.date ? r.endDate : r.date;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr) || !/^\d{4}-\d{2}-\d{2}$/.test(endStr)) continue;
+    const cur = new Date(`${startStr}T00:00:00`);
+    const end = new Date(`${endStr}T00:00:00`);
+    let guard = 0;
+    while (cur <= end && guard < 120) {
+      const key = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
+      if (key.startsWith(`${ym}-`)) {
+        map.set(key, r.subType || 'Leave');
+      }
+      cur.setDate(cur.getDate() + 1);
+      guard += 1;
+    }
+  }
+  return map;
+}
+
+function computeEmployeeLeaveMonth(
+  emp: UserProfile,
+  targetMonth: string,
+  allHrRequests: HrRequestRecord[],
+  allAttendance: AttendanceRecord[]
+): {
+  summary: EmployeeLeaveMonthSummary;
+  monthHistory: EmployeeMonthlyRecordResponse['monthHistory'];
+  approvedDayMap: Map<string, string>;
+} {
+  const joinIso = (emp.dateOfJoining || emp.createdAt || `${targetMonth}-01`).slice(0, 10);
+  let startYm = joinIso.slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(startYm) || startYm > targetMonth) startYm = targetMonth;
+
+  const isProbation = Boolean(emp.isProbation);
+  const months = listMonthsInclusive(startYm, targetMonth);
+  let carryIn = 0;
+  const monthHistory: EmployeeMonthlyRecordResponse['monthHistory'] = [];
+  let targetApprovedMap = new Map<string, string>();
+
+  for (const m of months) {
+    const earned = isProbation ? 0 : 1;
+    const available = carryIn + earned;
+    const dayMap = approvedLeaveMapForMonth(emp.uid, m, allHrRequests);
+    if (m === targetMonth) targetApprovedMap = dayMap;
+    const leavesTaken = dayMap.size;
+    const paidUsed = Math.min(available, leavesTaken);
+    const unpaid = Math.max(0, leavesTaken - paidUsed);
+    const closingBalance = Math.max(0, available - paidUsed);
+    monthHistory.push({
+      month: m,
+      carryIn,
+      earned,
+      leavesTaken,
+      paidUsed,
+      unpaid,
+      closingBalance,
+    });
+    carryIn = closingBalance;
+  }
+
+  const last = monthHistory[monthHistory.length - 1] || {
+    month: targetMonth,
+    carryIn: 0,
+    earned: isProbation ? 0 : 1,
+    leavesTaken: 0,
+    paidUsed: 0,
+    unpaid: 0,
+    closingBalance: isProbation ? 0 : 1,
+  };
+
+  const totalWorkingDays = daysInMonth(targetMonth);
+  const empMonthAtt = allAttendance
+    .filter((a) => a.uid === emp.uid && a.date.startsWith(`${targetMonth}-`))
+    .map((a) => enrichAttendance(a));
+
+  let fullDays = 0;
+  let halfDays = 0;
+  let shortDays = 0;
+  let attendedWorkingDays = 0;
+  for (const a of empMonthAtt) {
+    if (a.dayStatus === 'full_day') {
+      fullDays += 1;
+      attendedWorkingDays += 1;
+    } else if (a.dayStatus === 'in_progress') {
+      fullDays += 1;
+      attendedWorkingDays += 1;
+    } else if (a.dayStatus === 'half_day') {
+      halfDays += 1;
+      attendedWorkingDays += 0.5;
+    } else if (a.dayStatus === 'short_day') {
+      shortDays += 1;
+    }
+  }
+
+  const summary: EmployeeLeaveMonthSummary = {
+    uid: emp.uid,
+    displayName: emp.displayName,
+    email: emp.email,
+    role: emp.role,
+    designation: emp.designation,
+    departmentSlug: resolveUserDepartmentSlug(emp),
+    dateOfJoining: joinIso,
+    isProbation,
+    month: targetMonth,
+    totalWorkingDays,
+    attendedWorkingDays,
+    fullDays,
+    halfDays,
+    shortDays,
+    carryForwardIn: last.carryIn,
+    earnedThisMonth: last.earned,
+    availablePaidLeave: last.carryIn + last.earned,
+    leavesTakenThisMonth: last.leavesTaken,
+    paidLeaveUsed: last.paidUsed,
+    unpaidLeaveDays: last.unpaid,
+    paidLeaveRemaining: last.closingBalance,
+  };
+
+  return { summary, monthHistory, approvedDayMap: targetApprovedMap };
+}
+
+// Monthly employee-wise attendance & paid leave carry-forward sheet (HR / Admin only)
+app.get('/api/attendance/monthly', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Department or Admin can view the monthly attendance & leave balance sheet.' });
+    return;
+  }
+  const month =
+    typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
+      ? req.query.month
+      : todayDateKey().slice(0, 7);
+
+  const [users, allHrRequests, allAttendance] = await Promise.all([
+    store.listUsers(),
+    store.listHrRequests(),
+    store.listAllAttendance(),
+  ]);
+
+  const summaries = users
+    .filter((u) => u.role !== 'client' && (actor.role === 'admin' || u.role !== 'admin'))
+    .map((u) => computeEmployeeLeaveMonth(u, month, allHrRequests, allAttendance).summary);
+
+  res.json({ month, summaries });
+});
+
+// Lightweight single-employee monthly summary (auto-fetched by Payroll Slip Generator!)
+app.get('/api/attendance/summary', async (req, res) => {
+  const actor = req.user!;
+  const uid = typeof req.query.uid === 'string' ? req.query.uid : actor.uid;
+  const month =
+    typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
+      ? req.query.month
+      : todayDateKey().slice(0, 7);
+
+  if (uid !== actor.uid && !isHrApprover(actor)) {
+    res.status(403).json({ error: 'Unauthorized to view another employee\'s attendance summary.' });
+    return;
+  }
+  const target = await store.getUser(uid);
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  const [allHrRequests, allAttendance] = await Promise.all([
+    store.listHrRequests(),
+    store.listAllAttendance(),
+  ]);
+  const computed = computeEmployeeLeaveMonth(target, month, allHrRequests, allAttendance);
+  res.json({ summary: computed.summary, monthHistory: computed.monthHistory });
+});
+
+// Full employee-wise monthly day-by-day record (HR / Admin OR employee viewing self)
+app.get('/api/attendance/employee/:uid', async (req, res) => {
+  const actor = req.user!;
+  const uid = String(req.params.uid);
+  const month =
+    typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
+      ? req.query.month
+      : todayDateKey().slice(0, 7);
+
+  if (uid !== actor.uid && !isHrApprover(actor)) {
+    res.status(403).json({ error: 'Unauthorized to view another employee\'s attendance record.' });
+    return;
+  }
+  const target = await store.getUser(uid);
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  if (actor.role !== 'admin' && target.role === 'admin') {
+    res.status(403).json({ error: 'Unauthorized.' });
+    return;
+  }
+
+  const [allHrRequests, allAttendance] = await Promise.all([
+    store.listHrRequests(),
+    store.listAllAttendance(),
+  ]);
+  const { summary, monthHistory, approvedDayMap } = computeEmployeeLeaveMonth(
+    target,
+    month,
+    allHrRequests,
+    allAttendance
+  );
+
+  const byDate = new Map(
+    allAttendance
+      .filter((a) => a.uid === uid && a.date.startsWith(`${month}-`))
+      .map((a) => [a.date, enrichAttendance(a)])
+  );
+
+  const totalDays = daysInMonth(month);
+  const days: EmployeeMonthlyRecordResponse['days'] = [];
+  for (let d = 1; d <= totalDays; d += 1) {
+    const dateKey = `${month}-${String(d).padStart(2, '0')}`;
+    const existing = byDate.get(dateKey);
+    const leaveType = approvedDayMap.get(dateKey) || null;
+    const base: AttendanceRecord = existing || enrichAttendance({
+      id: `${uid}_${dateKey}`,
+      uid,
+      displayName: target.displayName,
+      role: target.role,
+      department: target.department,
+      date: dateKey,
+      status: 'not_marked',
+      inTime: null,
+      outTime: null,
+      breakMinutes: 0,
+      loggedMinutes: 0,
+      dayStatus: 'absent',
+      punches: [],
+      note: null,
+      editedByName: null,
+      updatedAt: new Date().toISOString(),
+    });
+    days.push({ ...base, isOnApprovedLeave: Boolean(leaveType), leaveType });
+  }
+
+  const payload: EmployeeMonthlyRecordResponse = { summary, days, monthHistory };
+  res.json(payload);
+});
+
+// HR / Admin toggles Probation status (0 paid leave/mo) & optional Date of Joining
+app.put('/api/attendance/probation/:uid', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Department or Admin can update employee probation status.' });
+    return;
+  }
+  const target = await store.getUser(String(req.params.uid));
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  if (target.role === 'admin' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only Admin can modify Admin account settings.' });
+    return;
+  }
+  const schema = z.object({
+    isProbation: z.boolean(),
+    dateOfJoining: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid probation update payload.' });
+    return;
+  }
+  const patch: Partial<UserProfile> = { isProbation: parsed.data.isProbation };
+  if (parsed.data.dateOfJoining) patch.dateOfJoining = parsed.data.dateOfJoining;
+  const updated = await store.updateUser(target.uid, patch);
+  await store.addAudit({
+    category: 'security',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: target.uid,
+    message: `Set probation=${parsed.data.isProbation} for ${target.displayName}.`,
+  });
+  res.json({ user: updated ? sanitizeUser(updated) : null });
 });
 
 app.put('/api/attendance/:uid/:date', async (req, res) => {

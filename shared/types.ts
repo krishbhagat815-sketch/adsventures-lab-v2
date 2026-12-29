@@ -137,6 +137,10 @@ export interface UserProfile {
   jrPmAssignableDepartments?: string[];
   /** Explicit sidebar menu keys granted to this employee (null/undefined = all default items visible). */
   allowedSidebarKeys?: string[] | null;
+  /** HR Policy: employees on probation earn 0 paid leave per month (non-probation earn +1/month with carry-forward). */
+  isProbation?: boolean;
+  /** Optional explicit joining date (YYYY-MM-DD) used for paid leave accrual & payroll slips. */
+  dateOfJoining?: string;
   permissions: ModulePermissionMap;
   createdAt: string;
   updatedAt: string;
@@ -186,6 +190,44 @@ export const SIDEBAR_ACCESS_ITEMS: SidebarAccessItem[] = [
   { key: 'admin_access', label: 'Access Control', group: 'Admin Portal Pages', adminOnly: true },
   { key: 'admin_settings', label: 'Settings', group: 'Admin Portal Pages', adminOnly: true },
 ];
+
+export interface EmployeeLeaveMonthSummary {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: Role;
+  designation?: string;
+  departmentSlug: string;
+  dateOfJoining: string;
+  isProbation: boolean;
+  month: string; // YYYY-MM
+  totalWorkingDays: number;
+  attendedWorkingDays: number;
+  fullDays: number;
+  halfDays: number;
+  shortDays: number;
+  carryForwardIn: number;
+  earnedThisMonth: number;
+  availablePaidLeave: number;
+  leavesTakenThisMonth: number;
+  paidLeaveUsed: number;
+  unpaidLeaveDays: number;
+  paidLeaveRemaining: number;
+}
+
+export interface EmployeeMonthlyRecordResponse {
+  summary: EmployeeLeaveMonthSummary;
+  days: (AttendanceRecord & { isOnApprovedLeave: boolean; leaveType?: string | null })[];
+  monthHistory: {
+    month: string;
+    carryIn: number;
+    earned: number;
+    leavesTaken: number;
+    paidUsed: number;
+    unpaid: number;
+    closingBalance: number;
+  }[];
+}
 
 export interface PayrollSlipRecord {
   id: string;

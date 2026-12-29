@@ -1668,3 +1668,95 @@ test('Dynamic Dept 26: Admin account is strictly hidden from all non-Admin user 
   assert.equal((await req('/api/reports/employees?period=daily', { token: hrToken })).data.records.some((r: any) => r.role === 'admin'), false);
   assert.equal((await req('/api/reports/employees?period=daily', { token: srPmToken })).data.records.some((r: any) => r.role === 'admin'), false);
 });
+
+test('Dynamic Dept 27: Paid leave accrual (+1/mo), carry-forward, probation (0/mo) & employee-wise monthly summary', async () => {
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Set Jr. GD joining date to 2026-10-01 (regular, non-probation)
+  const setReg = await req('/api/attendance/probation/u_jr_gd', {
+    method: 'PUT',
+    token: hrToken,
+    body: { isProbation: false, dateOfJoining: '2026-10-01' },
+  });
+  assert.equal(setReg.status, 200);
+
+  // Jr. GD takes NO leave in Oct & Nov 2026 -> by Dec 2026 has carryIn=2, earned=1, available=3!
+  // Submit & approve a 4-day leave in Dec 2026 (2026-12-10..2026-12-13) -> paidUsed=3, unpaid=1, closingBalance=0!
+  const leaveReq = await req('/api/hr-requests', {
+    method: 'POST',
+    token: gdToken,
+    body: {
+      type: 'leave',
+      date: '2026-12-10',
+      endDate: '2026-12-13',
+      subType: 'Casual Leave',
+      reason: 'Family wedding trip',
+    },
+  });
+  assert.equal(leaveReq.status, 201);
+  const approve = await req(`/api/hr-requests/${leaveReq.data.request.id}/decision`, {
+    method: 'PATCH',
+    token: hrToken,
+    body: { status: 'approved' },
+  });
+  assert.equal(approve.status, 200);
+
+  const gdSum = (await req('/api/attendance/summary?uid=u_jr_gd&month=2026-12', { token: hrToken })).data.summary;
+  assert.equal(gdSum.isProbation, false);
+  assert.equal(gdSum.carryForwardIn, 2);
+  assert.equal(gdSum.earnedThisMonth, 1);
+  assert.equal(gdSum.leavesTakenThisMonth, 4);
+  assert.equal(gdSum.paidLeaveUsed, 3);
+  assert.equal(gdSum.unpaidLeaveDays, 1);
+  assert.equal(gdSum.paidLeaveRemaining, 0);
+
+  // Set Jr. VE on PROBATION (0 paid leave/mo) & approve a 2-day leave -> BOTH days unpaid!
+  const setProb = await req('/api/attendance/probation/u_jr_ve', {
+    method: 'PUT',
+    token: hrToken,
+    body: { isProbation: true, dateOfJoining: '2026-10-01' },
+  });
+  assert.equal(setProb.status, 200);
+
+  const veLeave = await req('/api/hr-requests', {
+    method: 'POST',
+    token: veToken,
+    body: {
+      type: 'leave',
+      date: '2026-12-15',
+      endDate: '2026-12-16',
+      subType: 'Casual Leave',
+      reason: 'Personal work',
+    },
+  });
+  assert.equal(veLeave.status, 201);
+  await req(`/api/hr-requests/${veLeave.data.request.id}/decision`, {
+    method: 'PATCH',
+    token: hrToken,
+    body: { status: 'approved' },
+  });
+
+  const veRec = (await req('/api/attendance/employee/u_jr_ve?month=2026-12', { token: hrToken })).data;
+  assert.equal(veRec.summary.isProbation, true);
+  assert.equal(veRec.summary.earnedThisMonth, 0);
+  assert.equal(veRec.summary.carryForwardIn, 0);
+  assert.equal(veRec.summary.paidLeaveUsed, 0);
+  assert.equal(veRec.summary.unpaidLeaveDays, 2);
+  assert.equal(veRec.summary.paidLeaveRemaining, 0);
+  assert.equal(veRec.days.length, 31);
+  assert.equal(veRec.days.filter((d: any) => d.isOnApprovedLeave).length, 2);
+
+  // Privacy: non-HR cannot view another employee's monthly record (403)
+  assert.equal((await req('/api/attendance/employee/u_jr_gd?month=2026-12', { token: veToken })).status, 403);
+});
