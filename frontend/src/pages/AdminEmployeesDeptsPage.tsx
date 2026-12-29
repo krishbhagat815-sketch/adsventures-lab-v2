@@ -38,7 +38,8 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
   const [departments, setDepartments] = useState<DynamicDepartmentSummary[]>([]);
   const [editing, setEditing] = useState<UserProfile | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  const [noticeTarget, setNoticeTarget] = useState<UserProfile | null>(null);
+  const [noticeModalOpen, setNoticeModalOpen] = useState(false);
+  const [noticeSelectedUid, setNoticeSelectedUid] = useState<string>('');
   const [noticeDays, setNoticeDays] = useState<number>(30);
   const [noticeStartDate, setNoticeStartDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [noticeReason, setNoticeReason] = useState<string>('');
@@ -216,18 +217,41 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     }
   };
 
-  const openNoticeModal = (emp: UserProfile) => {
+  const noticeEligibleEmployees = employees.filter((e) => e.role !== 'admin' && e.role !== 'client');
+  const noticeTarget = noticeEligibleEmployees.find((e) => e.uid === noticeSelectedUid) || null;
+  const onNoticeCount = employees.filter((e) => e.noticePeriod?.active).length;
+
+  const openNoticeModal = (emp?: UserProfile) => {
     setErr('');
     setMsg('');
-    setNoticeTarget(emp);
-    setNoticeDays(emp.noticePeriod?.active ? emp.noticePeriod.days : 30);
-    setNoticeStartDate(emp.noticePeriod?.active ? emp.noticePeriod.startDate : new Date().toISOString().slice(0, 10));
-    setNoticeReason(emp.noticePeriod?.active ? emp.noticePeriod.reason || '' : '');
+    if (emp) {
+      setNoticeSelectedUid(emp.uid);
+      setNoticeDays(emp.noticePeriod?.active ? emp.noticePeriod.days : 30);
+      setNoticeStartDate(emp.noticePeriod?.active ? emp.noticePeriod.startDate : new Date().toISOString().slice(0, 10));
+      setNoticeReason(emp.noticePeriod?.active ? emp.noticePeriod.reason || '' : '');
+    } else {
+      setNoticeSelectedUid('');
+      setNoticeDays(30);
+      setNoticeStartDate(new Date().toISOString().slice(0, 10));
+      setNoticeReason('');
+    }
+    setNoticeModalOpen(true);
+  };
+
+  const handleNoticeEmployeeChange = (uid: string) => {
+    setNoticeSelectedUid(uid);
+    const emp = noticeEligibleEmployees.find((e) => e.uid === uid);
+    setNoticeDays(emp?.noticePeriod?.active ? emp.noticePeriod.days : 30);
+    setNoticeStartDate(emp?.noticePeriod?.active ? emp.noticePeriod.startDate : new Date().toISOString().slice(0, 10));
+    setNoticeReason(emp?.noticePeriod?.active ? emp.noticePeriod.reason || '' : '');
   };
 
   const handleSaveNoticePeriod = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!noticeTarget) return;
+    if (!noticeTarget) {
+      setErr('Please select an employee to put on notice period.');
+      return;
+    }
     const daysNum = Math.floor(Number(noticeDays));
     if (!Number.isFinite(daysNum) || daysNum < 1 || daysNum > 365) {
       setErr('Notice period must be between 1 and 365 days.');
@@ -247,7 +271,7 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
         `Notice period set for "${noticeTarget.displayName}": ${daysNum} day(s)` +
           (np?.endDate ? ` (Last working day: ${fmtShortDate(np.endDate)}).` : '.')
       );
-      setNoticeTarget(null);
+      setNoticeModalOpen(false);
       load();
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Could not update notice period.');
@@ -264,7 +288,7 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     try {
       await empApi.clearNoticePeriod(noticeTarget.uid);
       setMsg(`Removed active notice period for "${noticeTarget.displayName}".`);
-      setNoticeTarget(null);
+      setNoticeModalOpen(false);
       load();
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Could not remove notice period.');
@@ -284,9 +308,19 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
             Assign department, designation, role &amp; reporting manager. Reassigning a department automatically updates login redirect.
           </p>
         </div>
-        <button type="button" onClick={openCreate} className="btn-primary py-2 text-xs">
-          <Plus className="h-3.5 w-3.5" /> Add Employee
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openNoticeModal()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100"
+          >
+            <Clock className="h-3.5 w-3.5" />
+            Notice Period{onNoticeCount > 0 ? ` (${onNoticeCount})` : ''}
+          </button>
+          <button type="button" onClick={openCreate} className="btn-primary py-2 text-xs">
+            <Plus className="h-3.5 w-3.5" /> Add Employee
+          </button>
+        </div>
       </div>
 
       {err && <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800"><AlertCircle className="h-4 w-4" />{err}</div>}
@@ -333,16 +367,41 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex flex-col items-start gap-1">
-                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${emp.active ? 'bg-[#e4f3ea] text-[#177045]' : 'bg-[#fbeaea] text-[#b43c3c]'}`}>
-                          {emp.active ? 'Active' : 'Inactive'}
-                        </span>
-                        {emp.noticePeriod?.active && (
-                          <span
-                            title={`Notice period: ${emp.noticePeriod.startDate} to ${emp.noticePeriod.endDate}${emp.noticePeriod.reason ? ` — ${emp.noticePeriod.reason}` : ''}`}
-                            className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 whitespace-nowrap"
-                          >
-                            <Clock className="h-2.5 w-2.5" /> Notice · {emp.noticePeriod.days}d (till {fmtShortDate(emp.noticePeriod.endDate)})
+                        {!emp.active ? (
+                          <span className="inline-flex rounded-full bg-[#fbeaea] px-2.5 py-0.5 text-[11px] font-semibold text-[#b43c3c]">
+                            Inactive
                           </span>
+                        ) : emp.role === 'client' ? (
+                          <span className="inline-flex rounded-full bg-[#e4f3ea] px-2.5 py-0.5 text-[11px] font-semibold text-[#177045]">
+                            Active
+                          </span>
+                        ) : emp.noticePeriod?.active ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openNoticeModal(emp)}
+                              title={`Notice period: ${emp.noticePeriod.startDate} to ${emp.noticePeriod.endDate}${emp.noticePeriod.reason ? ` — ${emp.noticePeriod.reason}` : ''}. Click to edit or remove.`}
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 transition hover:bg-amber-200 whitespace-nowrap"
+                            >
+                              <Clock className="h-3 w-3" /> Notice Period
+                            </button>
+                            <span className="text-[10px] font-semibold text-amber-800 whitespace-nowrap">
+                              {emp.noticePeriod.days} days · till {fmtShortDate(emp.noticePeriod.endDate)}
+                            </span>
+                          </>
+                        ) : emp.role === 'admin' ? (
+                          <span className="inline-flex rounded-full bg-[#e4f3ea] px-2.5 py-0.5 text-[11px] font-semibold text-[#177045]">
+                            Working
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openNoticeModal(emp)}
+                            title="Currently Working. Click to manually place on Notice Period."
+                            className="inline-flex rounded-full bg-[#e4f3ea] px-2.5 py-0.5 text-[11px] font-semibold text-[#177045] transition hover:bg-[#d1ebd9]"
+                          >
+                            Working
+                          </button>
                         )}
                       </div>
                     </td>
@@ -373,19 +432,17 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                               >
                                 <Trash2 className="h-3 w-3" /> Delete
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => openNoticeModal(emp)}
-                                aria-label={`Notice Period for ${emp.displayName}`}
-                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-                                  emp.noticePeriod?.active
-                                    ? 'border-amber-400 bg-amber-100 text-amber-900 hover:bg-amber-200'
-                                    : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                }`}
-                              >
-                                <Clock className="h-3 w-3" />
-                                {emp.noticePeriod?.active ? `Notice (${emp.noticePeriod.days}d)` : 'Notice Period'}
-                              </button>
+                              {emp.noticePeriod?.active && (
+                                <button
+                                  type="button"
+                                  onClick={() => openNoticeModal(emp)}
+                                  aria-label={`Manage Notice Period for ${emp.displayName}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-200"
+                                >
+                                  <Clock className="h-3 w-3" />
+                                  Notice ({emp.noticePeriod.days}d)
+                                </button>
+                              )}
                             </>
                           )}
                         </div>
@@ -636,27 +693,47 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
         </div>
       )}
 
-      {noticeTarget && (
+      {noticeModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/55 p-4">
           <form onSubmit={handleSaveNoticePeriod} className="card-surface w-full max-w-md space-y-4 p-5">
             <div className="flex items-start justify-between border-b border-[#edf1f4] pb-3">
               <div>
                 <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#16232e]">
                   <Clock className="h-4 w-4 text-amber-600" />
-                  Notice Period
+                  Assign Notice Period
                 </h3>
                 <p className="mt-0.5 text-[11.5px] text-[#6d7f8e]">
-                  {noticeTarget.displayName} · {noticeTarget.email}
+                  Manually select only the employee you want to place on notice period.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setNoticeTarget(null)}
+                onClick={() => setNoticeModalOpen(false)}
                 className="rounded-lg p-1 text-[#738391] hover:bg-[#f1f5f9]"
                 aria-label="Close notice period dialog"
               >
                 <X className="h-4 w-4" />
               </button>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">
+                Select Employee <span className="text-rose-500">*</span>
+              </label>
+              <select
+                required
+                value={noticeSelectedUid}
+                onChange={(e) => handleNoticeEmployeeChange(e.target.value)}
+                className="field-input text-xs"
+              >
+                <option value="">-- Choose an employee --</option>
+                {noticeEligibleEmployees.map((emp) => (
+                  <option key={emp.uid} value={emp.uid}>
+                    {emp.displayName} ({ROLE_META[emp.role].short})
+                    {emp.noticePeriod?.active ? ` — On Notice (${emp.noticePeriod.days}d)` : ''}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -731,7 +808,7 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#edf1f4] pt-3">
               <div>
-                {noticeTarget.noticePeriod?.active && (
+                {noticeTarget?.noticePeriod?.active && (
                   <button
                     type="button"
                     disabled={noticeBusy}
@@ -746,14 +823,14 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                 <button
                   type="button"
                   disabled={noticeBusy}
-                  onClick={() => setNoticeTarget(null)}
+                  onClick={() => setNoticeModalOpen(false)}
                   className="btn-secondary"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={noticeBusy}
+                  disabled={noticeBusy || !noticeTarget}
                   className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-amber-700 disabled:opacity-50"
                 >
                   {noticeBusy ? 'Saving...' : 'Save Notice Period'}
