@@ -155,7 +155,6 @@ export const SIDEBAR_ACCESS_ITEMS: SidebarAccessItem[] = [
   { key: 'uploads', label: 'Uploads / Submissions', group: 'Main / Department' },
   { key: 'approved', label: 'Approved Work', group: 'Main / Department' },
   { key: 'notifications', label: 'Notifications', group: 'Main / Department' },
-  { key: 'projects_progress', label: 'Project Progress', group: 'Projects & Workspace' },
   { key: 'projects_new', label: 'Start New Project', group: 'Projects & Workspace' },
   { key: 'dept_calendar', label: 'Calendar', group: 'Projects & Workspace' },
   { key: 'dept_chat', label: 'Team Chat', group: 'Projects & Workspace' },

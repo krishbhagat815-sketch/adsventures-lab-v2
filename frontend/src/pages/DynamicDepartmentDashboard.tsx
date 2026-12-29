@@ -21,7 +21,6 @@ import {
   PlusCircle,
   RefreshCw,
   ShieldAlert,
-  TrendingUp,
   Upload,
   User,
   Users,
@@ -244,7 +243,7 @@ export function DynamicDepartmentDashboard({
             canSeeDeptItem(item)
         );
         const showProjectsGroup =
-          visibleDeptTaskItems.length > 0 || canSee('projects_progress') || canSee('projects_new');
+          visibleDeptTaskItems.length > 0 || canSee('projects_new');
         const showHrGroup =
           canSee('hr_approvals') ||
           (portalUser?.role === 'hr_manager' && (canSee('hr_employees') || canSee('hr_attendance_sheet'))) ||
@@ -303,19 +302,6 @@ export function DynamicDepartmentDashboard({
             </button>
             {projectsExpanded && (
               <div className="ml-4 mt-0.5 space-y-0.5 border-l border-[#3a4f62] pl-2">
-                {canSee('projects_progress') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveKey('projects_progress');
-                      setMobileOpen(false);
-                    }}
-                    className={sideBtnCls(activeKey === 'projects_progress')}
-                  >
-                    <TrendingUp className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
-                    <span>Project Progress</span>
-                  </button>
-                )}
                 {canSee('projects_new') && (
                   <button
                     type="button"
