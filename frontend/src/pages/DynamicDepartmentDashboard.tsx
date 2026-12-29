@@ -232,14 +232,19 @@ export function DynamicDepartmentDashboard({
           if (item.section === 'overview') return allowedSet.has('dashboard');
           return allowedSet.has(item.section) || allowedSet.has(item.key);
         };
+        const visibleDeptTaskItems = ws.department.menuItems.filter(
+          (item) => item.section === 'tasks' && canSeeDeptItem(item)
+        );
         const visibleDeptItems = ws.department.menuItems.filter(
           (item) =>
             item.section !== 'profile' &&
             item.section !== 'projects' &&
             item.section !== 'revisions' &&
+            item.section !== 'tasks' &&
             canSeeDeptItem(item)
         );
-        const showProjectsGroup = canSee('projects_progress') || canSee('projects_new');
+        const showProjectsGroup =
+          visibleDeptTaskItems.length > 0 || canSee('projects_progress') || canSee('projects_new');
         const showHrGroup =
           canSee('hr_approvals') ||
           (portalUser?.role === 'hr_manager' && (canSee('hr_employees') || canSee('hr_attendance_sheet'))) ||
@@ -324,6 +329,23 @@ export function DynamicDepartmentDashboard({
                     <span>Start New Project</span>
                   </button>
                 )}
+                {visibleDeptTaskItems.map((item) => {
+                  const Icon = iconForSection(item.section);
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => {
+                        setActiveKey(item.key);
+                        setMobileOpen(false);
+                      }}
+                      className={sideBtnCls(item.key === activeKey)}
+                    >
+                      <Icon className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
