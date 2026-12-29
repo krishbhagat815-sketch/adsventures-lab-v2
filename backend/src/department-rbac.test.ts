@@ -1630,3 +1630,38 @@ test('Dynamic Dept 25: HR creates & sends letterhead payroll slip -> employee se
   assert.equal((await req(`/api/payroll/${slipId}`, { token: veToken })).status, 403);
   assert.equal((await req('/api/payroll/me', { token: veToken })).data.slips.some((s: any) => s.id === slipId), false);
 });
+
+test('Dynamic Dept 26: Admin account is strictly hidden from all non-Admin user lists, reports, HR, payroll & attendance', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Admin CAN see themselves in /api/users and /api/hr/employees
+  assert.ok((await req('/api/users', { token: adminToken })).data.users.some((u: any) => u.role === 'admin'));
+  assert.ok((await req('/api/hr/employees', { token: adminToken })).data.employees.some((u: any) => u.role === 'admin'));
+
+  // Non-Admin users (Sr. PM, HR, Jr. GD) MUST NEVER see Admin in /api/users
+  for (const tok of [hrToken, srPmToken, gdToken]) {
+    assert.equal((await req('/api/users', { token: tok })).data.users.some((u: any) => u.role === 'admin'), false);
+  }
+
+  // HR MUST NOT see Admin in HR Employees, Payroll Employees, Attendance Overview, or Employee Reports
+  assert.equal((await req('/api/hr/employees', { token: hrToken })).data.employees.some((u: any) => u.role === 'admin'), false);
+  assert.equal((await req('/api/payroll/employees', { token: hrToken })).data.employees.some((u: any) => u.role === 'admin'), false);
+  assert.equal((await req('/api/attendance/overview', { token: hrToken })).data.records.some((r: any) => r.role === 'admin'), false);
+  assert.equal((await req('/api/reports/employees?period=daily', { token: hrToken })).data.records.some((r: any) => r.role === 'admin'), false);
+  assert.equal((await req('/api/reports/employees?period=daily', { token: srPmToken })).data.records.some((r: any) => r.role === 'admin'), false);
+});

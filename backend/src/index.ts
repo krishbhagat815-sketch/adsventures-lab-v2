@@ -989,7 +989,9 @@ userRouter.get('/dept/:slug', async (req, res) => {
     return;
   }
 
-  const members = allUsers.filter((u) => resolveUserDepartmentSlug(u) === slug);
+  const members = allUsers.filter(
+    (u) => resolveUserDepartmentSlug(u) === slug && (actor.role === 'admin' || u.role !== 'admin')
+  );
   const memberIds = new Set(members.map((m) => m.uid));
   const tasks = allTasks.filter((t) =>
     slug === 'hr'
@@ -1191,7 +1193,8 @@ app.get('/api/users', async (req, res) => {
     res.json({ users: all.filter((u) => u.uid === actor.uid) });
     return;
   }
-  res.json({ users: all });
+  // Admin account must NEVER be visible to non-Admin users — only Admin sees themselves!
+  res.json({ users: actor.role === 'admin' ? all : all.filter((u) => u.role !== 'admin') });
 });
 
 // Manager-Controlled 8-Level Access Permissions (Diagram 3)
@@ -2560,7 +2563,9 @@ app.get('/api/reports/employees', async (req, res) => {
     store.listHrRequests(),
   ]);
 
-  const internalUsers = allUsers.filter((u) => u.role !== 'client');
+  const internalUsers = allUsers.filter(
+    (u) => u.role !== 'client' && (actor.role === 'admin' || u.role !== 'admin')
+  );
 
   let scope: 'all' | 'team' | 'self' = 'self';
   let visibleUsers: UserProfile[];
@@ -2864,9 +2869,9 @@ app.get('/api/attendance/overview', async (req, res) => {
   ]);
   const byUid = new Map(existingRecords.map((r) => [r.uid, r]));
 
-  // Include ALL internal employees so anyone punching IN/OUT reflects live on the sheet!
+  // Include ALL internal employees (hide Admin from non-Admin HR views!)
   const sheet: AttendanceRecord[] = users
-    .filter((u) => u.role !== 'client')
+    .filter((u) => u.role !== 'client' && (actor.role === 'admin' || u.role !== 'admin'))
     .map((u) => {
       const rec = byUid.get(u.uid);
       if (rec) return enrichAttendance(rec);
@@ -3201,7 +3206,9 @@ app.get('/api/chat', async (req, res) => {
   const allUsers = await store.listUsers();
   const canManage = canManageChatMembers(actor);
   const enabled = isChatEnabled(actor);
-  const enabledMemberUids = allUsers.filter((u) => isChatEnabled(u)).map((u) => u.uid);
+  const enabledMemberUids = allUsers
+    .filter((u) => isChatEnabled(u) && (actor.role === 'admin' || u.role !== 'admin'))
+    .map((u) => u.uid);
 
   if (!enabled) {
     res.json({
@@ -3525,7 +3532,7 @@ app.get('/api/payroll/employees', async (req, res) => {
   }
   const allUsers = await store.listUsers();
   const list = allUsers
-    .filter((u) => u.active && u.role !== 'client')
+    .filter((u) => u.active && u.role !== 'client' && (actor.role === 'admin' || u.role !== 'admin'))
     .map((u) => sanitizeUser({ ...u, departmentSlug: resolveUserDepartmentSlug(u) }));
   res.json({ employees: list });
 });
@@ -3809,10 +3816,12 @@ app.get('/api/hr/departments', requireHrOrAdmin, async (_req, res) => {
   });
 });
 
-app.get('/api/hr/employees', requireHrOrAdmin, async (_req, res) => {
+app.get('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
+  const actor = req.user!;
   const users = await store.listUsers();
+  const visible = actor.role === 'admin' ? users : users.filter((u) => u.role !== 'admin');
   res.json({
-    employees: users.map((u) =>
+    employees: visible.map((u) =>
       sanitizeUser({
         ...u,
         departmentSlug: resolveUserDepartmentSlug(u),
