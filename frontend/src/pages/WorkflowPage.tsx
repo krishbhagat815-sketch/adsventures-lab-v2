@@ -25,7 +25,8 @@ type WorkflowQueueTab = 'my_queue' | 'sent' | 'completed' | 'all';
 function isWorkflowOwnedByUser(wf: WorkflowItem, user: { uid: string; role: string } | null): boolean {
   if (!user || wf.stage === 'reported') return false;
   if (user.role === 'admin') return true;
-  if ((wf.stage === 'scripting' || wf.stage === 'ready_to_publish') && wf.assignedJuniorUid) {
+  // If explicitly assigned to a specific user UID, strictly show ONLY to that user
+  if (wf.assignedJuniorUid) {
     return wf.assignedJuniorUid === user.uid;
   }
   if (wf.currentOwnerRole === user.role) return true;
@@ -169,11 +170,12 @@ export function WorkflowPage() {
     [items]
   );
   const visibleItems = useMemo(() => {
+    if (user?.role !== 'admin') return myQueueItems;
     if (queueTab === 'my_queue') return myQueueItems;
     if (queueTab === 'sent') return sentItems;
     if (queueTab === 'completed') return completedItems;
     return items;
-  }, [queueTab, myQueueItems, sentItems, completedItems, items]);
+  }, [user?.role, queueTab, myQueueItems, sentItems, completedItems, items]);
 
   if (user?.role === 'hr_manager') {
     return (
@@ -359,50 +361,59 @@ export function WorkflowPage() {
         </form>
       )}
 
-      {/* Queue Filter Tabs (keeps submitted items out of the sender's active queue) */}
-      <div className="flex flex-wrap items-center gap-2">
-        {(
-          [
-            { key: 'my_queue', label: 'My Queue (Action Needed)', count: myQueueItems.length },
-            { key: 'sent', label: 'Sent / With Others', count: sentItems.length },
-            { key: 'completed', label: 'Completed', count: completedItems.length },
-            ...(user && ['admin', 'sr_pm', 'jr_pm'].includes(user.role)
-              ? [{ key: 'all' as const, label: 'All Workflows', count: items.length }]
-              : []),
-          ] as { key: WorkflowQueueTab; label: string; count: number }[]
-        ).map((tab) => {
-          const active = queueTab === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setQueueTab(tab.key)}
-              className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
-                active
-                  ? 'border-[#2d4a63] bg-[#2d4a63] text-white shadow-sm'
-                  : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
-                  active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+      {/* Queue Header: non-Admin sees ONLY tasks assigned to them; Admin gets full oversight tabs */}
+      {user?.role === 'admin' ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { key: 'my_queue', label: 'My Queue (Action Needed)', count: myQueueItems.length },
+              { key: 'sent', label: 'Sent / With Others', count: sentItems.length },
+              { key: 'completed', label: 'Completed', count: completedItems.length },
+              { key: 'all', label: 'All Workflows', count: items.length },
+            ] as { key: WorkflowQueueTab; label: string; count: number }[]
+          ).map((tab) => {
+            const active = queueTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setQueueTab(tab.key)}
+                className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
+                  active
+                    ? 'border-[#2d4a63] bg-[#2d4a63] text-white shadow-sm'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
                 }`}
               >
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+                <span>{tab.label}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                    active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-2 rounded-full border border-[#2d4a63] bg-[#2d4a63] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm">
+            <span>Assigned to Me</span>
+            <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+              {myQueueItems.length}
+            </span>
+          </span>
+        </div>
+      )}
 
       {/* Workflow Cards */}
       {loading ? (
         <div className="card-surface p-8 text-center text-sm text-slate-500">Loading content pipeline...</div>
       ) : visibleItems.length === 0 ? (
         <div className="card-surface p-8 text-center text-sm text-slate-500">
-          {queueTab === 'my_queue'
-            ? 'No workflows pending in your queue right now. Items you submit to Sr. Project Manager automatically move to "Sent / With Others".'
+          {user?.role !== 'admin' || queueTab === 'my_queue'
+            ? 'No tasks assigned to you right now. Tasks assigned to you will appear here automatically.'
             : queueTab === 'sent'
               ? 'No workflows currently waiting with other teams.'
               : queueTab === 'completed'

@@ -152,6 +152,8 @@ export function applyWorkflowAction(
       if (input.scriptText) item.scriptText = input.scriptText;
       item.stage = 'pm_requirements';
       item.currentOwnerRole = 'sr_pm';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, 'Scripts & sub-content submitted to Sr. PM', 'YES', comment);
       break;
 
@@ -160,6 +162,8 @@ export function applyWorkflowAction(
       if (!roleIs('sr_pm')) return deny('Only Sr. PM or Admin can review production requirements.');
       item.stage = 'production_coord';
       item.currentOwnerRole = 'jr_pm';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, 'Production requirements reviewed & sent to Jr. PM', 'YES', comment);
       break;
 
@@ -168,6 +172,8 @@ export function applyWorkflowAction(
       if (!roleIs('jr_pm', 'sr_pm')) return deny('Only Jr. PM or Sr. PM can dispatch shoot.');
       item.stage = 'shooting';
       item.currentOwnerRole = 'sr_vg';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, 'Production coordinated & assigned to Sr./Jr. Videographer', 'YES', comment);
       break;
 
@@ -177,6 +183,8 @@ export function applyWorkflowAction(
       item.rawFootageBy = actor.uid;
       item.stage = 'raw_footage_review';
       item.currentOwnerRole = 'sr_pm';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, 'Raw footage uploaded & sent to Sr. Project Manager', 'YES', comment);
       break;
 
@@ -185,6 +193,8 @@ export function applyWorkflowAction(
       if (!roleIs('sr_pm')) return deny('Only Sr. PM or Admin can assign to Sr. Video Editor / Sr. Graphic Designer.');
       item.assignedCreativeLead = input.creativeLead || item.assignedCreativeLead || 'sr_ve';
       item.assignedCreativeJunior = input.creativeJunior ?? item.assignedCreativeJunior ?? null;
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       item.stage = 'creative_production';
       item.currentOwnerRole = item.assignedCreativeLead;
       addEvent(
@@ -203,6 +213,8 @@ export function applyWorkflowAction(
       }
       item.stage = 'first_review';
       item.currentOwnerRole = 'jr_pm';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, 'Creative draft submitted for 1st-Level Review (Jr. PM)', 'YES', comment);
       break;
 
@@ -211,6 +223,8 @@ export function applyWorkflowAction(
       if (!roleIs('jr_pm', 'sr_pm')) return deny('Only Jr. PM or Sr. PM can perform 1st-Level Review.');
       item.stage = 'second_review';
       item.currentOwnerRole = 'sr_pm';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, '1st-Level Review Approved → sent to Sr. PM', 'YES', comment);
       break;
 
@@ -222,6 +236,8 @@ export function applyWorkflowAction(
       item.internalApproved = false;
       item.stage = 'creative_production';
       item.currentOwnerRole = item.assignedCreativeLead || 'sr_ve';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, '1st-Level Review Rejected → Revision sent to Creative Team', 'NO', comment);
       break;
 
@@ -231,6 +247,8 @@ export function applyWorkflowAction(
       item.internalApproved = true;
       item.stage = 'client_review';
       item.currentOwnerRole = 'client';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, '2nd-Level Review Approved → sent to Client Portal', 'YES', comment);
       break;
 
@@ -242,6 +260,8 @@ export function applyWorkflowAction(
       item.internalApproved = false;
       item.stage = 'creative_production';
       item.currentOwnerRole = item.assignedCreativeLead || 'sr_ve';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, '2nd-Level Review Rejected → Revision sent to Creative Team', 'NO', comment);
       break;
 
@@ -254,6 +274,8 @@ export function applyWorkflowAction(
       item.dmmPostClientAssigned = false;
       item.stage = 'post_client_pm_handoff';
       item.currentOwnerRole = 'sr_pm';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, 'Client Approved → sent to Sr. Project Manager to assign Sr. DMM', 'YES', comment);
       break;
 
@@ -269,6 +291,8 @@ export function applyWorkflowAction(
       // Exact Flowchart Rule: Client NOT approved ALSO goes to Sr. Project Manager!
       item.stage = 'raw_footage_review';
       item.currentOwnerRole = 'sr_pm';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, 'Client Requested Revisions (NO) → routed to Sr. Project Manager', 'NO', comment);
       break;
 
@@ -349,6 +373,8 @@ export function applyWorkflowAction(
         item.stage = 'second_review';
       }
       item.currentOwnerRole = 'sr_pm';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, 'Direct Submit to Sr. Project Manager (bypassed sequential lock)', undefined, comment);
       break;
 
@@ -364,6 +390,8 @@ export function applyWorkflowAction(
         item.stage = 'second_review';
       }
       item.currentOwnerRole = 'sr_pm';
+      item.assignedJuniorUid = null;
+      item.assignedJuniorName = null;
       addEvent(item, actor, 'Direct Self-Approve → sent to Sr. Project Manager', 'YES', comment);
       break;
 
