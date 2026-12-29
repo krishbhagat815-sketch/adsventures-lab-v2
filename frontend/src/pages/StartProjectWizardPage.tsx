@@ -2,6 +2,7 @@ import { AlertCircle, Check, CheckCircle2, Plus, X } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import type { PageKey } from '../components/Layout';
+import { MonthPicker } from '../components/MonthPicker';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_META, type ClientRecord, type WorkflowItem } from '../types';
 
@@ -501,12 +502,10 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
                 <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
                   Month <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="month"
-                  required
+                <MonthPicker
                   value={month}
-                  onChange={(e) => handleMonthChange(e.target.value)}
-                  className="field-input"
+                  onChange={handleMonthChange}
+                  ariaLabel="Project cycle month"
                 />
               </div>
             </div>

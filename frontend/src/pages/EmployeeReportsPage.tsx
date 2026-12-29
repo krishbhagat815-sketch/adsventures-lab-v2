@@ -12,6 +12,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { subscribeTaskSync } from '../components/liveSync';
+import { MonthPicker } from '../components/MonthPicker';
 import { RoleBadge } from '../components/RoleBadge';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -308,15 +309,18 @@ export function EmployeeReportsPage({ selfOnly = false }: { selfOnly?: boolean }
           </div>
 
           {period === 'monthly' ? (
-            <input
-              type="month"
-              aria-label="Report month"
-              value={date.slice(0, 7)}
-              onChange={(e) => {
-                if (e.target.value) setDate(`${e.target.value}-01`);
-              }}
-              className="rounded-xl border border-[#dce3e9] bg-white px-3 py-1.5 text-xs font-semibold text-[#16232e]"
-            />
+            <div className="w-[180px]">
+              <MonthPicker
+                value={date.slice(0, 7)}
+                ariaLabel="Report month"
+                allowClear={false}
+                align="right"
+                onChange={(ym) => {
+                  if (ym) setDate(`${ym}-01`);
+                }}
+                className="w-full rounded-xl border border-[#dce3e9] bg-white px-3 py-1.5 text-xs font-semibold text-[#16232e]"
+              />
+            </div>
           ) : (
             <input
               type="date"
