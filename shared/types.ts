@@ -108,6 +108,17 @@ export interface DepartmentHistoryEntry {
   changedByUid: string;
 }
 
+export interface NoticePeriodInfo {
+  active: boolean;
+  days: number;
+  startDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD (calculated from startDate + days)
+  reason?: string;
+  setByUid?: string;
+  setByName?: string;
+  updatedAt?: string;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -162,6 +173,8 @@ export interface UserProfile {
     esic: number;
     securityDeposit: number;
   };
+  /** Optional HR-assigned notice period details. */
+  noticePeriod?: NoticePeriodInfo | null;
   permissions: ModulePermissionMap;
   createdAt: string;
   updatedAt: string;

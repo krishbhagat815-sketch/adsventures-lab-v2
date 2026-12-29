@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, History, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, History, Pencil, Plus, Trash2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, type DynamicDepartmentSummary } from '../api';
 import { RoleBadge } from '../components/RoleBadge';
@@ -7,6 +7,27 @@ import { ROLE_META, type Role, type UserProfile } from '../types';
 const ALL_ROLES: Role[] = [
   'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client', 'admin',
 ];
+
+const NOTICE_DAY_PRESETS = [7, 15, 30, 45, 60, 90];
+
+function calcEndDateIso(startDate: string, days: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !Number.isFinite(days) || days < 1) return '';
+  const [y, m, d] = startDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + Math.floor(days));
+  return dt.toISOString().slice(0, 10);
+}
+
+function fmtShortDate(iso: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
 
 export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }) {
   const isHrMode = mode === 'hr';
@@ -17,6 +38,11 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
   const [departments, setDepartments] = useState<DynamicDepartmentSummary[]>([]);
   const [editing, setEditing] = useState<UserProfile | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [noticeTarget, setNoticeTarget] = useState<UserProfile | null>(null);
+  const [noticeDays, setNoticeDays] = useState<number>(30);
+  const [noticeStartDate, setNoticeStartDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [noticeReason, setNoticeReason] = useState<string>('');
+  const [noticeBusy, setNoticeBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
@@ -190,6 +216,63 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     }
   };
 
+  const openNoticeModal = (emp: UserProfile) => {
+    setErr('');
+    setMsg('');
+    setNoticeTarget(emp);
+    setNoticeDays(emp.noticePeriod?.active ? emp.noticePeriod.days : 30);
+    setNoticeStartDate(emp.noticePeriod?.active ? emp.noticePeriod.startDate : new Date().toISOString().slice(0, 10));
+    setNoticeReason(emp.noticePeriod?.active ? emp.noticePeriod.reason || '' : '');
+  };
+
+  const handleSaveNoticePeriod = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noticeTarget) return;
+    const daysNum = Math.floor(Number(noticeDays));
+    if (!Number.isFinite(daysNum) || daysNum < 1 || daysNum > 365) {
+      setErr('Notice period must be between 1 and 365 days.');
+      return;
+    }
+    setNoticeBusy(true);
+    setErr('');
+    setMsg('');
+    try {
+      const res = await empApi.setNoticePeriod(noticeTarget.uid, {
+        days: daysNum,
+        startDate: noticeStartDate,
+        reason: noticeReason.trim() || undefined,
+      });
+      const np = res.employee.noticePeriod;
+      setMsg(
+        `Notice period set for "${noticeTarget.displayName}": ${daysNum} day(s)` +
+          (np?.endDate ? ` (Last working day: ${fmtShortDate(np.endDate)}).` : '.')
+      );
+      setNoticeTarget(null);
+      load();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Could not update notice period.');
+    } finally {
+      setNoticeBusy(false);
+    }
+  };
+
+  const handleClearNoticePeriod = async () => {
+    if (!noticeTarget) return;
+    setNoticeBusy(true);
+    setErr('');
+    setMsg('');
+    try {
+      await empApi.clearNoticePeriod(noticeTarget.uid);
+      setMsg(`Removed active notice period for "${noticeTarget.displayName}".`);
+      setNoticeTarget(null);
+      load();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Could not remove notice period.');
+    } finally {
+      setNoticeBusy(false);
+    }
+  };
+
   const deptMap = new Map(departments.map((d) => [d.slug, d.name]));
 
   return (
@@ -249,36 +332,61 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                       </code>
                     </td>
                     <td className="px-3 py-3">
-                      <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${emp.active ? 'bg-[#e4f3ea] text-[#177045]' : 'bg-[#fbeaea] text-[#b43c3c]'}`}>
-                        {emp.active ? 'Active' : 'Inactive'}
-                      </span>
+                      <div className="flex flex-col items-start gap-1">
+                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${emp.active ? 'bg-[#e4f3ea] text-[#177045]' : 'bg-[#fbeaea] text-[#b43c3c]'}`}>
+                          {emp.active ? 'Active' : 'Inactive'}
+                        </span>
+                        {emp.noticePeriod?.active && (
+                          <span
+                            title={`Notice period: ${emp.noticePeriod.startDate} to ${emp.noticePeriod.endDate}${emp.noticePeriod.reason ? ` — ${emp.noticePeriod.reason}` : ''}`}
+                            className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 whitespace-nowrap"
+                          >
+                            <Clock className="h-2.5 w-2.5" /> Notice · {emp.noticePeriod.days}d (till {fmtShortDate(emp.noticePeriod.endDate)})
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-5 py-3">
                       {!(isHrMode && emp.role === 'admin') ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
                           <button type="button" onClick={() => openEdit(emp)} className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334656] hover:bg-[#f4f7f9]">
                             <Pencil className="h-3 w-3" /> Edit
                           </button>
                           {emp.role !== 'admin' && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (!window.confirm(`Delete employee "${emp.displayName}"? Historical tasks and audit records will be preserved.`)) return;
-                                setErr('');
-                                setMsg('');
-                                try {
-                                  await empApi.deleteEmployee(emp.uid);
-                                  setMsg(`Deleted employee "${emp.displayName}".`);
-                                  load();
-                                } catch (error) {
-                                  setErr(error instanceof Error ? error.message : 'Could not delete employee.');
-                                }
-                              }}
-                              aria-label={`Delete ${emp.displayName}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
-                            >
-                              <Trash2 className="h-3 w-3" /> Delete
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!window.confirm(`Delete employee "${emp.displayName}"? Historical tasks and audit records will be preserved.`)) return;
+                                  setErr('');
+                                  setMsg('');
+                                  try {
+                                    await empApi.deleteEmployee(emp.uid);
+                                    setMsg(`Deleted employee "${emp.displayName}".`);
+                                    load();
+                                  } catch (error) {
+                                    setErr(error instanceof Error ? error.message : 'Could not delete employee.');
+                                  }
+                                }}
+                                aria-label={`Delete ${emp.displayName}`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                <Trash2 className="h-3 w-3" /> Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openNoticeModal(emp)}
+                                aria-label={`Notice Period for ${emp.displayName}`}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                  emp.noticePeriod?.active
+                                    ? 'border-amber-400 bg-amber-100 text-amber-900 hover:bg-amber-200'
+                                    : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                }`}
+                              >
+                                <Clock className="h-3 w-3" />
+                                {emp.noticePeriod?.active ? `Notice (${emp.noticePeriod.days}d)` : 'Notice Period'}
+                              </button>
+                            </>
                           )}
                         </div>
                       ) : (
@@ -523,6 +631,134 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
               <button type="submit" className="btn-primary">{editing ? 'Save Changes' : 'Create Employee'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {noticeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/55 p-4">
+          <form onSubmit={handleSaveNoticePeriod} className="card-surface w-full max-w-md space-y-4 p-5">
+            <div className="flex items-start justify-between border-b border-[#edf1f4] pb-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#16232e]">
+                  <Clock className="h-4 w-4 text-amber-600" />
+                  Notice Period
+                </h3>
+                <p className="mt-0.5 text-[11.5px] text-[#6d7f8e]">
+                  {noticeTarget.displayName} · {noticeTarget.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNoticeTarget(null)}
+                className="rounded-lg p-1 text-[#738391] hover:bg-[#f1f5f9]"
+                aria-label="Close notice period dialog"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[#556776]">
+                Quick Select Duration (Days)
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {NOTICE_DAY_PRESETS.map((d) => {
+                  const selected = Number(noticeDays) === d;
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setNoticeDays(d)}
+                      className={`rounded-lg border px-2.5 py-2 text-xs font-bold transition ${
+                        selected
+                          ? 'border-amber-500 bg-amber-500 text-white shadow-sm'
+                          : 'border-[#dce3e9] bg-white text-[#334656] hover:border-amber-300 hover:bg-amber-50'
+                      }`}
+                    >
+                      {d} Days
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Custom Days (1–365)</label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={365}
+                  value={noticeDays}
+                  onChange={(e) => setNoticeDays(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                  className="field-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Start Date</label>
+                <input
+                  type="date"
+                  required
+                  value={noticeStartDate}
+                  onChange={(e) => setNoticeStartDate(e.target.value)}
+                  className="field-input"
+                />
+              </div>
+            </div>
+
+            {calcEndDateIso(noticeStartDate, noticeDays) && (
+              <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5">
+                <span className="text-[11.5px] font-semibold text-amber-900">Last Working Day</span>
+                <span className="text-xs font-extrabold text-amber-950">
+                  {fmtShortDate(calcEndDateIso(noticeStartDate, noticeDays))} ({noticeDays} days)
+                </span>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Note / Reason (Optional)</label>
+              <input
+                value={noticeReason}
+                onChange={(e) => setNoticeReason(e.target.value)}
+                maxLength={300}
+                placeholder="e.g., Resignation submitted, handover in progress..."
+                className="field-input text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#edf1f4] pt-3">
+              <div>
+                {noticeTarget.noticePeriod?.active && (
+                  <button
+                    type="button"
+                    disabled={noticeBusy}
+                    onClick={handleClearNoticePeriod}
+                    className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    Remove Notice
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={noticeBusy}
+                  onClick={() => setNoticeTarget(null)}
+                  className="btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={noticeBusy}
+                  className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {noticeBusy ? 'Saving...' : 'Save Notice Period'}
+                </button>
+              </div>
             </div>
           </form>
         </div>

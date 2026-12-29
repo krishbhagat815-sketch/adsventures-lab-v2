@@ -319,6 +319,18 @@ export const api = {
       request<{ ok: boolean; deletedSlug: string; reassignedCount?: number; fallbackSlug?: string }>(`/api/admin/departments/${encodeURIComponent(slug)}`, { method: 'DELETE' }, 'admin'),
     deleteEmployee: (uid: string) =>
       request<{ ok: boolean; deletedUid: string }>(`/api/admin/employees/${encodeURIComponent(uid)}`, { method: 'DELETE' }, 'admin'),
+    setNoticePeriod: (uid: string, body: { days: number; startDate?: string; reason?: string }) =>
+      request<{ ok: boolean; employee: UserProfile }>(
+        `/api/admin/employees/${encodeURIComponent(uid)}/notice-period`,
+        { method: 'PUT', body: JSON.stringify(body) },
+        'admin'
+      ),
+    clearNoticePeriod: (uid: string) =>
+      request<{ ok: boolean; employee: UserProfile }>(
+        `/api/admin/employees/${encodeURIComponent(uid)}/notice-period`,
+        { method: 'DELETE' },
+        'admin'
+      ),
     updatePortalAccess: (uid: string, portalAccess: PortalType[], isAdminAuthorized?: boolean) =>
       request<{ user: UserProfile }>(
         `/api/admin/employees/${uid}/portal-access`,
@@ -473,6 +485,16 @@ export const api = {
     ) => request<{ employee: UserProfile }>(`/api/hr/employees/${uid}`, { method: 'PUT', body: JSON.stringify(body) }),
     deleteEmployee: (uid: string) =>
       request<{ ok: boolean; deletedUid: string }>(`/api/hr/employees/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
+    setNoticePeriod: (uid: string, body: { days: number; startDate?: string; reason?: string }) =>
+      request<{ ok: boolean; employee: UserProfile }>(
+        `/api/hr/employees/${encodeURIComponent(uid)}/notice-period`,
+        { method: 'PUT', body: JSON.stringify(body) }
+      ),
+    clearNoticePeriod: (uid: string) =>
+      request<{ ok: boolean; employee: UserProfile }>(
+        `/api/hr/employees/${encodeURIComponent(uid)}/notice-period`,
+        { method: 'DELETE' }
+      ),
   },
   attendanceMe: () => request<{ today: AttendanceRecord; history: AttendanceRecord[] }>('/api/attendance/me'),
   attendancePunch: (action: AttendanceAction) =>

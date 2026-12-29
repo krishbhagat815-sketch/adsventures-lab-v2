@@ -23,6 +23,7 @@ import {
   EmployeeReportRow,
   HrRequestRecord,
   ModulePermissionMap,
+  NoticePeriodInfo,
   NotificationRecord,
   NotificationType,
   PayrollSlipRecord,
@@ -912,6 +913,127 @@ adminRouter.delete('/employees/:uid', async (req, res) => {
     message: `Admin deleted employee "${target.displayName}" (${target.email}). Historical records preserved.`,
   });
   res.json({ ok: true, deletedUid: targetUid });
+});
+
+function computeNoticeEndDate(startDate: string, days: number): string {
+  const [y, m, d] = startDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+const noticePeriodSchema = z.object({
+  days: z.number().int().min(1).max(365),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  reason: z.string().max(300).optional(),
+});
+
+async function applyEmployeeNoticePeriod(
+  actor: UserProfile,
+  targetUid: string,
+  body: unknown,
+  res: express.Response
+) {
+  const target = await store.getUser(targetUid);
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  if (target.role === 'admin' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only Admin can manage notice period for Admin accounts.' });
+    return;
+  }
+  const parsed = noticePeriodSchema.safeParse(body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please select a valid notice period between 1 and 365 days.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const startDate = parsed.data.startDate || now.slice(0, 10);
+  const endDate = computeNoticeEndDate(startDate, parsed.data.days);
+  const noticePeriod: NoticePeriodInfo = {
+    active: true,
+    days: parsed.data.days,
+    startDate,
+    endDate,
+    reason: parsed.data.reason?.trim() || undefined,
+    setByUid: actor.uid,
+    setByName: actor.displayName,
+    updatedAt: now,
+  };
+  const updated = await store.updateUser(target.uid, { noticePeriod });
+  await store.addAudit({
+    category: 'security',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: target.uid,
+    message: `NOTICE PERIOD SET: ${target.displayName} → ${noticePeriod.days} day(s) (${startDate} to ${endDate}).`,
+  });
+  if (target.uid !== actor.uid) {
+    await createNotificationSafe({
+      recipientUid: target.uid,
+      type: 'deadline_approaching',
+      title: `Notice Period Updated — ${noticePeriod.days} Days`,
+      message: `${actor.displayName} set your notice period to ${noticePeriod.days} day(s) (${startDate} to ${endDate})${noticePeriod.reason ? `. Note: ${noticePeriod.reason}` : '.'}`,
+      taskId: null,
+      taskTitle: `Notice Period (${noticePeriod.days} days)`,
+      departmentSlug: resolveUserDepartmentSlug(target),
+      assignedByUid: actor.uid,
+      assignedByName: actor.displayName,
+      taskStatus: null,
+      dedupeKey: `notice_period:${target.uid}:${now}`,
+    });
+  }
+  res.json({ ok: true, employee: sanitizeUser(updated!), noticePeriod });
+}
+
+async function clearEmployeeNoticePeriod(
+  actor: UserProfile,
+  targetUid: string,
+  res: express.Response
+) {
+  const target = await store.getUser(targetUid);
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  if (target.role === 'admin' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only Admin can remove notice period for Admin accounts.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const updated = await store.updateUser(target.uid, { noticePeriod: null });
+  await store.addAudit({
+    category: 'security',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: target.uid,
+    message: `NOTICE PERIOD REMOVED: ${target.displayName} (by ${actor.displayName}).`,
+  });
+  if (target.uid !== actor.uid) {
+    await createNotificationSafe({
+      recipientUid: target.uid,
+      type: 'task_approved',
+      title: 'Notice Period Removed',
+      message: `${actor.displayName} has removed your active notice period.`,
+      taskId: null,
+      taskTitle: 'Notice Period Removed',
+      departmentSlug: resolveUserDepartmentSlug(target),
+      assignedByUid: actor.uid,
+      assignedByName: actor.displayName,
+      taskStatus: null,
+      dedupeKey: `notice_period_clear:${target.uid}:${now}`,
+    });
+  }
+  res.json({ ok: true, employee: sanitizeUser(updated!) });
+}
+
+adminRouter.put('/employees/:uid/notice-period', async (req, res) => {
+  await applyEmployeeNoticePeriod(req.user!, String(req.params.uid), req.body, res);
+});
+
+adminRouter.delete('/employees/:uid/notice-period', async (req, res) => {
+  await clearEmployeeNoticePeriod(req.user!, String(req.params.uid), res);
 });
 
 adminRouter.put('/employees/:uid/portal-access', async (req, res) => {
@@ -4477,6 +4599,14 @@ app.delete('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
     message: `HR deleted employee "${target.displayName}" (${target.email}).`,
   });
   res.json({ ok: true, deletedUid: target.uid });
+});
+
+app.put('/api/hr/employees/:uid/notice-period', requireHrOrAdmin, async (req, res) => {
+  await applyEmployeeNoticePeriod(req.user!, String(req.params.uid), req.body, res);
+});
+
+app.delete('/api/hr/employees/:uid/notice-period', requireHrOrAdmin, async (req, res) => {
+  await clearEmployeeNoticePeriod(req.user!, String(req.params.uid), res);
 });
 
 app.get('/api/hr/overview', async (req, res) => {
