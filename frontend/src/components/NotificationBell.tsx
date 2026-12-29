@@ -17,6 +17,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { broadcastTaskSync, subscribeTaskSync } from './liveSync';
 import { useAuth } from '../context/AuthContext';
+import { playRingtoneById } from '../utils/ringtones';
 import type { NotificationRecord, NotificationType } from '../types';
 
 const SOUND_PREF_KEY = 'avl_notif_sound';
@@ -49,60 +50,12 @@ export function unlockNotificationAudio(): void {
  * Crisp, loud, unmistakable 2-burst bell ringtone using Web Audio API.
  * Properly awaits AudioContext.resume() BEFORE scheduling notes so Chrome/Edge always play sound.
  */
-export async function playNotificationRingtone(): Promise<boolean> {
+export async function playNotificationRingtone(
+  ringtoneId?: string,
+  customDataUrl?: string | null
+): Promise<boolean> {
   const ctx = ensureAudioContext();
-  if (!ctx) return false;
-  try {
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
-    }
-    if (ctx.state !== 'running') return false;
-
-    const now = ctx.currentTime + 0.02;
-    // Two ascending melodic bell bursts (~1.1s total)
-    const notes: [number, number, number, number][] = [
-      // Burst 1
-      [783.99, 0.0, 0.22, 0.32],  // G5
-      [1046.5, 0.14, 0.25, 0.34], // C6
-      [1318.51, 0.28, 0.32, 0.32], // E6
-      // Burst 2
-      [783.99, 0.62, 0.22, 0.32], // G5
-      [1046.5, 0.76, 0.25, 0.34], // C6
-      [1567.98, 0.9, 0.42, 0.32], // G6
-    ];
-
-    for (const [freq, delay, dur, peak] of notes) {
-      const osc = ctx.createOscillator();
-      const overtone = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, now + delay);
-
-      overtone.type = 'sine';
-      overtone.frequency.setValueAtTime(freq * 2, now + delay);
-
-      const overtoneGain = ctx.createGain();
-      overtoneGain.gain.setValueAtTime(0.18, now + delay);
-
-      gain.gain.setValueAtTime(0.0001, now + delay);
-      gain.gain.exponentialRampToValueAtTime(peak, now + delay + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
-
-      osc.connect(gain);
-      overtone.connect(overtoneGain);
-      overtoneGain.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(now + delay);
-      overtone.start(now + delay);
-      osc.stop(now + delay + dur + 0.04);
-      overtone.stop(now + delay + dur + 0.04);
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  return playRingtoneById(ctx, ringtoneId, customDataUrl);
 }
 
 function typeMeta(type: NotificationType): { icon: React.ComponentType<{ className?: string }>; cls: string } {

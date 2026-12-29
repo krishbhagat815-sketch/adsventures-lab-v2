@@ -1,5 +1,17 @@
+import { Camera, Check, Moon, Music, Play, Sun, Trash2, Upload } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
+import { playNotificationRingtone } from '../components/NotificationBell';
+import { compressAvatarFile, UserAvatar } from '../components/UserAvatar';
 import { useAuth } from '../context/AuthContext';
+import {
+  BUILT_IN_RINGTONES,
+  getSavedCustomRingtone,
+  getSavedRingtoneId,
+  setSavedCustomRingtone,
+  setSavedRingtoneId,
+} from '../utils/ringtones';
+import { applyColorScheme, getSavedColorScheme, type ColorScheme } from '../utils/theme';
 import { ROLE_META } from '../types';
 
 export type ThemeMode = 'default' | 'solid' | 'gradient';
@@ -120,12 +132,23 @@ export function EnhancedProfilePage({
 }: {
   departmentName?: string;
 }) {
-  const { user, users } = useAuth();
+  const { user, adminUser, portalUser, users, refreshData } = useAuth();
+  const activePortal = adminUser && user?.uid === adminUser.uid ? 'admin' : portalUser ? 'user' : undefined;
   const uid = user?.uid || 'anon';
   const [prefs, setPrefs] = useState<UserAppearancePrefs>(() => loadPrefs(uid));
   const [savedNotice, setSavedNotice] = useState('');
   const [markerPos, setMarkerPos] = useState<{ x: number; y: number }>({ x: 34, y: 24 });
   const [activeSlot, setActiveSlot] = useState<'primary' | 'secondary'>('primary');
+  const [colorScheme, setColorScheme] = useState<ColorScheme>(() => getSavedColorScheme());
+  const [selectedRingtone, setSelectedRingtone] = useState<string>(() => getSavedRingtoneId(uid));
+  const [customRingName, setCustomRingName] = useState<string | null>(() => getSavedCustomRingtone(uid).name);
+  const [customRingData, setCustomRingData] = useState<string | null>(() => getSavedCustomRingtone(uid).dataUrl);
+  const [profileMsg, setProfileMsg] = useState('');
+  const [profileErr, setProfileErr] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [uploadingRing, setUploadingRing] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const ringInputRef = useRef<HTMLInputElement>(null);
   const wheelRef = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
 
@@ -133,7 +156,149 @@ export function EnhancedProfilePage({
     const loaded = loadPrefs(uid);
     setPrefs(loaded);
     applyThemePrefs(loaded);
-  }, [uid]);
+    setSelectedRingtone(user?.ringtoneId || getSavedRingtoneId(uid));
+    setCustomRingName(user?.customRingtoneName || getSavedCustomRingtone(uid).name);
+    setCustomRingData(user?.customRingtoneDataUrl || getSavedCustomRingtone(uid).dataUrl);
+  }, [uid, user?.ringtoneId, user?.customRingtoneName, user?.customRingtoneDataUrl]);
+
+  useEffect(() => {
+    const onTheme = (e: Event) => {
+      const detail = (e as CustomEvent<ColorScheme>).detail;
+      if (detail === 'dark' || detail === 'light') setColorScheme(detail);
+    };
+    window.addEventListener('avl-theme-change', onTheme);
+    return () => window.removeEventListener('avl-theme-change', onTheme);
+  }, []);
+
+  const flashProfileMsg = (text: string) => {
+    setProfileErr('');
+    setProfileMsg(text);
+    window.setTimeout(() => setProfileMsg((cur) => (cur === text ? '' : cur)), 3200);
+  };
+
+  const handlePhotoUpload = async (file: File | null) => {
+    if (!file) return;
+    setUploadingPhoto(true);
+    setProfileErr('');
+    try {
+      const dataUrl = await compressAvatarFile(file);
+      await api.updateMyPreferences({ avatarUrl: dataUrl }, activePortal);
+      await refreshData();
+      flashProfileMsg('Profile photo updated!');
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : 'Could not update profile photo.');
+    } finally {
+      setUploadingPhoto(false);
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    setUploadingPhoto(true);
+    setProfileErr('');
+    try {
+      await api.updateMyPreferences({ avatarUrl: null }, activePortal);
+      await refreshData();
+      flashProfileMsg('Profile photo removed.');
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : 'Could not remove photo.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleSchemeSelect = async (next: ColorScheme) => {
+    setColorScheme(next);
+    applyColorScheme(next);
+    window.dispatchEvent(new CustomEvent('avl-theme-change', { detail: next }));
+    try {
+      await api.updateMyPreferences({ themePreference: next }, activePortal);
+      flashProfileMsg(next === 'dark' ? 'Dark Mode enabled.' : 'Light Mode enabled.');
+    } catch {
+      // local preference already applied
+    }
+  };
+
+  const handleChooseRingtone = async (id: string) => {
+    setSelectedRingtone(id);
+    setSavedRingtoneId(uid, id);
+    void playNotificationRingtone(id, id === 'custom' ? customRingData : null);
+    try {
+      await api.updateMyPreferences({ ringtoneId: id }, activePortal);
+      const label =
+        id === 'custom'
+          ? customRingName || 'Custom Ringtone'
+          : BUILT_IN_RINGTONES.find((r) => r.id === id)?.name || id;
+      flashProfileMsg(`Ringtone saved: ${label}`);
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : 'Could not save ringtone preference.');
+    }
+  };
+
+  const handleCustomRingtoneUpload = (file: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith('audio/') && !/\.(mp3|wav|ogg|m4a|aac|webm)$/i.test(file.name)) {
+      setProfileErr('Please select an MP3, WAV, OGG, M4A, or AAC audio file.');
+      return;
+    }
+    if (file.size > 1.5 * 1024 * 1024) {
+      setProfileErr('Custom ringtone file must be under 1.5 MB.');
+      return;
+    }
+    setUploadingRing(true);
+    setProfileErr('');
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setProfileErr('Could not read audio file.');
+      setUploadingRing(false);
+    };
+    reader.onload = async () => {
+      try {
+        const dataUrl = String(reader.result);
+        await api.updateMyPreferences(
+          {
+            ringtoneId: 'custom',
+            customRingtoneName: file.name.slice(0, 100),
+            customRingtoneDataUrl: dataUrl,
+          },
+          activePortal
+        );
+        setCustomRingName(file.name.slice(0, 100));
+        setCustomRingData(dataUrl);
+        setSelectedRingtone('custom');
+        setSavedCustomRingtone(uid, file.name.slice(0, 100), dataUrl);
+        setSavedRingtoneId(uid, 'custom');
+        void playNotificationRingtone('custom', dataUrl);
+        flashProfileMsg(`Custom ringtone uploaded & selected: ${file.name}`);
+      } catch (err) {
+        setProfileErr(err instanceof Error ? err.message : 'Could not upload custom ringtone.');
+      } finally {
+        setUploadingRing(false);
+        if (ringInputRef.current) ringInputRef.current.value = '';
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveCustomRingtone = async () => {
+    setUploadingRing(true);
+    try {
+      await api.updateMyPreferences(
+        { ringtoneId: 'classic_chime', customRingtoneName: null, customRingtoneDataUrl: null },
+        activePortal
+      );
+      setCustomRingName(null);
+      setCustomRingData(null);
+      setSelectedRingtone('classic_chime');
+      setSavedCustomRingtone(uid, null, null);
+      setSavedRingtoneId(uid, 'classic_chime');
+      flashProfileMsg('Custom ringtone removed. Switched to Classic Chime.');
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : 'Could not remove custom ringtone.');
+    } finally {
+      setUploadingRing(false);
+    }
+  };
 
   const reportingManager = useMemo(() => {
     if (!user?.seniorUid) return 'Executive / Admin';
@@ -192,22 +357,74 @@ export function EnhancedProfilePage({
 
   return (
     <div className="space-y-4">
-      <h2 className="text-[15px] font-bold text-[#16232e]">My profile</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-[15px] font-bold text-[#16232e]">My profile</h2>
+        {profileMsg && (
+          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-700">
+            {profileMsg}
+          </span>
+        )}
+        {profileErr && (
+          <span className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-semibold text-rose-700">
+            {profileErr}
+          </span>
+        )}
+      </div>
 
       {/* Top 2-Column Layout matching Screenshot 1 */}
       <div className="grid gap-4 lg:grid-cols-12">
         {/* Left Column: Identity + HR Record */}
         <div className="space-y-4 lg:col-span-6">
           <div className="card-surface p-5">
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#3c5669] text-[14px] font-bold text-white">
-                {initials(user.displayName)}
-              </div>
-              <div>
-                <div className="text-[15px] font-bold text-[#16232e]">{user.displayName}</div>
-                <div className="text-[11.5px] text-[#738391]">
-                  {ROLE_META[user.role].label} · {deptLabel}
+            <div className="flex flex-wrap items-center justify-between gap-3.5">
+              <div className="flex items-center gap-3.5">
+                <div className="relative">
+                  <UserAvatar name={user.displayName} avatarUrl={user.avatarUrl} size="lg" />
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => photoInputRef.current?.click()}
+                    title="Change profile photo"
+                    aria-label="Change profile photo"
+                    className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-[#4e6c87] text-white shadow transition hover:bg-[#3a5268] disabled:opacity-50"
+                  >
+                    <Camera className="h-3 w-3" />
+                  </button>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    onChange={(e) => void handlePhotoUpload(e.target.files?.[0] || null)}
+                  />
                 </div>
+                <div>
+                  <div className="text-[15px] font-bold text-[#16232e]">{user.displayName}</div>
+                  <div className="text-[11.5px] text-[#738391]">
+                    {ROLE_META[user.role].label} · {deptLabel}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={uploadingPhoto}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="btn-secondary py-1.5 text-[11px]"
+                >
+                  <Upload className="h-3 w-3" /> {uploadingPhoto ? 'Uploading…' : 'Change Photo'}
+                </button>
+                {user.avatarUrl && (
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => void handleRemovePhoto()}
+                    title="Remove profile photo"
+                    className="rounded-full border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -315,6 +532,173 @@ export function EnhancedProfilePage({
           </div>
         </div>
       </div>
+
+      {/* Dark & Light Mode Card */}
+      <section className="card-surface p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 className="text-[14px] font-bold text-[#16232e]">Display Mode (Dark / Light)</h3>
+            <p className="mt-0.5 text-[11.5px] text-[#738391]">
+              Switch your workspace between crisp Light mode and eye-friendly Dark mode anytime.
+            </p>
+          </div>
+          <div className="inline-flex rounded-full border border-[#dce3e9] bg-[#f4f7f9] p-1">
+            <button
+              type="button"
+              onClick={() => void handleSchemeSelect('light')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                colorScheme === 'light'
+                  ? 'bg-white text-[#16232e] shadow-sm'
+                  : 'text-[#6d7f8e] hover:text-[#16232e]'
+              }`}
+            >
+              <Sun className="h-3.5 w-3.5 text-amber-500" /> Light
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSchemeSelect('dark')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                colorScheme === 'dark'
+                  ? 'bg-[#253644] text-white shadow-sm'
+                  : 'text-[#6d7f8e] hover:text-[#16232e]'
+              }`}
+            >
+              <Moon className="h-3.5 w-3.5 text-sky-400" /> Dark
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Notification Ringtones Card (10 Built-in + Custom Upload) */}
+      <section className="card-surface p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="flex items-center gap-2 text-[14.5px] font-bold text-[#16232e]">
+              <Music className="h-4 w-4 text-[#4e6c87]" /> Notification Ringtones (10 Built-in + Custom)
+            </h3>
+            <p className="mt-0.5 text-[11.5px] text-[#738391]">
+              Preview &amp; pick any of the 10 built-in tones, or upload your own MP3/WAV/OGG/M4A ringtone (max 1.5 MB).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={uploadingRing}
+              onClick={() => ringInputRef.current?.click()}
+              className="btn-primary py-1.5 text-xs"
+            >
+              <Upload className="h-3.5 w-3.5" /> {uploadingRing ? 'Uploading…' : 'Upload Custom Ringtone'}
+            </button>
+            <input
+              ref={ringInputRef}
+              type="file"
+              accept="audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/mp4,audio/x-m4a,audio/aac,.mp3,.wav,.ogg,.m4a,.aac"
+              className="hidden"
+              onChange={(e) => handleCustomRingtoneUpload(e.target.files?.[0] || null)}
+            />
+          </div>
+        </div>
+
+        {/* Custom Uploaded Ringtone Row */}
+        {customRingData && (
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${
+              selectedRingtone === 'custom'
+                ? 'border-[#4e6c87] bg-[#eef3f7]'
+                : 'border-[#e3e9ee] bg-[#fafbfc]'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#16232e]">
+                <span>Custom: {customRingName || 'My Ringtone'}</span>
+                {selectedRingtone === 'custom' && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-[#157547] px-2 py-0.5 text-[10px] font-bold text-white">
+                    <Check className="h-2.5 w-2.5" /> Active
+                  </span>
+                )}
+              </div>
+              <div className="text-[10.5px] text-[#738391]">Your uploaded audio ringtone</div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void playNotificationRingtone('custom', customRingData)}
+                className="btn-secondary py-1 text-[11px]"
+              >
+                <Play className="h-3 w-3" /> Play
+              </button>
+              {selectedRingtone !== 'custom' && (
+                <button
+                  type="button"
+                  onClick={() => void handleChooseRingtone('custom')}
+                  className="btn-primary py-1 text-[11px]"
+                >
+                  Use
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={uploadingRing}
+                onClick={() => void handleRemoveCustomRingtone()}
+                className="rounded-full border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100"
+                title="Remove custom ringtone"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 10 Built-in Ringtones Grid */}
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+          {BUILT_IN_RINGTONES.map((tone, idx) => {
+            const active = selectedRingtone === tone.id;
+            return (
+              <div
+                key={tone.id}
+                className={`flex flex-col justify-between rounded-xl border p-3 transition ${
+                  active
+                    ? 'border-[#4e6c87] bg-[#eef3f7] ring-1 ring-[#4e6c87]/30'
+                    : 'border-[#e3e9ee] bg-[#fafbfc] hover:border-[#b7c7d6]'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-bold text-[#738391]">#{idx + 1}</span>
+                    {active && (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-[#157547] px-1.5 py-0.5 text-[9.5px] font-bold text-white">
+                        <Check className="h-2.5 w-2.5" /> Active
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 text-xs font-bold text-[#16232e]">{tone.name}</div>
+                  <div className="text-[10.5px] text-[#738391]">{tone.description}</div>
+                </div>
+                <div className="mt-2.5 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void playNotificationRingtone(tone.id)}
+                    className="btn-secondary flex-1 py-1 text-[11px]"
+                  >
+                    <Play className="h-3 w-3" /> Play
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleChooseRingtone(tone.id)}
+                    className={`flex-1 rounded-full py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? 'bg-[#157547] text-white'
+                        : 'bg-[#4e6c87] text-white hover:bg-[#3f586e]'
+                    }`}
+                  >
+                    {active ? 'Selected' : 'Use'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Bottom Full-Width Card: Appearance & Theme (Exact match to Screenshot 2!) */}
       <section className="card-surface p-6">

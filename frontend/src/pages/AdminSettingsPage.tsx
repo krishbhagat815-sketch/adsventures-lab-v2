@@ -4,11 +4,12 @@ import { api } from '../api';
 import { RoleBadge } from '../components/RoleBadge';
 import { ROLE_META, type AuditLog, type PortalType, type SystemSettings, type UserProfile } from '../types';
 import { AccessControlPage } from './AccessControlPage';
+import { EnhancedProfilePage } from './EnhancedProfilePage';
 import { HrFirewallPage } from './HrFirewallPage';
 import { HrApprovalsPage } from './PersonalHrSection';
 
 export function AdminSettingsPage() {
-  const [tab, setTab] = useState<'portal' | 'permissions' | 'hr' | 'approvals' | 'audit'>('portal');
+  const [tab, setTab] = useState<'portal' | 'profile' | 'permissions' | 'hr' | 'approvals' | 'audit'>('portal');
   const [settings, setSettings] = useState<SystemSettings | null>(null);
   const [employees, setEmployees] = useState<UserProfile[]>([]);
   const [audits, setAudits] = useState<AuditLog[]>([]);
@@ -67,6 +68,7 @@ export function AdminSettingsPage() {
       <div className="flex flex-wrap items-center gap-2">
         {[
           { key: 'portal', label: 'Portal Access & Security', icon: ShieldCheck },
+          { key: 'profile', label: 'My Profile, Photo & Ringtones', icon: Settings },
           { key: 'permissions', label: '8-Level Module Permissions', icon: KeyRound },
           { key: 'hr', label: 'HR Firewall (Isolated)', icon: Settings },
           { key: 'approvals', label: 'HR & Attendance Approvals', icon: ShieldCheck },
@@ -192,6 +194,7 @@ export function AdminSettingsPage() {
         </div>
       )}
 
+      {tab === 'profile' && <EnhancedProfilePage departmentName="Administration" />}
       {tab === 'permissions' && <AccessControlPage />}
       {tab === 'hr' && <HrFirewallPage />}
       {tab === 'approvals' && <HrApprovalsPage />}

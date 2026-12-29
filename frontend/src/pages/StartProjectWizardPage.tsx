@@ -579,8 +579,12 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
                 <input
                   type="number"
                   min={0}
-                  value={plannedReels}
-                  onChange={(e) => setPlannedReels(Math.max(0, Number(e.target.value) || 0))}
+                  placeholder="0"
+                  value={plannedReels === 0 ? '' : plannedReels}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                    setPlannedReels(clean === '' ? 0 : Math.max(0, Number(clean) || 0));
+                  }}
                   className="field-input"
                 />
               </div>
@@ -591,8 +595,12 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
                 <input
                   type="number"
                   min={0}
-                  value={plannedPosts}
-                  onChange={(e) => setPlannedPosts(Math.max(0, Number(e.target.value) || 0))}
+                  placeholder="0"
+                  value={plannedPosts === 0 ? '' : plannedPosts}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                    setPlannedPosts(clean === '' ? 0 : Math.max(0, Number(clean) || 0));
+                  }}
                   className="field-input"
                 />
               </div>
@@ -621,8 +629,12 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
                       <input
                         type="number"
                         min={0}
-                        value={ct.count}
-                        onChange={(e) => updateCustomType(ct.id, { count: Math.max(0, Number(e.target.value) || 0) })}
+                        placeholder="0"
+                        value={ct.count === 0 ? '' : ct.count}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                          updateCustomType(ct.id, { count: clean === '' ? 0 : Math.max(0, Number(clean) || 0) });
+                        }}
                         className="field-input"
                       />
                     </div>

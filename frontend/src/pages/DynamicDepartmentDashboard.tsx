@@ -31,6 +31,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api, type DepartmentWorkspaceResponse } from '../api';
 import { NotificationBell, NotificationsPanel } from '../components/NotificationBell';
 import { RoleBadge } from '../components/RoleBadge';
+import { ThemeToggleButton } from '../components/ThemeToggle';
+import { UserAvatar } from '../components/UserAvatar';
 import { useAuth } from '../context/AuthContext';
 import { ALL_MODULES, PERMISSION_LEVELS, ROLE_META, type DepartmentMenuItem, type TaskStatus } from '../types';
 import { AccessControlPage } from './AccessControlPage';
@@ -517,12 +519,25 @@ export function DynamicDepartmentDashboard({
           <span className="h-2 w-2 rounded-full bg-[#38b87c]" />
           <span>Live — connected</span>
         </div>
-        <div className="mt-2 truncate text-[12.5px] font-bold text-white">{portalUser?.displayName}</div>
-        {portalUser && (
-          <div className="mt-1">
-            <RoleBadge role={portalUser.role} />
+        <button
+          type="button"
+          onClick={() => {
+            setActiveKey('personal_profile');
+            setMobileOpen(false);
+          }}
+          className="mt-2 flex w-full items-center gap-2.5 rounded-lg p-1 text-left transition hover:bg-[#314556]"
+          title="Open Profile, Photo & Ringtone Settings"
+        >
+          <UserAvatar name={portalUser?.displayName || 'User'} avatarUrl={portalUser?.avatarUrl} size="sm" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12.5px] font-bold text-white">{portalUser?.displayName}</div>
+            {portalUser && (
+              <div className="mt-0.5">
+                <RoleBadge role={portalUser.role} />
+              </div>
+            )}
           </div>
-        )}
+        </button>
         <button
           type="button"
           onClick={async () => {
@@ -741,6 +756,7 @@ export function DynamicDepartmentDashboard({
                 + Add Task
               </button>
             )}
+            <ThemeToggleButton portal="user" />
             <NotificationBell
               onOpenTask={() => {
                 const tasksMenu = ws.department.menuItems.find((i) => i.section === 'tasks');

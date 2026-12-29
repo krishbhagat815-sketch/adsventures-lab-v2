@@ -175,6 +175,15 @@ export interface UserProfile {
   };
   /** Optional HR-assigned notice period details. */
   noticePeriod?: NoticePeriodInfo | null;
+  /** Optional profile photo (compressed JPEG/PNG/WebP data URL). */
+  avatarUrl?: string | null;
+  /** Preferred display mode: light or dark. */
+  themePreference?: 'light' | 'dark';
+  /** Selected notification ringtone ID ('classic_chime'..'zen_gong' or 'custom'). */
+  ringtoneId?: string;
+  /** Custom uploaded ringtone metadata & data URL. */
+  customRingtoneName?: string | null;
+  customRingtoneDataUrl?: string | null;
   permissions: ModulePermissionMap;
   createdAt: string;
   updatedAt: string;
@@ -365,6 +374,8 @@ export interface TaskItem {
   priority: TaskPriority;
   status: TaskStatus;
   dueDate: string;
+  /** Optional custom calendar display hex colour (e.g. '#e11d48'). */
+  color?: string | null;
   workflowId?: string | null;
   attachments: AssetVersion[];
   acceptedAt?: string | null;

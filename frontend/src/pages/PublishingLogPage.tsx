@@ -205,8 +205,11 @@ export function PublishingLogPage() {
                               type="number"
                               min={0}
                               aria-label="Reach"
-                              value={m.reach}
-                              onChange={(e) => setMetricsInput((p) => ({ ...p, [wf.id]: { ...m, reach: Number(e.target.value) } }))}
+                              value={m.reach === 0 ? '' : m.reach}
+                              onChange={(e) => {
+                                const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                                setMetricsInput((p) => ({ ...p, [wf.id]: { ...m, reach: clean === '' ? 0 : Math.max(0, Number(clean) || 0) } }));
+                              }}
                               className="field-input py-1 text-[11px]"
                               placeholder="Reach"
                             />
@@ -214,8 +217,11 @@ export function PublishingLogPage() {
                               type="number"
                               min={0}
                               aria-label="Likes"
-                              value={m.likes}
-                              onChange={(e) => setMetricsInput((p) => ({ ...p, [wf.id]: { ...m, likes: Number(e.target.value) } }))}
+                              value={m.likes === 0 ? '' : m.likes}
+                              onChange={(e) => {
+                                const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                                setMetricsInput((p) => ({ ...p, [wf.id]: { ...m, likes: clean === '' ? 0 : Math.max(0, Number(clean) || 0) } }));
+                              }}
                               className="field-input py-1 text-[11px]"
                               placeholder="Likes"
                             />
@@ -223,8 +229,11 @@ export function PublishingLogPage() {
                               type="number"
                               min={0}
                               aria-label="Leads"
-                              value={m.leads}
-                              onChange={(e) => setMetricsInput((p) => ({ ...p, [wf.id]: { ...m, leads: Number(e.target.value) } }))}
+                              value={m.leads === 0 ? '' : m.leads}
+                              onChange={(e) => {
+                                const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                                setMetricsInput((p) => ({ ...p, [wf.id]: { ...m, leads: clean === '' ? 0 : Math.max(0, Number(clean) || 0) } }));
+                              }}
                               className="field-input py-1 text-[11px]"
                               placeholder="Leads"
                             />
@@ -232,8 +241,11 @@ export function PublishingLogPage() {
                               type="number"
                               min={0}
                               aria-label="Conversions"
-                              value={m.conversions}
-                              onChange={(e) => setMetricsInput((p) => ({ ...p, [wf.id]: { ...m, conversions: Number(e.target.value) } }))}
+                              value={m.conversions === 0 ? '' : m.conversions}
+                              onChange={(e) => {
+                                const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                                setMetricsInput((p) => ({ ...p, [wf.id]: { ...m, conversions: clean === '' ? 0 : Math.max(0, Number(clean) || 0) } }));
+                              }}
                               className="field-input py-1 text-[11px]"
                               placeholder="Conv"
                             />

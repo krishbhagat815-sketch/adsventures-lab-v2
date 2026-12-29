@@ -867,10 +867,12 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                   type="number"
                   min={0}
                   max={1440}
-                  value={editMins}
+                  placeholder="0"
+                  value={editMins === 0 ? '' : editMins}
                   onChange={(e) => {
+                    const clean = e.target.value.replace(/^0+(?=\d)/, '');
                     setAutoCalc(false);
-                    setEditMins(Number(e.target.value));
+                    setEditMins(clean === '' ? 0 : Math.max(0, Number(clean) || 0));
                   }}
                   className="field-input text-xs"
                 />

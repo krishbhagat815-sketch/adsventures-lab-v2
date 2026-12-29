@@ -617,8 +617,12 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                     <input
                       type="number"
                       min={0}
-                      value={salary[k]}
-                      onChange={(e) => setSalary((p) => ({ ...p, [k]: Math.max(0, Number(e.target.value) || 0) }))}
+                      placeholder="0"
+                      value={salary[k] === 0 ? '' : salary[k]}
+                      onChange={(e) => {
+                        const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                        setSalary((p) => ({ ...p, [k]: clean === '' ? 0 : Math.max(0, Number(clean) || 0) }));
+                      }}
                       className="field-input py-1.5 text-xs"
                     />
                   </div>
@@ -643,8 +647,12 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                       <input
                         type="number"
                         min={0}
-                        value={salary[k]}
-                        onChange={(e) => setSalary((p) => ({ ...p, [k]: Math.max(0, Number(e.target.value) || 0) }))}
+                        placeholder="0"
+                        value={salary[k] === 0 ? '' : salary[k]}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                          setSalary((p) => ({ ...p, [k]: clean === '' ? 0 : Math.max(0, Number(clean) || 0) }));
+                        }}
                         className="field-input py-1.5 text-xs"
                       />
                     </div>
@@ -769,8 +777,12 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                   required
                   min={1}
                   max={365}
-                  value={noticeDays}
-                  onChange={(e) => setNoticeDays(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                  placeholder="e.g., 30"
+                  value={noticeDays === 0 ? '' : noticeDays}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                    setNoticeDays(clean === '' ? 0 : Math.max(0, Math.floor(Number(clean) || 0)));
+                  }}
                   className="field-input"
                 />
               </div>

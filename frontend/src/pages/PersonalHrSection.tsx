@@ -124,7 +124,19 @@ export function HrRequestFormPage({ type }: { type: HrRequestType }) {
           {type === 'comp_off' && (
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#556776]">Extra Hours Worked</label>
-              <input type="number" min={1} max={16} step={0.5} value={hours} onChange={(e) => setHours(Number(e.target.value))} className="field-input text-xs" />
+              <input
+                type="number"
+                min={1}
+                max={16}
+                step={0.5}
+                placeholder="0"
+                value={hours === 0 ? '' : hours}
+                onChange={(e) => {
+                  const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                  setHours(clean === '' ? 0 : Math.max(0, Number(clean) || 0));
+                }}
+                className="field-input text-xs"
+              />
             </div>
           )}
 

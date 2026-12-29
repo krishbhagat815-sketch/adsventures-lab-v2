@@ -295,7 +295,8 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
   }, [form, selectedEmployee, user]);
 
   const setNum = (key: keyof FormState, val: string) => {
-    setForm((prev) => ({ ...prev, [key]: Math.max(0, Number(val) || 0) }));
+    const clean = val.replace(/^0+(?=\d)/, '');
+    setForm((prev) => ({ ...prev, [key]: clean === '' ? 0 : Math.max(0, Number(clean) || 0) }));
   };
 
   const validateAllRequired = (): string[] => {
@@ -671,23 +672,23 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Working Days <span className="text-rose-500">*</span></label>
-              <input required type="number" min={1} max={31} value={form.totalWorkingDays} onChange={(e) => setNum('totalWorkingDays', e.target.value)} className="field-input text-xs" />
+              <input required type="number" min={1} max={31} placeholder="0" value={form.totalWorkingDays === 0 ? '' : form.totalWorkingDays} onChange={(e) => setNum('totalWorkingDays', e.target.value)} className="field-input text-xs" />
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Attended Days <span className="text-rose-500">*</span></label>
-              <input required type="number" min={0} max={31} value={form.attendedWorkingDays} onChange={(e) => setNum('attendedWorkingDays', e.target.value)} className="field-input text-xs" />
+              <input required type="number" min={0} max={31} placeholder="0" value={form.attendedWorkingDays === 0 ? '' : form.attendedWorkingDays} onChange={(e) => setNum('attendedWorkingDays', e.target.value)} className="field-input text-xs" />
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Paid Leave <span className="text-rose-500">*</span></label>
-              <input required type="number" min={0} step="0.5" value={form.casualLeavePaid} onChange={(e) => setNum('casualLeavePaid', e.target.value)} className="field-input text-xs" />
+              <input type="number" min={0} step="0.5" placeholder="0" value={form.casualLeavePaid === 0 ? '' : form.casualLeavePaid} onChange={(e) => setNum('casualLeavePaid', e.target.value)} className="field-input text-xs" />
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Total Leaves <span className="text-rose-500">*</span></label>
-              <input required type="number" min={0} step="0.5" value={form.totalLeaveDays} onChange={(e) => setNum('totalLeaveDays', e.target.value)} className="field-input text-xs" />
+              <input type="number" min={0} step="0.5" placeholder="0" value={form.totalLeaveDays === 0 ? '' : form.totalLeaveDays} onChange={(e) => setNum('totalLeaveDays', e.target.value)} className="field-input text-xs" />
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Unpaid Leaves <span className="text-rose-500">*</span></label>
-              <input required type="number" min={0} step="0.5" value={form.unpaidLeaveDays} onChange={(e) => setNum('unpaidLeaveDays', e.target.value)} className="field-input text-xs" />
+              <input type="number" min={0} step="0.5" placeholder="0" value={form.unpaidLeaveDays === 0 ? '' : form.unpaidLeaveDays} onChange={(e) => setNum('unpaidLeaveDays', e.target.value)} className="field-input text-xs" />
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Per Day (auto)</label>
@@ -715,7 +716,15 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
                 <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">
                   {lbl} {k === 'basicSalary' && <span className="text-rose-500">*</span>}
                 </label>
-                <input required type="number" min={k === 'basicSalary' ? 1 : 0} value={form[k] as number} onChange={(e) => setNum(k, e.target.value)} className="field-input text-xs" />
+                <input
+                  required={k === 'basicSalary'}
+                  type="number"
+                  min={k === 'basicSalary' ? 1 : 0}
+                  placeholder="0"
+                  value={(form[k] as number) === 0 ? '' : (form[k] as number)}
+                  onChange={(e) => setNum(k, e.target.value)}
+                  className="field-input text-xs"
+                />
               </div>
             ))}
           </div>
@@ -737,7 +746,15 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
                 <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">
                   {lbl} {k === 'basicSalary' && <span className="text-rose-500">*</span>}
                 </label>
-                <input required type="number" min={k === 'basicSalary' ? 1 : 0} value={form[k] as number} onChange={(e) => setNum(k, e.target.value)} className="field-input text-xs" />
+                <input
+                  required={k === 'basicSalary'}
+                  type="number"
+                  min={k === 'basicSalary' ? 1 : 0}
+                  placeholder="0"
+                  value={(form[k] as number) === 0 ? '' : (form[k] as number)}
+                  onChange={(e) => setNum(k, e.target.value)}
+                  className="field-input text-xs"
+                />
               </div>
             ))}
             <div>
@@ -747,7 +764,7 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
                 min={0}
                 placeholder={String(Math.round(form.unpaidLeaveDays * previewSlip.perDaySalary))}
                 value={form.leaveDeductionManual}
-                onChange={(e) => setForm((p) => ({ ...p, leaveDeductionManual: e.target.value }))}
+                onChange={(e) => setForm((p) => ({ ...p, leaveDeductionManual: e.target.value.replace(/^0+(?=\d)/, '') }))}
                 className="field-input text-xs"
               />
             </div>

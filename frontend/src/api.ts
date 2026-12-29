@@ -382,8 +382,28 @@ export const api = {
     }),
   tasks: () => request<{ tasks: TaskItem[] }>('/api/tasks'),
   tasksSync: () => request<TaskSyncResponse>('/api/tasks/sync'),
-  createTask: (body: { title: string; description: string; assigneeUid: string; priority: TaskPriority; dueDate: string; workflowId?: string | null }) =>
+  createTask: (body: { title: string; description: string; assigneeUid: string; priority: TaskPriority; dueDate: string; color?: string | null; workflowId?: string | null }) =>
     request<{ task: TaskItem }>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
+  rescheduleTask: (id: string, body: { dueDate?: string; color?: string | null }) =>
+    request<{ ok: boolean; task: TaskItem }>(`/api/tasks/${encodeURIComponent(id)}/reschedule`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  updateMyPreferences: (
+    body: {
+      avatarUrl?: string | null;
+      themePreference?: 'light' | 'dark';
+      ringtoneId?: string;
+      customRingtoneName?: string | null;
+      customRingtoneDataUrl?: string | null;
+    },
+    portal?: PortalType
+  ) =>
+    request<{ ok: boolean; user: UserProfile }>(
+      '/api/me/preferences',
+      { method: 'PUT', body: JSON.stringify(body) },
+      portal
+    ),
   updateTaskStatus: (id: string, status: TaskStatus) =>
     request<{ task: TaskItem }>(`/api/tasks/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   completeTask: (id: string, comment?: string) =>

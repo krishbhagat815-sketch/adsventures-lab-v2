@@ -23,6 +23,8 @@ import {
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { NotificationBell } from './NotificationBell';
+import { ThemeToggleButton } from './ThemeToggle';
+import { UserAvatar } from './UserAvatar';
 import { useAuth } from '../context/AuthContext';
 import type { AttendanceRecord } from '../types';
 
@@ -189,8 +191,13 @@ export function AdminLayout({
           <span className="h-2 w-2 rounded-full bg-[#38b87c]" />
           <span>Admin Session Active</span>
         </div>
-        <div className="mt-2 truncate text-[12.5px] font-bold text-white">{adminUser.displayName}</div>
-        <div className="truncate text-[10.5px] text-[#8ea3b5]">{adminUser.email}</div>
+        <div className="mt-2 flex items-center gap-2.5">
+          <UserAvatar name={adminUser.displayName} avatarUrl={adminUser.avatarUrl} size="sm" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12.5px] font-bold text-white">{adminUser.displayName}</div>
+            <div className="truncate text-[10.5px] text-[#8ea3b5]">{adminUser.email}</div>
+          </div>
+        </div>
         <button
           type="button"
           onClick={async () => {
@@ -240,6 +247,7 @@ export function AdminLayout({
                 + Add Task
               </button>
             )}
+            <ThemeToggleButton portal="admin" />
             <NotificationBell onOpenTask={() => onNavigate('/admin/tasks')} />
           </div>
         </header>

@@ -2,6 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { api, getPortalToken, setPortalToken, type DemoAccount } from '../api';
 import { auth, isFirebaseConfigured } from '../firebase';
+import { setSavedCustomRingtone, setSavedRingtoneId } from '../utils/ringtones';
+import { applyColorScheme } from '../utils/theme';
 import type { PortalType, UserProfile } from '../types';
 
 interface AuthContextValue {
@@ -62,6 +64,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     setAdminUser(nextAdmin);
     setPortalUser(nextUser);
+
+    const activePrefsUser = nextAdmin || nextUser;
+    if (activePrefsUser) {
+      if (activePrefsUser.themePreference === 'dark' || activePrefsUser.themePreference === 'light') {
+        applyColorScheme(activePrefsUser.themePreference);
+      }
+      if (activePrefsUser.ringtoneId) {
+        setSavedRingtoneId(activePrefsUser.uid, activePrefsUser.ringtoneId);
+      }
+      if (activePrefsUser.customRingtoneDataUrl && activePrefsUser.customRingtoneName) {
+        setSavedCustomRingtone(
+          activePrefsUser.uid,
+          activePrefsUser.customRingtoneName,
+          activePrefsUser.customRingtoneDataUrl
+        );
+      }
+    }
 
     if (nextAdmin) {
       api.admin.employees().then((r) => setUsers(r.employees)).catch(() => {});

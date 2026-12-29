@@ -48,3 +48,132 @@
 .field-input {
   @apply w-full rounded-xl border border-[#d9e1e8] bg-white px-3 py-2 text-sm text-[#16232e] placeholder:text-[#8c9aa6] focus:border-[#4e6c87] focus:outline-none focus:ring-2 focus:ring-[#4e6c87]/15;
 }
+
+/* ============================================================================
+   DARK MODE THEME (applied when html.dark / [data-theme="dark"] is active)
+   ============================================================================ */
+html.dark,
+html.dark body {
+  background-color: #0e1620;
+  color: #e6edf3;
+}
+
+html.dark .card-surface {
+  background-color: #162230;
+  border-color: #273748;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+}
+
+html.dark .btn-secondary {
+  background-color: #1e2d3d;
+  border-color: #314559;
+  color: #dbe6f0;
+}
+html.dark .btn-secondary:hover {
+  background-color: #273a4d;
+}
+
+html.dark .field-input {
+  background-color: #0f1a26;
+  border-color: #314559;
+  color: #e8eef4;
+}
+html.dark .field-input::placeholder {
+  color: #7c90a3;
+}
+
+/* Surfaces & backgrounds */
+html.dark .bg-white {
+  background-color: #162230 !important;
+}
+html.dark .bg-\[\#f3f6f8\],
+html.dark .bg-\[\#f4f7f9\],
+html.dark .bg-\[\#f5f7f9\],
+html.dark .bg-\[\#f8f9fa\],
+html.dark .bg-\[\#f8fafb\],
+html.dark .bg-\[\#fafbfc\],
+html.dark .bg-\[\#f1f3f4\],
+html.dark .bg-\[\#f1f5f9\],
+html.dark .bg-\[\#f1f4f7\] {
+  background-color: #101924 !important;
+}
+html.dark .bg-\[\#eef3f7\],
+html.dark .bg-\[\#edf2f6\] {
+  background-color: #1f2f40 !important;
+}
+
+/* Header & top bars */
+html.dark header {
+  background-color: #141f2c !important;
+  border-color: #263647 !important;
+}
+
+/* Borders & dividers */
+html.dark .border-\[\#e3e9ee\],
+html.dark .border-\[\#e8edf1\],
+html.dark .border-\[\#edf1f4\],
+html.dark .border-\[\#dce3e9\],
+html.dark .border-\[\#dadce0\],
+html.dark .border-\[\#e8eaed\],
+html.dark .border-\[\#f1f3f4\],
+html.dark .divide-\[\#edf1f4\] > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-\[\#e8eaed\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #263647 !important;
+}
+
+/* Text readability */
+html.dark .text-\[\#16232e\],
+html.dark .text-\[\#1b2936\],
+html.dark .text-\[\#202124\],
+html.dark .text-\[\#2c3f4e\],
+html.dark .text-\[\#3c4043\],
+html.dark .text-\[\#334656\],
+html.dark .text-\[\#3f5263\] {
+  color: #e6edf3 !important;
+}
+html.dark .text-\[\#4c5e6d\],
+html.dark .text-\[\#556776\],
+html.dark .text-\[\#5e707f\],
+html.dark .text-\[\#5f6368\],
+html.dark .text-\[\#6d7f8e\],
+html.dark .text-\[\#70757a\],
+html.dark .text-\[\#738391\],
+html.dark .text-\[\#7c8c99\],
+html.dark .text-\[\#8393a1\] {
+  color: #9bb0c2 !important;
+}
+html.dark .text-\[\#334e66\] {
+  color: #b7d1e8 !important;
+}
+
+/* Hover rows */
+html.dark tr:hover,
+html.dark .hover\:bg-\[\#f8fafb\]:hover,
+html.dark .hover\:bg-\[\#f8fbff\]:hover,
+html.dark .hover\:bg-\[\#f4f7f9\]:hover,
+html.dark .hover\:bg-\[\#f1f3f4\]:hover,
+html.dark .hover\:bg-\[\#f1f5f9\]:hover {
+  background-color: #1c2b3c !important;
+}
+
+/* Soft semantic tinted boxes in dark mode */
+html.dark .bg-\[\#f4f8ff\]\/60 {
+  background-color: rgba(30, 58, 95, 0.35) !important;
+}
+html.dark .bg-\[\#f4fbf7\] {
+  background-color: rgba(21, 117, 71, 0.16) !important;
+}
+html.dark .border-\[\#d2e3fc\] {
+  border-color: #2f4f75 !important;
+}
+html.dark .border-\[\#cde6d8\],
+html.dark .border-\[\#d8eee1\] {
+  border-color: #23533b !important;
+}
+html.dark select option {
+  background-color: #162230;
+  color: #e6edf3;
+}
+html.dark code {
+  color: #9ec5ea;
+}

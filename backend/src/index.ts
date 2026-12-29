@@ -81,7 +81,7 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 // Public health check
 app.get('/api/health', (_req, res) => {
@@ -1712,6 +1712,7 @@ app.post('/api/tasks', async (req, res) => {
     assigneeUid: z.string().min(1),
     priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
     dueDate: z.string().min(4),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
     workflowId: z.string().nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -1756,6 +1757,7 @@ app.post('/api/tasks', async (req, res) => {
     priority: parsed.data.priority,
     status: 'assigned',
     dueDate: parsed.data.dueDate,
+    color: parsed.data.color ?? null,
     workflowId: parsed.data.workflowId ?? null,
     attachments: [],
     revisionCount: 0,
@@ -2368,6 +2370,89 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
   appendTaskHistory(task, actor, `Status updated to ${parsed.data.status.replace(/_/g, ' ')}`, parsed.data.status);
   await store.saveTask(task);
   res.json({ task });
+});
+
+// Reschedule task dueDate (drag-and-drop on calendar) and/or update custom calendar colour.
+app.patch('/api/tasks/:id/reschedule', async (req, res) => {
+  const actor = req.user!;
+  const task = await store.getTask(String(req.params.id));
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  const canMove =
+    actor.role === 'admin' ||
+    actor.role === 'sr_pm' ||
+    actor.role === 'hr_manager' ||
+    task.assigneeUid === actor.uid ||
+    task.assignedByUid === actor.uid ||
+    canUserAccessDepartment(actor, task.assigneeDepartmentSlug || '');
+  if (!canMove) {
+    res.status(403).json({ error: 'You are not allowed to reschedule this task.' });
+    return;
+  }
+  const schema = z.object({
+    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid date or colour value.' });
+    return;
+  }
+  const prevDate = task.dueDate;
+  if (parsed.data.dueDate !== undefined) task.dueDate = parsed.data.dueDate;
+  if (parsed.data.color !== undefined) task.color = parsed.data.color;
+  task.updatedAt = new Date().toISOString();
+  if (parsed.data.dueDate && parsed.data.dueDate !== prevDate) {
+    appendTaskHistory(task, actor, `Rescheduled on calendar: ${prevDate} → ${parsed.data.dueDate}`, task.status);
+  }
+  await store.saveTask(task);
+  res.json({ ok: true, task });
+});
+
+// Self-service profile preferences (photo, dark/light theme, built-in/custom ringtone)
+app.put('/api/me/preferences', async (req, res) => {
+  const actor = req.user!;
+  const schema = z.object({
+    avatarUrl: z.string().max(450000).nullable().optional(),
+    themePreference: z.enum(['light', 'dark']).optional(),
+    ringtoneId: z.string().max(60).optional(),
+    customRingtoneName: z.string().max(120).nullable().optional(),
+    customRingtoneDataUrl: z.string().max(2400000).nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid preferences payload or file too large.' });
+    return;
+  }
+  if (
+    parsed.data.avatarUrl &&
+    !/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(parsed.data.avatarUrl)
+  ) {
+    res.status(400).json({ error: 'Profile photo must be a PNG, JPG, WebP, or GIF image.' });
+    return;
+  }
+  if (
+    parsed.data.customRingtoneDataUrl &&
+    !/^data:audio\/(mpeg|mp3|wav|x-wav|ogg|mp4|x-m4a|aac|webm);base64,/.test(parsed.data.customRingtoneDataUrl)
+  ) {
+    res.status(400).json({ error: 'Ringtone must be an MP3, WAV, OGG, M4A, or AAC audio file.' });
+    return;
+  }
+  const patch: Partial<UserProfile> = {};
+  if (parsed.data.avatarUrl !== undefined) patch.avatarUrl = parsed.data.avatarUrl;
+  if (parsed.data.themePreference !== undefined) patch.themePreference = parsed.data.themePreference;
+  if (parsed.data.ringtoneId !== undefined) patch.ringtoneId = parsed.data.ringtoneId;
+  if (parsed.data.customRingtoneName !== undefined) patch.customRingtoneName = parsed.data.customRingtoneName;
+  if (parsed.data.customRingtoneDataUrl !== undefined) patch.customRingtoneDataUrl = parsed.data.customRingtoneDataUrl;
+
+  const updated = await store.updateUser(actor.uid, patch);
+  res.json({ ok: true, user: sanitizeUser(updated!) });
 });
 
 // Delete Task — STRICTLY ONLY the user who personally assigned it can delete it!

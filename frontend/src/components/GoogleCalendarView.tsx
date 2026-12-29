@@ -18,6 +18,7 @@ type CalCategory = 'task' | 'workflow' | 'shoot';
 
 interface CalEvent {
   id: string;
+  taskId?: string;
   title: string;
   date: string; // YYYY-MM-DD
   category: CalCategory;
@@ -28,6 +29,35 @@ interface CalEvent {
   priority?: TaskPriority;
   description?: string;
   clientName?: string;
+  color?: string | null;
+}
+
+const COLOR_PRESETS = [
+  '#1a73e8', // Blue
+  '#d93025', // Red
+  '#f29900', // Amber
+  '#188038', // Green
+  '#9334e6', // Purple
+  '#e91e63', // Pink
+  '#00897b', // Teal
+  '#37474f', // Slate
+];
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(26, 115, 232, ${alpha})`;
+  const n = parseInt(clean, 16);
+  if (Number.isNaN(n)) return `rgba(26, 115, 232, ${alpha})`;
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function customEventInlineStyle(color?: string | null): React.CSSProperties | undefined {
+  if (!color || !/^#[0-9a-fA-F]{6}$/.test(color)) return undefined;
+  return {
+    backgroundColor: hexToRgba(color, 0.14),
+    borderColor: hexToRgba(color, 0.45),
+    color,
+  };
 }
 
 const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
@@ -80,8 +110,23 @@ export function GoogleCalendarView() {
   const [createDate, setCreateDate] = useState(todayKey);
   const [createPriority, setCreatePriority] = useState<TaskPriority>('medium');
   const [createAssignee, setCreateAssignee] = useState('');
+  const [createColor, setCreateColor] = useState<string>('#1a73e8');
   const [createError, setCreateError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dragOverDate, setDragOverDate] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string>('');
+  const [moveDateInput, setMoveDateInput] = useState<string>('');
+  const [savingMove, setSavingMove] = useState(false);
+
+  const showToast = (text: string) => {
+    setToastMsg(text);
+    window.setTimeout(() => setToastMsg((cur) => (cur === text ? '' : cur)), 3200);
+  };
+
+  useEffect(() => {
+    setMoveDateInput(selectedEvent?.date || '');
+  }, [selectedEvent]);
 
   const loadData = useCallback(async () => {
     api.tasks().then((r) => setTasks(r.tasks)).catch(() => {});
@@ -105,6 +150,7 @@ export function GoogleCalendarView() {
     for (const t of tasks) {
       out.push({
         id: `t_${t.id}`,
+        taskId: t.id,
         title: t.title,
         date: t.dueDate,
         category: 'task',
@@ -114,6 +160,7 @@ export function GoogleCalendarView() {
         done: t.status === 'completed' || t.status === 'approved',
         priority: t.priority,
         description: t.description,
+        color: t.color || null,
       });
     }
     for (const w of workflows) {
@@ -249,13 +296,45 @@ export function GoogleCalendarView() {
         assigneeUid: createAssignee || user!.uid,
         priority: createPriority,
         dueDate: createDate,
+        color: createColor || null,
       });
       setShowCreate(false);
       await loadData();
+      showToast(`Task added to ${createDate}`);
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Could not schedule event.');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleRescheduleTask = async (taskId: string, newDate: string) => {
+    const existing = tasks.find((t) => t.id === taskId);
+    if (!existing || existing.dueDate === newDate) return;
+    // Optimistic UI update
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, dueDate: newDate } : t)));
+    try {
+      await api.rescheduleTask(taskId, { dueDate: newDate });
+      showToast(`Moved "${existing.title}" → ${newDate}`);
+      setSelectedEvent((cur) => (cur && cur.taskId === taskId ? { ...cur, date: newDate } : cur));
+    } catch (err) {
+      // Revert on error
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? existing : t)));
+      showToast(err instanceof Error ? err.message : 'Could not move task.');
+    }
+  };
+
+  const handleUpdateTaskColor = async (taskId: string, color: string | null) => {
+    const existing = tasks.find((t) => t.id === taskId);
+    if (!existing) return;
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, color } : t)));
+    setSelectedEvent((cur) => (cur && cur.taskId === taskId ? { ...cur, color } : cur));
+    try {
+      await api.rescheduleTask(taskId, { color });
+      showToast(color ? 'Custom colour updated!' : 'Reset to default colour.');
+    } catch (err) {
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? existing : t)));
+      showToast(err instanceof Error ? err.message : 'Could not update colour.');
     }
   };
 
@@ -377,12 +456,33 @@ export function GoogleCalendarView() {
                 const list = eventsByDate.get(cell.key) || [];
                 const visible = list.slice(0, 3);
                 const extra = list.length - visible.length;
+                const isDropTarget = dragOverDate === cell.key;
                 return (
                   <div
                     key={cell.key}
                     onClick={() => setDayModalKey(cell.key)}
+                    onDragOver={(e) => {
+                      if (!draggingTaskId) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverDate !== cell.key) setDragOverDate(cell.key);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverDate === cell.key) setDragOverDate(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const droppedId = e.dataTransfer.getData('text/plain') || draggingTaskId;
+                      setDragOverDate(null);
+                      setDraggingTaskId(null);
+                      if (droppedId) void handleRescheduleTask(droppedId, cell.key);
+                    }}
                     className={`flex min-h-[104px] cursor-pointer flex-col border-b border-r border-[#e8eaed] p-1.5 transition hover:bg-[#f8fbff] ${
-                      cell.inMonth ? 'bg-white' : 'bg-[#f8f9fa]'
+                      isDropTarget
+                        ? 'ring-2 ring-inset ring-[#1a73e8] bg-[#e8f0fe]/60'
+                        : cell.inMonth
+                          ? 'bg-white'
+                          : 'bg-[#f8f9fa]'
                     }`}
                   >
                     <div className="mb-1 flex items-center justify-between">
@@ -406,17 +506,37 @@ export function GoogleCalendarView() {
                     <div className="space-y-1">
                       {visible.map((ev) => {
                         const st = eventPillStyle(ev);
+                        const customStyle = customEventInlineStyle(ev.color);
+                        const isDraggable = Boolean(ev.taskId);
                         return (
                           <button
                             key={ev.id}
                             type="button"
+                            draggable={isDraggable}
+                            onDragStart={(e) => {
+                              if (!ev.taskId) return;
+                              setDraggingTaskId(ev.taskId);
+                              e.dataTransfer.setData('text/plain', ev.taskId);
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
+                            onDragEnd={() => {
+                              setDraggingTaskId(null);
+                              setDragOverDate(null);
+                            }}
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedEvent(ev);
                             }}
-                            className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-0.5 text-left text-[11px] font-medium transition hover:opacity-90 ${st.pill}`}
+                            style={customStyle}
+                            title={isDraggable ? `${ev.title} — Drag to another date to reschedule` : ev.title}
+                            className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-0.5 text-left text-[11px] font-medium transition hover:opacity-90 ${
+                              isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
+                            } ${customStyle ? '' : st.pill}`}
                           >
-                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${st.dot}`} />
+                            <span
+                              style={ev.color ? { backgroundColor: ev.color } : undefined}
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${ev.color ? '' : st.dot}`}
+                            />
                             <span className="truncate">{ev.title}</span>
                           </button>
                         );
@@ -478,18 +598,59 @@ export function GoogleCalendarView() {
               </div>
               {weekDays.map((wd) => {
                 const list = eventsByDate.get(wd.key) || [];
+                const isDropTarget = dragOverDate === wd.key;
                 return (
-                  <div key={wd.key} className="min-h-[68px] space-y-1 border-r border-[#e8eaed] p-1.5 last:border-r-0">
+                  <div
+                    key={wd.key}
+                    onDragOver={(e) => {
+                      if (!draggingTaskId) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverDate !== wd.key) setDragOverDate(wd.key);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverDate === wd.key) setDragOverDate(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const droppedId = e.dataTransfer.getData('text/plain') || draggingTaskId;
+                      setDragOverDate(null);
+                      setDraggingTaskId(null);
+                      if (droppedId) void handleRescheduleTask(droppedId, wd.key);
+                    }}
+                    className={`min-h-[68px] space-y-1 border-r border-[#e8eaed] p-1.5 last:border-r-0 transition ${
+                      isDropTarget ? 'ring-2 ring-inset ring-[#1a73e8] bg-[#e8f0fe]/60' : ''
+                    }`}
+                  >
                     {list.map((ev) => {
                       const st = eventPillStyle(ev);
+                      const customStyle = customEventInlineStyle(ev.color);
+                      const isDraggable = Boolean(ev.taskId);
                       return (
                         <button
                           key={ev.id}
                           type="button"
+                          draggable={isDraggable}
+                          onDragStart={(e) => {
+                            if (!ev.taskId) return;
+                            setDraggingTaskId(ev.taskId);
+                            e.dataTransfer.setData('text/plain', ev.taskId);
+                            e.dataTransfer.effectAllowed = 'move';
+                          }}
+                          onDragEnd={() => {
+                            setDraggingTaskId(null);
+                            setDragOverDate(null);
+                          }}
                           onClick={() => setSelectedEvent(ev)}
-                          className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-1 text-left text-[11px] font-medium ${st.pill}`}
+                          style={customStyle}
+                          className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-1 text-left text-[11px] font-medium ${
+                            isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
+                          } ${customStyle ? '' : st.pill}`}
                         >
-                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${st.dot}`} />
+                          <span
+                            style={ev.color ? { backgroundColor: ev.color } : undefined}
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${ev.color ? '' : st.dot}`}
+                          />
                           <span className="truncate">{ev.title}</span>
                         </button>
                       );
@@ -635,13 +796,24 @@ export function GoogleCalendarView() {
         </div>
       )}
 
-      {/* Legend Bar */}
-      <div className="flex flex-wrap items-center gap-4 border-t border-[#e8eaed] bg-[#fafbfc] px-5 py-2 text-[11px] font-semibold text-[#5f6368]">
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#1a73e8]" /> Tasks</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#8430ce]" /> Content / Workflows</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#f29900]" /> Shoots &amp; Production</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#137333]" /> Completed / Published</span>
+      {/* Legend Bar + Drag Tip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e8eaed] bg-[#fafbfc] px-5 py-2 text-[11px] font-semibold text-[#5f6368]">
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#1a73e8]" /> Tasks</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#8430ce]" /> Content / Workflows</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#f29900]" /> Shoots &amp; Production</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#137333]" /> Completed / Published</span>
+        </div>
+        <span className="text-[10.5px] font-medium text-[#70757a]">
+          Tip: Drag &amp; drop any task to another date to reschedule it
+        </span>
       </div>
+
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-[60] rounded-xl bg-[#16232e] px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
+          {toastMsg}
+        </div>
+      )}
 
       {/* Event Detail Modal */}
       {selectedEvent && (
@@ -668,6 +840,78 @@ export function GoogleCalendarView() {
               {selectedEvent.description && (
                 <div className="rounded-xl bg-[#f8f9fa] p-3 text-xs leading-relaxed text-[#3c4043]">
                   {selectedEvent.description}
+                </div>
+              )}
+
+              {selectedEvent.taskId && (
+                <div className="space-y-3 border-t border-[#edf1f4] pt-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#556776]">
+                      Move Task to Another Date
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="date"
+                        value={moveDateInput}
+                        onChange={(e) => setMoveDateInput(e.target.value)}
+                        className="field-input flex-1 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingMove || !moveDateInput || moveDateInput === selectedEvent.date}
+                        onClick={async () => {
+                          if (!selectedEvent.taskId || !moveDateInput) return;
+                          setSavingMove(true);
+                          await handleRescheduleTask(selectedEvent.taskId, moveDateInput);
+                          setSavingMove(false);
+                        }}
+                        className="btn-primary py-1.5 text-xs"
+                      >
+                        {savingMove ? 'Moving…' : 'Move Date'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="text-[11px] font-semibold text-[#556776]">Custom Calendar Colour</label>
+                      {selectedEvent.color && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateTaskColor(selectedEvent.taskId!, null)}
+                          className="text-[10.5px] font-semibold text-[#4e6c87] hover:underline"
+                        >
+                          Reset Default
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {COLOR_PRESETS.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => handleUpdateTaskColor(selectedEvent.taskId!, hex)}
+                          style={{ backgroundColor: hex }}
+                          aria-label={`Set colour ${hex}`}
+                          className={`h-6 w-6 rounded-full border-2 transition ${
+                            selectedEvent.color === hex ? 'scale-110 border-[#16232e] ring-2 ring-[#4e6c87]/30' : 'border-white shadow-sm'
+                          }`}
+                        />
+                      ))}
+                      <label
+                        title="Pick any custom colour"
+                        className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-[#dce3e9] bg-white px-2 text-[10px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
+                      >
+                        <input
+                          type="color"
+                          value={selectedEvent.color || '#1a73e8'}
+                          onChange={(e) => handleUpdateTaskColor(selectedEvent.taskId!, e.target.value)}
+                          className="h-3.5 w-3.5 cursor-pointer border-0 bg-transparent p-0"
+                        />
+                        Custom
+                      </label>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -769,6 +1013,32 @@ export function GoogleCalendarView() {
                   <option key={u.uid} value={u.uid}>{u.displayName} ({ROLE_META[u.role].short})</option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[#556776]">Event Colour</label>
+              <div className="flex flex-wrap items-center gap-2">
+                {COLOR_PRESETS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setCreateColor(hex)}
+                    style={{ backgroundColor: hex }}
+                    aria-label={`Choose colour ${hex}`}
+                    className={`h-6 w-6 rounded-full border-2 transition ${
+                      createColor === hex ? 'scale-110 border-[#16232e] ring-2 ring-[#4e6c87]/30' : 'border-white shadow-sm'
+                    }`}
+                  />
+                ))}
+                <label className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-[#dce3e9] bg-white px-2 text-[10.5px] font-semibold text-[#334656] hover:bg-[#f4f7f9]">
+                  <input
+                    type="color"
+                    value={createColor}
+                    onChange={(e) => setCreateColor(e.target.value)}
+                    className="h-3.5 w-3.5 cursor-pointer border-0 bg-transparent p-0"
+                  />
+                  Custom
+                </label>
+              </div>
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#556776]">Description</label>
