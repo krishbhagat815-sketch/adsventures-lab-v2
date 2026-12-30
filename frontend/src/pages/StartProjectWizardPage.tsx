@@ -1,119 +1,65 @@
-import { AlertCircle, Check, CheckCircle2, Plus, X } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Check, CheckCircle2, Plus } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { A4NoteSheetModal, A4NoteTrigger } from '../components/A4NoteSheetModal';
+import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import type { PageKey } from '../components/Layout';
-import { MonthPicker } from '../components/MonthPicker';
 import { useAuth } from '../context/AuthContext';
-import { ROLE_META, type ClientRecord, type WorkflowItem } from '../types';
+import {
+  ROLE_META,
+  type ClientRecord,
+  type TaskItem,
+  type TaskPriority,
+  type WorkflowItem,
+} from '../types';
 
 const STEPS = [
   { num: 1, label: 'Client' },
-  { num: 2, label: 'Cycle details' },
-  { num: 3, label: 'Review & create' },
-  { num: 4, label: 'First task' },
+  { num: 2, label: 'Assign New Task' },
 ];
 
-type CycleStatus = 'Planning' | 'In Production' | 'Ready to Upload' | 'Live / Active' | 'Completed';
-
-interface CustomContentType {
-  id: string;
-  label: string;
-  count: number;
+function fmtSlug(slug: string): string {
+  return slug.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function monthLabel(ym: string): string {
-  if (!/^\d{4}-\d{2}$/.test(ym)) return ym;
-  const [y, m] = ym.split('-').map(Number);
-  return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-}
-
-function toIsoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function suggestedWindowsForMonth(ym: string) {
-  const [y, m] = ym.split('-').map(Number);
-  const uploadStart = new Date(y, m - 1, 1);
-  const uploadEnd = new Date(y, m, 0);
-  const projectEnd = new Date(y, m - 1, 0); // last day of previous month
-  const projectStart = new Date(projectEnd);
-  projectStart.setDate(projectEnd.getDate() - 14);
-  return {
-    projectStart: toIsoDate(projectStart),
-    projectEnd: toIsoDate(projectEnd),
-    uploadStart: toIsoDate(uploadStart),
-    uploadEnd: toIsoDate(uploadEnd),
-  };
-}
-
-function defaultNextMonth(): string {
+function defaultDeadline(): string {
   const d = new Date();
-  d.setDate(1);
-  d.setMonth(d.getMonth() + 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  d.setDate(d.getDate() + 3);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
   const { user, users } = useAuth();
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState<1 | 2>(1);
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
+  const [allTasks, setAllTasks] = useState<TaskItem[]>([]);
   const [selectedClient, setSelectedClient] = useState('');
 
-  // Step 2: Project Cycle Details
-  const initialMonth = useMemo(() => defaultNextMonth(), []);
-  const initialWin = useMemo(() => suggestedWindowsForMonth(initialMonth), [initialMonth]);
-  const [month, setMonth] = useState(initialMonth);
-  const [cycleName, setCycleName] = useState(() => monthLabel(initialMonth));
-  const [projectStart, setProjectStart] = useState(initialWin.projectStart);
-  const [projectEnd, setProjectEnd] = useState(initialWin.projectEnd);
-  const [uploadStart, setUploadStart] = useState(initialWin.uploadStart);
-  const [uploadEnd, setUploadEnd] = useState(initialWin.uploadEnd);
-  const [plannedReels, setPlannedReels] = useState(8);
-  const [plannedPosts, setPlannedPosts] = useState(4);
-  const [customTypes, setCustomTypes] = useState<CustomContentType[]>([]);
-  const [responsibleManagerUid, setResponsibleManagerUid] = useState('');
-  const [cycleStatus, setCycleStatus] = useState<CycleStatus>('Planning');
-  const [cycleNote, setCycleNote] = useState('');
+  // Step 2: Assign New Task fields (exact layout matching Screenshot 1!)
+  const [taskMode, setTaskMode] = useState<'project' | 'extra'>('project');
+  const [modalDept, setModalDept] = useState<string>('all');
+  const [assigneeUid, setAssigneeUid] = useState<string>('');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [a4NoteOpen, setA4NoteOpen] = useState(false);
-  const [a4ReviewNoteOpen, setA4ReviewNoteOpen] = useState(false);
-  const [selectedDepartment, setSelectedDepartment] = useState('');
+  const [priority, setPriority] = useState<TaskPriority>('medium');
+  const [dueDate, setDueDate] = useState<string>(() => defaultDeadline());
+  const [workflowId, setWorkflowId] = useState<string>('');
+  const [previewTab, setPreviewTab] = useState<'match' | 'by_date' | 'by_dept'>('match');
 
-  // Optional format/platform used for the underlying workflow record
-  const [contentType] = useState<WorkflowItem['contentType']>('Reel');
-  const [platform] = useState<WorkflowItem['platform']>('Instagram');
-
-  // Step 4: First task
-  const [createdWf, setCreatedWf] = useState<WorkflowItem | null>(null);
-  const [taskTitle, setTaskTitle] = useState('Floor Plan & Hook Script');
-  const [assigneeUid, setAssigneeUid] = useState('u_jr_dmm');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  const managerOptions = useMemo(
-    () => users.filter((u) => u.active && u.role !== 'client' && u.role !== 'hr_manager'),
-    [users]
-  );
-
-  useEffect(() => {
-    if (!responsibleManagerUid && managerOptions.length > 0) {
-      const preferred =
-        (user && managerOptions.find((u) => u.uid === user.uid)) ||
-        managerOptions.find((u) => u.role === 'sr_pm') ||
-        managerOptions[0];
-      setResponsibleManagerUid(preferred.uid);
-    }
-  }, [managerOptions, responsibleManagerUid, user]);
-
-  useEffect(() => {
+  const loadData = useCallback(async () => {
     api
       .clients()
       .then((r) => setClients(r.clients.filter((c) => c.status === 'Active')))
+      .catch(() => {});
+    api
+      .tasks()
+      .then((r) => setAllTasks(r.tasks))
       .catch(() => {});
     if (user?.role !== 'hr_manager') {
       api
@@ -123,151 +69,13 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
     }
   }, [user?.role]);
 
-  const selectedClientRecord = useMemo(
-    () => clients.find((c) => c.name === selectedClient) || null,
-    [clients, selectedClient]
-  );
+  useEffect(() => {
+    void loadData();
+    const unsub = subscribeTaskSync(() => void loadData());
+    return () => unsub();
+  }, [loadData]);
 
-  const existingCycles = useMemo(() => {
-    if (!selectedClient) return [];
-    return workflows.filter(
-      (w) => w.clientName.trim().toLowerCase() === selectedClient.trim().toLowerCase()
-    );
-  }, [workflows, selectedClient]);
-
-  const cycleMetaForCard = (wf: WorkflowItem) => {
-    const notes = wf.strategyNotes || '';
-    const statusMatch = notes.match(/Status:\s*([^|]+)/i);
-    const projMatch = notes.match(/Project Window:\s*([^|]+)/i);
-    const uploadMatch = notes.match(/Upload Window:\s*([^|]+)/i);
-    const totalMatch = notes.match(/Total:\s*(\d+)/i);
-    const rawStage = wf.stage.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-    const badgeLabel =
-      statusMatch?.[1]?.trim() ||
-      (wf.stage === 'strategy'
-        ? 'Floor Plan Pending'
-        : wf.stage === 'reported'
-          ? 'Completed'
-          : wf.stage === 'client_review'
-            ? 'Client Review'
-            : rawStage);
-    const badgeCls =
-      /pending|review/i.test(badgeLabel)
-        ? 'bg-[#fdf4d8] text-[#8a6108]'
-        : /completed|published|live/i.test(badgeLabel)
-          ? 'bg-[#e4f3ea] text-[#157547]'
-          : 'bg-[#edf2f6] text-[#455c70]';
-    const parts: string[] = [];
-    if (projMatch) parts.push(`production ${projMatch[1].trim()}`);
-    if (uploadMatch) parts.push(`upload ${uploadMatch[1].trim()}`);
-    if (totalMatch) parts.push(`${totalMatch[1]} planned`);
-    if (parts.length === 0) {
-      parts.push(`${wf.contentType} · ${wf.platform}`);
-      if (wf.dueDate) parts.push(`Due ${wf.dueDate}`);
-    }
-    const cleanTitle = wf.title.includes('—')
-      ? wf.title.split('—').slice(1).join('—').trim()
-      : wf.title;
-    return { badgeLabel, badgeCls, summary: parts.join(' · '), cleanTitle };
-  };
-
-  const totalPlannedContent = useMemo(() => {
-    const customSum = customTypes.reduce((sum, c) => sum + Math.max(0, Number(c.count) || 0), 0);
-    return Math.max(0, Number(plannedReels) || 0) + Math.max(0, Number(plannedPosts) || 0) + customSum;
-  }, [plannedReels, plannedPosts, customTypes]);
-
-  const handleMonthChange = (nextYm: string) => {
-    setMonth(nextYm);
-    if (!nextYm) return;
-    setCycleName(monthLabel(nextYm));
-    const win = suggestedWindowsForMonth(nextYm);
-    setProjectStart(win.projectStart);
-    setProjectEnd(win.projectEnd);
-    setUploadStart(win.uploadStart);
-    setUploadEnd(win.uploadEnd);
-  };
-
-  const addCustomType = () => {
-    setCustomTypes((prev) => [
-      ...prev,
-      { id: `ct_${Date.now()}_${prev.length}`, label: '', count: 2 },
-    ]);
-  };
-
-  const updateCustomType = (id: string, patch: Partial<CustomContentType>) => {
-    setCustomTypes((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
-  };
-
-  const removeCustomType = (id: string) => {
-    setCustomTypes((prev) => prev.filter((c) => c.id !== id));
-  };
-
-  const responsibleManager = managerOptions.find((u) => u.uid === responsibleManagerUid) || null;
-
-  const canAdvanceStep2 =
-    Boolean(cycleName.trim()) &&
-    Boolean(month) &&
-    Boolean(projectStart) &&
-    Boolean(projectEnd) &&
-    Boolean(uploadStart) &&
-    Boolean(uploadEnd);
-
-  const handleGoReview = () => {
-    setError('');
-    if (!canAdvanceStep2) {
-      setError('Please fill all required cycle fields and dates.');
-      return;
-    }
-    if (projectEnd < projectStart) {
-      setError('Project end date cannot be before project start date.');
-      return;
-    }
-    if (uploadEnd < uploadStart) {
-      setError('Upload end date cannot be before upload start date.');
-      return;
-    }
-    setStep(3);
-  };
-
-  const handleCreateCycle = async () => {
-    setError('');
-    setBusy(true);
-    try {
-      const extras = customTypes
-        .filter((c) => c.label.trim())
-        .map((c) => `${c.label.trim()}: ${Math.max(0, Number(c.count) || 0)}`);
-      const summaryNotes = [
-        `Month: ${monthLabel(month)}`,
-        `Status: ${cycleStatus}`,
-        `Project Window: ${projectStart} → ${projectEnd}`,
-        `Upload Window: ${uploadStart} → ${uploadEnd}`,
-        `Planned: ${plannedReels} Reels, ${plannedPosts} Posts${extras.length ? `, ${extras.join(', ')}` : ''} (Total: ${totalPlannedContent})`,
-        responsibleManager ? `Responsible Manager: ${responsibleManager.displayName} (${ROLE_META[responsibleManager.role].short})` : '',
-        cycleNote.trim() ? `Note: ${cycleNote.trim()}` : '',
-      ]
-        .filter(Boolean)
-        .join(' | ');
-
-      const res = await api.createWorkflow({
-        title: `${selectedClient} — ${cycleName.trim() || monthLabel(month)}`,
-        description: cycleNote.trim() || undefined,
-        clientName: selectedClient,
-        contentType,
-        platform,
-        strategyNotes: summaryNotes,
-        dueDate: uploadEnd || projectEnd,
-      });
-      setCreatedWf(res.workflow);
-      setStep(4);
-      setSuccess(`Project cycle "${res.workflow.title}" created.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create project cycle.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const deptOf = (u: { role: string; departmentSlug?: string; department: string }) => {
+  const deptSlugOf = useCallback((u: { role: string; departmentSlug?: string; department: string }) => {
     if (u.departmentSlug) return u.departmentSlug;
     if (u.role === 'sr_dmm' || u.role === 'jr_dmm') return 'social_media_marketing';
     if (u.role === 'sr_gd' || u.role === 'jr_gd') return 'graphic_design';
@@ -276,41 +84,59 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
     if (u.role === 'sr_pm' || u.role === 'jr_pm') return 'project_management';
     if (u.role === 'hr_manager') return 'hr';
     return u.department;
-  };
-  const deptLabel = (slug: string) =>
-    slug.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }, []);
 
-  const assignableTaskTargets = useMemo(() => {
+  const taskDeptSlugOf = useCallback(
+    (t: TaskItem) => {
+      if (t.assigneeDepartmentSlug) return t.assigneeDepartmentSlug;
+      const found = users.find((u) => u.uid === t.assigneeUid);
+      if (found) return deptSlugOf(found);
+      return deptSlugOf({ role: t.assigneeRole, department: t.department });
+    },
+    [users, deptSlugOf]
+  );
+
+  // Strict RBAC target list (never allows Self, Admin, or HR for non-Admin employees)
+  const assignableTargets = useMemo(() => {
     if (!user) return [];
-    const myDept = deptOf(user);
+    const myDept = deptSlugOf(user);
     return users.filter((u) => {
       if (!u.active || u.role === 'client') return false;
       if (user.role === 'admin') return true;
-      // Employees cannot assign tasks to themselves, Admin, or HR
-      if (u.uid === user.uid || u.role === 'admin') return false;
-      if (u.role === 'hr_manager' || u.department === 'hr' || u.departmentSlug === 'hr') return false;
+      if (u.role === 'admin') return false;
+      if (u.uid === user.uid && user.role !== 'hr_manager') return false;
+      if (u.role === 'hr_manager' || u.department === 'hr' || u.departmentSlug === 'hr') {
+        return user.role === 'hr_manager';
+      }
+      if (user.role === 'hr_manager') return false;
       if (u.role === 'jr_pm' && user.role !== 'sr_pm') return false;
       if (user.role === 'sr_pm' || user.role === 'sr_dmm' || user.role === 'jr_dmm') return true;
-      return deptOf(u) === myDept;
+      if (user.role === 'jr_pm') {
+        if (Array.isArray(user.jrPmAssignableDepartments)) {
+          return user.jrPmAssignableDepartments.includes(deptSlugOf(u));
+        }
+        return true;
+      }
+      return deptSlugOf(u) === myDept;
     });
-  }, [users, user]);
+  }, [users, user, deptSlugOf]);
 
-  const departmentOptions = useMemo(() => {
+  const deptOptions = useMemo(() => {
     const slugs = new Set<string>();
-    assignableTaskTargets.forEach((u) => slugs.add(deptOf(u)));
+    assignableTargets.forEach((u) => slugs.add(deptSlugOf(u)));
     return Array.from(slugs).sort();
-  }, [assignableTaskTargets]);
-
-  useEffect(() => {
-    if (departmentOptions.length > 0 && (!selectedDepartment || !departmentOptions.includes(selectedDepartment))) {
-      setSelectedDepartment(departmentOptions[0]);
-    }
-  }, [departmentOptions, selectedDepartment]);
+  }, [assignableTargets, deptSlugOf]);
 
   const filteredAssignees = useMemo(() => {
-    if (!selectedDepartment) return assignableTaskTargets;
-    return assignableTaskTargets.filter((u) => deptOf(u) === selectedDepartment);
-  }, [assignableTaskTargets, selectedDepartment]);
+    const list =
+      modalDept === 'all'
+        ? assignableTargets
+        : assignableTargets.filter((u) => deptSlugOf(u) === modalDept);
+    if (user?.role === 'hr_manager') {
+      return [...list].sort((a, b) => (a.uid === user.uid ? 1 : b.uid === user.uid ? -1 : 0));
+    }
+    return list;
+  }, [assignableTargets, modalDept, deptSlugOf, user?.role, user?.uid]);
 
   useEffect(() => {
     if (filteredAssignees.length > 0 && !filteredAssignees.some((u) => u.uid === assigneeUid)) {
@@ -318,28 +144,110 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
     }
   }, [filteredAssignees, assigneeUid]);
 
-  const handleCreateFirstTask = async (e: React.FormEvent) => {
+  const selectedClientRecord = useMemo(
+    () => clients.find((c) => c.name === selectedClient) || null,
+    [clients, selectedClient]
+  );
+
+  const clientWorkflows = useMemo(() => {
+    if (!selectedClient) return [];
+    const q = selectedClient.toLowerCase();
+    return workflows.filter((w) => w.clientName.toLowerCase() === q);
+  }, [workflows, selectedClient]);
+
+  // Right-side Date & Department live task lists
+  const byDateTasks = useMemo(
+    () => allTasks.filter((t) => !dueDate || t.dueDate === dueDate),
+    [allTasks, dueDate]
+  );
+  const byDeptTasks = useMemo(
+    () => allTasks.filter((t) => modalDept === 'all' || taskDeptSlugOf(t) === modalDept),
+    [allTasks, modalDept, taskDeptSlugOf]
+  );
+  const exactMatchTasks = useMemo(
+    () =>
+      allTasks.filter((t) => {
+        const dOk = !dueDate || t.dueDate === dueDate;
+        const depOk = modalDept === 'all' || taskDeptSlugOf(t) === modalDept;
+        return dOk && depOk;
+      }),
+    [allTasks, dueDate, modalDept, taskDeptSlugOf]
+  );
+
+  const visiblePreviewTasks =
+    previewTab === 'match' ? exactMatchTasks : previewTab === 'by_date' ? byDateTasks : byDeptTasks;
+
+  const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    if (!selectedClient) {
+      setError('Please select a client first.');
+      setStep(1);
+      return;
+    }
+    if (!title.trim()) {
+      setError('Please enter a task title.');
+      return;
+    }
+    if (!assigneeUid) {
+      setError('Please select an employee.');
+      return;
+    }
     setBusy(true);
+    setError('');
+    setSuccess('');
     try {
+      let linkedWorkflowId: string | null = workflowId || null;
+
+      // Auto-create a project workflow record for this client when starting a Regular / Project Task without an existing link
+      if (taskMode === 'project' && !linkedWorkflowId && user?.role !== 'hr_manager') {
+        const canStartWf =
+          user?.role === 'admin' || user?.role === 'sr_pm' || user?.role === 'sr_dmm';
+        if (canStartWf) {
+          try {
+            const wfRes = await api.createWorkflow({
+              title: `${selectedClient} — ${title.trim()}`,
+              description: description.trim() || undefined,
+              clientName: selectedClient,
+              contentType: 'Reel',
+              platform: 'Instagram',
+              strategyNotes: description.trim() || `Project started for ${selectedClient}`,
+              dueDate,
+            });
+            linkedWorkflowId = wfRes.workflow.id;
+            setWorkflows((prev) => [wfRes.workflow, ...prev]);
+          } catch {
+            // Non-blocking: still create the assigned task cleanly
+          }
+        }
+      }
+
+      const finalDescription = [
+        `Client: ${selectedClient}`,
+        description.trim(),
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
       await api.createTask({
-        title: taskTitle.trim(),
-        description: [
-          `Initial task for ${selectedClient} (${cycleName.trim() || monthLabel(month)})`,
-          cycleNote.trim() ? `Note: ${cycleNote.trim()}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n'),
+        title: title.trim(),
+        description: finalDescription,
         assigneeUid,
-        priority: 'high',
-        dueDate: projectEnd || uploadEnd,
-        workflowId: createdWf?.id || null,
+        priority,
+        dueDate,
+        workflowId: taskMode === 'extra' ? null : linkedWorkflowId,
       });
-      setSuccess('First task assigned! Opening Tasks…');
-      setTimeout(() => onNavigate('tasks'), 800);
+
+      broadcastTaskSync();
+      await loadData();
+      const targetName = users.find((u) => u.uid === assigneeUid)?.displayName || 'employee';
+      setSuccess(
+        `${taskMode === 'extra' ? 'Extra task' : 'Task'} "${title.trim()}" assigned to ${targetName} for ${selectedClient}!`
+      );
+      setTitle('');
+      setDescription('');
+      setWorkflowId('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Task assignment blocked.');
+      setError(err instanceof Error ? err.message : 'Could not assign task.');
     } finally {
       setBusy(false);
     }
@@ -350,11 +258,11 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-[15px] font-bold text-[#16232e]">Start New Project</h2>
         <p className="text-[11.5px] text-[#738391]">
-          Start a project for a client: create its project cycle, then assign the first task
+          First select the client, then assign the task with full A4 note, priority &amp; deadline
         </p>
       </div>
 
-      {/* 4 Step Pills */}
+      {/* 2 Step Pills */}
       <div className="flex flex-wrap items-center gap-2">
         {STEPS.map((s) => {
           const active = step === s.num;
@@ -363,7 +271,9 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
             <button
               key={s.num}
               type="button"
-              onClick={() => s.num < step && setStep(s.num)}
+              onClick={() => {
+                if (s.num === 1 || selectedClient) setStep(s.num as 1 | 2);
+              }}
               className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[12px] font-semibold transition ${
                 active
                   ? 'border-[#334e66] bg-white text-[#16232e] shadow-sm'
@@ -392,463 +302,346 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
         </div>
       )}
       {success && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{success}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            {success}
+          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate('tasks')}
+            className="rounded-lg bg-emerald-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-800"
+          >
+            View in Tasks →
+          </button>
         </div>
       )}
 
-      {/* Wizard Card */}
-      <div className="card-surface p-6">
-        {step === 1 && (
-          <div className="space-y-3">
-            <h3 className="text-[14.5px] font-bold text-[#16232e]">1. Select the client</h3>
-            <div>
-              <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                Client <span className="text-rose-500">*</span>
-              </label>
-              <select
-                value={selectedClient}
-                onChange={(e) => setSelectedClient(e.target.value)}
-                className="field-input"
+      {/* STEP 1: Select Client */}
+      {step === 1 && (
+        <div className="card-surface p-6 space-y-4">
+          <h3 className="text-[14.5px] font-bold text-[#16232e]">1. Select the client</h3>
+          <div>
+            <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+              Client <span className="text-rose-500">*</span>
+            </label>
+            <select
+              value={selectedClient}
+              onChange={(e) => {
+                setSelectedClient(e.target.value);
+                setWorkflowId('');
+              }}
+              className="field-input"
+            >
+              <option value="">Choose a client...</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.name}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+
+          {selectedClientRecord && (
+            <div className="rounded-xl border border-[#e3e9ee] bg-[#f8fafc] p-4 space-y-2">
+              <div className="text-[13.5px] font-bold text-[#16232e]">
+                {selectedClientRecord.name}
+                {selectedClientRecord.city ? ` · ${selectedClientRecord.city}` : ''}
+              </div>
+              <div className="text-[11.5px] text-[#5e707f]">
+                {[
+                  selectedClientRecord.industry ? `Industry: ${selectedClientRecord.industry}` : '',
+                  selectedClientRecord.pointOfContact ? `Contact: ${selectedClientRecord.pointOfContact}` : '',
+                  selectedClientRecord.phone ? selectedClientRecord.phone : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || 'Active client'}
+              </div>
+              {clientWorkflows.length > 0 && (
+                <div className="border-t border-[#e8edf1] pt-2 text-[11px] text-[#6d7f8e]">
+                  {clientWorkflows.length} existing project(s) for {selectedClientRecord.name}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="pt-1">
+            <button
+              type="button"
+              disabled={!selectedClient}
+              onClick={() => {
+                setError('');
+                setSuccess('');
+                setStep(2);
+              }}
+              className="btn-primary px-5 py-2 text-[12.5px] disabled:opacity-50"
+            >
+              Continue to Assign New Task →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 2: Exact Assign New Task + Right-side Date & Department Tasks Panel */}
+      {step === 2 && (
+        <div className="card-surface grid overflow-hidden lg:grid-cols-12">
+          {/* Left: Assign New Task Form */}
+          <form onSubmit={handleAssign} className="p-5 sm:p-6 lg:col-span-6 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#edf1f4] pb-3">
+              <div>
+                <h3 className="text-[15px] font-bold text-[#16232e]">
+                  Assign New Task
+                </h3>
+                <p className="text-[11px] text-[#6d7f8e]">
+                  Client: <strong className="text-[#16232e]">{selectedClient}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
               >
-                <option value="">Choose a client...</option>
-                {clients.map((c) => (
-                  <option key={c.id} value={c.name}>{c.name}</option>
+                ← Change Client
+              </button>
+            </div>
+
+            {/* Project Task vs Extra Task toggle */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#f1f5f9] p-1">
+              <button
+                type="button"
+                onClick={() => setTaskMode('project')}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                  taskMode === 'project' ? 'bg-white text-[#16232e] shadow-sm' : 'text-[#556776] hover:text-[#16232e]'
+                }`}
+              >
+                Regular / Project Task
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTaskMode('extra');
+                  setWorkflowId('');
+                }}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                  taskMode === 'extra' ? 'bg-amber-500 text-white shadow-sm' : 'text-[#556776] hover:text-[#16232e]'
+                }`}
+              >
+                Extra Task
+              </button>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Department</label>
+              <select value={modalDept} onChange={(e) => setModalDept(e.target.value)} className="field-input">
+                <option value="all">All Departments</option>
+                {deptOptions.map((slug) => (
+                  <option key={slug} value={slug}>
+                    {fmtSlug(slug)}
+                  </option>
                 ))}
               </select>
             </div>
-            {/* Client Summary & Existing Project Cycles Card */}
-            {selectedClientRecord && (
-              <div className="mt-2 rounded-xl border border-[#e3e9ee] bg-[#f8fafc] p-4 space-y-2.5">
-                <div>
-                  <div className="text-[13.5px] font-bold text-[#16232e]">
-                    {selectedClientRecord.name}
-                    {selectedClientRecord.city ? ` · ${selectedClientRecord.city}` : ''}
-                  </div>
-                  <div className="mt-0.5 text-[11.5px] text-[#5e707f]">
-                    {[
-                      selectedClientRecord.industry ? `Industry: ${selectedClientRecord.industry}` : '',
-                      selectedClientRecord.pointOfContact ? `Contact: ${selectedClientRecord.pointOfContact}` : '',
-                      selectedClientRecord.phone ? selectedClientRecord.phone : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ') || 'Active client'}
-                  </div>
-                </div>
 
-                <div className="border-t border-[#e8edf1] pt-2.5 space-y-2">
-                  <div className="text-[11.5px] font-medium text-[#5e707f]">
-                    Existing project cycles ({existingCycles.length}) — they stay as they are; the new cycle may overlap them:
-                  </div>
-                  {existingCycles.length === 0 ? (
-                    <div className="text-[11.5px] italic text-[#8ea3b5]">
-                      No existing cycles yet for {selectedClientRecord.name}.
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {existingCycles.slice(0, 6).map((wf) => {
-                        const meta = cycleMetaForCard(wf);
-                        return (
-                          <div
-                            key={wf.id}
-                            className="flex flex-wrap items-center gap-2 text-[12px] text-[#455c70]"
-                          >
-                            <span className={`inline-flex shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${meta.badgeCls}`}>
-                              {meta.badgeLabel}
-                            </span>
-                            <strong className="text-[#16232e]">{meta.cleanTitle}</strong>
-                            <span className="text-[11.5px] text-[#6d7f8e]">{meta.summary}</span>
-                          </div>
-                        );
-                      })}
-                      {existingCycles.length > 6 && (
-                        <div className="text-[11px] font-medium text-[#738391]">
-                          + {existingCycles.length - 6} more cycle(s)
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className="pt-2">
-              <button
-                type="button"
-                disabled={!selectedClient}
-                onClick={() => setStep(2)}
-                className="rounded-xl bg-[#b4c2ce] px-5 py-2 text-[12.5px] font-semibold text-white transition enabled:bg-[#4e6c87] enabled:hover:bg-[#3f586e] disabled:cursor-not-allowed"
-              >
-                Continue to cycle details →
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div className="space-y-4">
             <div>
-              <h3 className="text-[15.5px] font-bold text-[#16232e]">
-                2. Project cycle details — {selectedClient}
-              </h3>
-              <p className="mt-1 text-[11.5px] text-[#738391]">
-                Production (project) dates and upload dates are separate and fully editable; nothing is fixed to a number of days. Planned reels and posts start from the client&apos;s monthly plan.
-              </p>
-            </div>
-
-            {/* Row 1: Cycle name & Month */}
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                  Cycle name <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  required
-                  value={cycleName}
-                  onChange={(e) => setCycleName(e.target.value)}
-                  placeholder="e.g., January 2027"
-                  className="field-input"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                  Month <span className="text-rose-500">*</span>
-                </label>
-                <MonthPicker
-                  value={month}
-                  onChange={handleMonthChange}
-                  ariaLabel="Project cycle month"
-                />
-              </div>
-            </div>
-
-            <p className="text-[11px] text-[#738391]">
-              Production and upload windows are separate and cycles may overlap. The suggested dates are only a starting point — every date is editable.
-            </p>
-
-            {/* Row 2: Project start & end dates */}
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                  Project start date <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={projectStart}
-                  onChange={(e) => setProjectStart(e.target.value)}
-                  className="field-input"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                  Project end date <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={projectEnd}
-                  onChange={(e) => setProjectEnd(e.target.value)}
-                  className="field-input"
-                />
-              </div>
-            </div>
-
-            {/* Row 3: Upload start & end dates */}
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                  Upload start date <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={uploadStart}
-                  onChange={(e) => setUploadStart(e.target.value)}
-                  className="field-input"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                  Upload end date <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={uploadEnd}
-                  onChange={(e) => setUploadEnd(e.target.value)}
-                  className="field-input"
-                />
-              </div>
-            </div>
-
-            {/* Row 4: Planned reels & posts */}
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                  Planned reels
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="0"
-                  value={plannedReels === 0 ? '' : plannedReels}
-                  onChange={(e) => {
-                    const clean = e.target.value.replace(/^0+(?=\d)/, '');
-                    setPlannedReels(clean === '' ? 0 : Math.max(0, Number(clean) || 0));
-                  }}
-                  className="field-input"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                  Planned posts
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="0"
-                  value={plannedPosts === 0 ? '' : plannedPosts}
-                  onChange={(e) => {
-                    const clean = e.target.value.replace(/^0+(?=\d)/, '');
-                    setPlannedPosts(clean === '' ? 0 : Math.max(0, Number(clean) || 0));
-                  }}
-                  className="field-input"
-                />
-              </div>
-            </div>
-
-            {/* Custom content type rows */}
-            {customTypes.length > 0 && (
-              <div className="space-y-2.5">
-                {customTypes.map((ct) => (
-                  <div key={ct.id} className="grid items-end gap-3 sm:grid-cols-12">
-                    <div className="sm:col-span-7">
-                      <label className="mb-1 block text-[11px] font-semibold text-[#556776]">
-                        Content type name
-                      </label>
-                      <input
-                        value={ct.label}
-                        onChange={(e) => updateCustomType(ct.id, { label: e.target.value })}
-                        placeholder="e.g., Carousels, Stories, YouTube Shorts"
-                        className="field-input"
-                      />
-                    </div>
-                    <div className="sm:col-span-4">
-                      <label className="mb-1 block text-[11px] font-semibold text-[#556776]">
-                        Planned count
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="0"
-                        value={ct.count === 0 ? '' : ct.count}
-                        onChange={(e) => {
-                          const clean = e.target.value.replace(/^0+(?=\d)/, '');
-                          updateCustomType(ct.id, { count: clean === '' ? 0 : Math.max(0, Number(clean) || 0) });
-                        }}
-                        className="field-input"
-                      />
-                    </div>
-                    <div className="sm:col-span-1">
-                      <button
-                        type="button"
-                        aria-label="Remove content type"
-                        onClick={() => removeCustomType(ct.id)}
-                        className="flex h-[38px] w-full items-center justify-center rounded-xl border border-[#e3e9ee] bg-white text-[#738391] transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="space-y-2 pt-0.5">
-              <button
-                type="button"
-                onClick={addCustomType}
-                className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#2f4b63] hover:text-[#16232e]"
-              >
-                <Plus className="h-3.5 w-3.5" /> Add another content type
-              </button>
-              <div className="text-[11.5px] font-medium text-[#5e707f]">
-                Total planned content: <strong className="text-[#16232e]">{totalPlannedContent}</strong>
-              </div>
-            </div>
-
-            {/* Row 5: Responsible manager & Status */}
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                  Responsible manager
-                </label>
-                <select
-                  value={responsibleManagerUid}
-                  onChange={(e) => setResponsibleManagerUid(e.target.value)}
-                  className="field-input"
-                >
-                  {managerOptions.map((u) => (
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Select Employee</label>
+              <select value={assigneeUid} onChange={(e) => setAssigneeUid(e.target.value)} className="field-input">
+                {filteredAssignees.length === 0 ? (
+                  <option value="">No assignable employees</option>
+                ) : (
+                  filteredAssignees.map((u) => (
                     <option key={u.uid} value={u.uid}>
-                      {u.displayName} ({ROLE_META[u.role].short})
+                      {u.displayName} — {u.designation || ROLE_META[u.role].label}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Task Title</label>
+              <input
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Edit Instagram Reel"
+                className="field-input"
+              />
+            </div>
+
+            <A4NoteTrigger
+              label="Task Description"
+              value={description}
+              placeholder="Edit the raw footage, add subtitles, transitions and background music."
+              onOpen={() => setA4NoteOpen(true)}
+            />
+
+            <div>
+              <span className="mb-2 block text-xs font-semibold text-[#556776]">Priority</span>
+              <div className="flex flex-wrap items-center gap-5">
+                {(['low', 'medium', 'high', 'urgent'] as TaskPriority[]).map((p) => {
+                  const selected = priority === p;
+                  return (
+                    <label
+                      key={p}
+                      className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold capitalize text-[#16232e]"
+                    >
+                      <input
+                        type="radio"
+                        name="start-project-priority"
+                        value={p}
+                        checked={selected}
+                        onChange={() => setPriority(p)}
+                        className="sr-only"
+                      />
+                      <span
+                        className={`flex h-4 w-4 items-center justify-center rounded-full border-2 transition ${
+                          selected
+                            ? 'border-[#4e6c87] bg-[#4e6c87] dark:border-white dark:bg-white'
+                            : 'border-[#94a3b8] bg-transparent'
+                        }`}
+                      >
+                        {selected && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-white dark:bg-[#162230]" />
+                        )}
+                      </span>
+                      <span>{p}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Deadline</label>
+              <input
+                type="date"
+                required
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="field-input"
+              />
+            </div>
+
+            {taskMode === 'project' && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">
+                  Link to Project (Optional)
+                </label>
+                <select value={workflowId} onChange={(e) => setWorkflowId(e.target.value)} className="field-input">
+                  <option value="">Create new project for {selectedClient}</option>
+                  {clientWorkflows.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      {wf.title}
                     </option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                  Status
-                </label>
-                <select
-                  value={cycleStatus}
-                  onChange={(e) => setCycleStatus(e.target.value as CycleStatus)}
-                  className="field-input"
-                >
-                  <option value="Planning">Planning</option>
-                  <option value="In Production">In Production</option>
-                  <option value="Ready to Upload">Ready to Upload</option>
-                  <option value="Live / Active">Live / Active</option>
-                  <option value="Completed">Completed</option>
-                </select>
-              </div>
-            </div>
+            )}
 
-            {/* Row 6: Optional Project Note (opens full A4 Note Sheet on click!) */}
-            <A4NoteTrigger
-              label="Note"
-              optionalHint="(Optional — shared with the assigned team)"
-              value={cycleNote}
-              placeholder="Click to open A4 Note sheet & add instructions, brief, references, or important notes…"
-              onOpen={() => setA4NoteOpen(true)}
-            />
-
-            <div className="flex flex-wrap items-center gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="inline-flex items-center gap-1 rounded-xl px-4 py-2 text-[12.5px] font-semibold text-[#4c5e6d] transition hover:bg-[#f1f5f9] hover:text-[#16232e]"
-              >
-                ← Back
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setStep(1)} className="btn-secondary">
+                Cancel
               </button>
               <button
-                type="button"
-                disabled={!canAdvanceStep2}
-                onClick={handleGoReview}
-                className="btn-primary px-5 py-2 text-[12.5px] disabled:opacity-50"
+                type="submit"
+                disabled={busy || !assigneeUid}
+                className={
+                  taskMode === 'extra'
+                    ? 'inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50'
+                    : 'btn-primary px-5 py-2'
+                }
               >
-                Review →
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="space-y-4">
-            <h3 className="text-[14.5px] font-bold text-[#16232e]">3. Review &amp; create</h3>
-            <div className="grid gap-3 rounded-xl border border-[#e8edf1] bg-[#fafbfc] p-4 text-[12.5px] sm:grid-cols-2">
-              <div><strong className="text-[#556776]">Client:</strong> {selectedClient}</div>
-              <div><strong className="text-[#556776]">Cycle Name:</strong> {cycleName}</div>
-              <div><strong className="text-[#556776]">Month:</strong> {monthLabel(month)}</div>
-              <div><strong className="text-[#556776]">Status:</strong> {cycleStatus}</div>
-              <div><strong className="text-[#556776]">Project Dates:</strong> {projectStart} → {projectEnd}</div>
-              <div><strong className="text-[#556776]">Upload Dates:</strong> {uploadStart} → {uploadEnd}</div>
-              <div className="sm:col-span-2">
-                <strong className="text-[#556776]">Planned Content:</strong> {plannedReels} Reels · {plannedPosts} Posts
-                {customTypes
-                  .filter((c) => c.label.trim())
-                  .map((c) => ` · ${c.count} ${c.label.trim()}`)
-                  .join('')}
-                {' '}<span className="font-bold text-[#16232e]">(Total: {totalPlannedContent})</span>
-              </div>
-              <div className="sm:col-span-2">
-                <strong className="text-[#556776]">Responsible Manager:</strong>{' '}
-                {responsibleManager
-                  ? `${responsibleManager.displayName} (${ROLE_META[responsibleManager.role].short})`
-                  : '—'}
-              </div>
-              {cycleNote.trim() && (
-                <button
-                  type="button"
-                  onClick={() => setA4ReviewNoteOpen(true)}
-                  className="sm:col-span-2 rounded-lg border border-[#e3e9ee] bg-white px-3 py-2 text-left text-xs text-[#2c3f4e] transition hover:border-[#4e6c87]"
-                >
-                  <div className="mb-0.5 flex items-center justify-between">
-                    <strong className="text-[#556776]">Note</strong>
-                    <span className="text-[10.5px] font-semibold text-[#4e6c87] dark:text-[#9ec5ea]">Click to open A4 Note</span>
-                  </div>
-                  <span className="line-clamp-3 whitespace-pre-wrap break-words">{cycleNote.trim()}</span>
-                </button>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setStep(2)} className="btn-secondary">← Edit details</button>
-              <button type="button" disabled={busy} onClick={handleCreateCycle} className="btn-success disabled:opacity-50">
-                {busy ? 'Creating…' : 'Create Project Cycle'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 4 && (
-          <form onSubmit={handleCreateFirstTask} className="space-y-4">
-            <h3 className="text-[14.5px] font-bold text-[#16232e]">4. Assign the first task</h3>
-            <div className="grid gap-3 md:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Task Title</label>
-                <input required value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} className="field-input" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Department</label>
-                <select value={selectedDepartment} onChange={(e) => setSelectedDepartment(e.target.value)} className="field-input">
-                  {departmentOptions.map((slug) => (
-                    <option key={slug} value={slug}>{deptLabel(slug)}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Assign To</label>
-                <select value={assigneeUid} onChange={(e) => setAssigneeUid(e.target.value)} className="field-input">
-                  {filteredAssignees.map((u) => (
-                    <option key={u.uid} value={u.uid}>{ROLE_META[u.role].short} — {u.displayName}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <A4NoteTrigger
-              label="Task Description / Note"
-              optionalHint="(Optional — click to open A4 note sheet)"
-              value={cycleNote}
-              placeholder="Click to open A4 note sheet & write task instructions, brief, or references…"
-              onOpen={() => setA4NoteOpen(true)}
-            />
-            <div className="flex gap-2">
-              <button type="button" onClick={() => onNavigate('tasks')} className="btn-secondary">Skip to Tasks</button>
-              <button type="submit" disabled={busy} className="btn-primary disabled:opacity-50">
-                {busy ? 'Assigning…' : 'Assign First Task'}
+                <Plus className="h-3.5 w-3.5" />
+                {busy ? 'Assigning…' : taskMode === 'extra' ? 'Assign Extra Task' : 'Assign Task'}
               </button>
             </div>
           </form>
-        )}
-      </div>
-      <A4NoteSheetModal
-        open={a4NoteOpen}
-        title={cycleName.trim() ? `Project Note — ${cycleName.trim()}` : 'Project Cycle Note (A4 Sheet)'}
-        subtitle={`${selectedClient || 'Client'} · Write full brief, deliverables, references, or instructions`}
-        value={cycleNote}
-        onChange={setCycleNote}
-        onClose={() => setA4NoteOpen(false)}
-        maxLength={5000}
-      />
+
+          {/* Right: Live Date & Department Tasks Panel */}
+          <div className="flex flex-col border-t border-[#e8edf1] bg-[#f8fafc] lg:col-span-6 lg:border-l lg:border-t-0">
+            <div className="border-b border-[#e8edf1] px-5 py-4">
+              <h4 className="text-[13.5px] font-bold text-[#16232e]">
+                Date &amp; Department Tasks
+              </h4>
+              <p className="text-[11px] text-[#6d7f8e]">
+                {dueDate || 'All dates'} · {modalDept === 'all' ? 'All Departments' : fmtSlug(modalDept)}
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                {([
+                  ['match', `Selected (${exactMatchTasks.length})`],
+                  ['by_date', `By Date (${byDateTasks.length})`],
+                  ['by_dept', `By Department (${byDeptTasks.length})`],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setPreviewTab(key)}
+                    className={`rounded-full border px-3 py-1 text-[11px] font-bold transition ${
+                      previewTab === key
+                        ? 'border-[#16232e] bg-[#16232e] text-white dark:border-white dark:bg-white dark:text-[#162230]'
+                        : 'border-[#dce3e9] bg-white text-[#4c5e6d] hover:bg-[#eef3f7]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              {visiblePreviewTasks.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#dce3e9] bg-white p-8 text-center text-xs text-[#6d7f8e]">
+                  <p>
+                    No tasks scheduled on <strong className="text-[#16232e]">{dueDate}</strong> in{' '}
+                    <strong className="text-[#16232e]">
+                      {modalDept === 'all' ? 'All Departments' : fmtSlug(modalDept)}
+                    </strong>.
+                  </p>
+                  <div className="mt-2 flex items-center justify-center gap-2 text-[11.5px] font-semibold text-[#1d63dc]">
+                    <button type="button" onClick={() => setPreviewTab('by_date')} className="hover:underline">
+                      View by date
+                    </button>
+                    <span>·</span>
+                    <button type="button" onClick={() => setPreviewTab('by_dept')} className="hover:underline">
+                      View by department
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {visiblePreviewTasks.map((t) => (
+                    <div
+                      key={t.id}
+                      className="rounded-xl border border-[#e3e9ee] bg-white px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-bold text-[#16232e]">{t.title}</div>
+                        <span className="shrink-0 rounded-full bg-[#eef3f7] px-2 py-0.5 text-[10px] font-bold uppercase text-[#334e66]">
+                          {t.priority}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-[#6d7f8e]">
+                        <span>To: <strong className="text-[#2c3f4e]">{t.assigneeName || ROLE_META[t.assigneeRole].short}</strong></span>
+                        <span>·</span>
+                        <span>{fmtSlug(taskDeptSlugOf(t))}</span>
+                        <span>·</span>
+                        <span>Due {t.dueDate}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <A4NoteSheetModal
-        open={a4ReviewNoteOpen}
-        title={cycleName.trim() ? `Project Note — ${cycleName.trim()}` : 'Project Cycle Note'}
-        subtitle={`${selectedClient || 'Client'} · A4 Read View`}
-        value={cycleNote}
-        readOnly
-        onClose={() => setA4ReviewNoteOpen(false)}
+        open={a4NoteOpen}
+        title={title.trim() ? `Note — ${title.trim()}` : `Task Description — ${selectedClient || 'New Project'}`}
+        subtitle="Write full instructions, brief, script, or references · Saves to Task Description"
+        value={description}
+        onChange={setDescription}
+        onClose={() => setA4NoteOpen(false)}
+        placeholder="Edit the raw footage, add subtitles, transitions and background music…"
       />
     </div>
   );
