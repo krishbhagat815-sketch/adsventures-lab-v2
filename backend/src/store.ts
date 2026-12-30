@@ -571,6 +571,28 @@ export const store = {
     return updated;
   },
 
+  /** Atomic toggle for HR Team Chat access — never resets or overwrites other user fields. */
+  async setChatEnabled(uid: string, chatEnabled: boolean): Promise<UserProfile | null> {
+    const ts = nowIso();
+    if (useFirestore && db) {
+      await db.collection('users').doc(uid).set({ chatEnabled, updatedAt: ts }, { merge: true });
+      return this.getUser(uid);
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      await mdb.collection('users').updateOne(
+        { _id: uid as any },
+        { $set: { chatEnabled, updatedAt: ts } }
+      );
+      return this.getUser(uid);
+    }
+    const existing = mem.users.find((u) => u.uid === uid);
+    if (!existing) return null;
+    existing.chatEnabled = chatEnabled;
+    existing.updatedAt = ts;
+    return existing;
+  },
+
   async listTasks(): Promise<TaskItem[]> {
     if (useFirestore && db) {
       const snap = await db.collection('tasks').orderBy('createdAt', 'desc').get();

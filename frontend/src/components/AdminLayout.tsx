@@ -23,6 +23,7 @@ import {
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { NotificationBell } from './NotificationBell';
+import { RefreshPageButton } from './RefreshPageButton';
 import { ThemeToggleButton } from './ThemeToggle';
 import { UserAvatar } from './UserAvatar';
 import { useAuth } from '../context/AuthContext';
@@ -247,6 +248,7 @@ export function AdminLayout({
                 + Add Task
               </button>
             )}
+            <RefreshPageButton />
             <ThemeToggleButton portal="admin" />
             <NotificationBell onOpenTask={() => onNavigate('/admin/tasks')} />
           </div>

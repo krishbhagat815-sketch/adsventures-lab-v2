@@ -3890,13 +3890,20 @@ app.get('/api/chat', async (req, res) => {
   }
 
   const threadId = typeof req.query.threadId === 'string' ? req.query.threadId : undefined;
-  const [allGroups, messages] = await Promise.all([
+  const [allGroups, allMessages] = await Promise.all([
     store.listChatGroups(),
     store.listChatMessages(threadId),
   ]);
   const groups = canManage
     ? allGroups
     : allGroups.filter((g) => g.memberUids.includes(actor.uid));
+  const allowedGroupIds = new Set(groups.map((g) => g.id));
+  const messages = allMessages.filter((m) => {
+    if (m.threadId.startsWith('dm_')) {
+      return actor.role === 'admin' || m.threadId.slice(3).split('__').includes(actor.uid);
+    }
+    return allowedGroupIds.has(m.threadId);
+  });
 
   res.json({
     chatEnabled: true,
@@ -3930,7 +3937,7 @@ app.put('/api/chat/members/:uid', async (req, res) => {
     res.status(400).json({ error: 'Invalid chatEnabled boolean.' });
     return;
   }
-  const updated = await store.updateUser(target.uid, { chatEnabled: parsed.data.chatEnabled });
+  const updated = await store.setChatEnabled(target.uid, parsed.data.chatEnabled);
   await store.addAudit({
     category: 'permission',
     actorUid: actor.uid,

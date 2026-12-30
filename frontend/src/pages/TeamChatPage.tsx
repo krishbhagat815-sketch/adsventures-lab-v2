@@ -1,17 +1,10 @@
-import { AlertCircle, Lock, MessageSquare, Send, UserCheck, Users, X } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Lock, MessageSquare, RefreshCw, Send, UserCheck, Users, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
+import { subscribeTaskSync } from '../components/liveSync';
+import { UserAvatar } from '../components/UserAvatar';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_META, type ChatGroup, type ChatMessage } from '../types';
-
-function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0].toUpperCase())
-    .join('');
-}
 
 function dmThreadId(a: string, b: string) {
   return `dm_${[a, b].sort().join('__')}`;
@@ -25,17 +18,41 @@ export function TeamChatPage() {
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedThread, setSelectedThread] = useState<{ id: string; title: string; subtitle: string } | null>(null);
   const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [showManageMembers, setShowManageMembers] = useState(false);
+  const [memberBusyUid, setMemberBusyUid] = useState<string | null>(null);
   const [groupName, setGroupName] = useState('');
   const [groupMembers, setGroupMembers] = useState<string[]>([]);
 
-  const loadChat = useCallback(async () => {
-    setLoading(true);
+  const msgEndRef = useRef<HTMLDivElement>(null);
+  const prevMsgCountRef = useRef<number>(0);
+
+  const lastChatStorageKey = user ? `avl_last_chat_thread_${user.uid}` : '';
+
+  const selectThread = useCallback(
+    (t: { id: string; title: string; subtitle: string } | null) => {
+      setSelectedThread(t);
+      if (lastChatStorageKey && t) {
+        try {
+          localStorage.setItem(lastChatStorageKey, JSON.stringify(t));
+        } catch {
+          // ignore storage errors
+        }
+      }
+    },
+    [lastChatStorageKey]
+  );
+
+  // Silent real-time loader — NEVER flashes full-screen loading spinner on background updates!
+  const loadChat = useCallback(async (opts: { initial?: boolean; manual?: boolean } = {}) => {
+    if (opts.initial) setLoading(true);
+    if (opts.manual) setRefreshing(true);
     try {
       const res = await api.chat();
       setChatEnabled(res.chatEnabled);
@@ -43,15 +60,51 @@ export function TeamChatPage() {
       setEnabledMemberUids(res.enabledMemberUids);
       setGroups(res.groups);
       setMessages(res.messages);
+      setError('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to load Team Chat.');
+      if (opts.initial || opts.manual) {
+        setError(e instanceof Error ? e.message : 'Unable to load Team Chat.');
+      }
     } finally {
-      setLoading(false);
+      if (opts.initial) setLoading(false);
+      if (opts.manual) window.setTimeout(() => setRefreshing(false), 300);
     }
   }, []);
 
+  // Restore last active conversation right after login so old chat is immediately visible!
   useEffect(() => {
-    loadChat();
+    if (!lastChatStorageKey || selectedThread) return;
+    try {
+      const saved = localStorage.getItem(lastChatStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved) as { id: string; title: string; subtitle: string };
+        if (parsed?.id && parsed?.title) {
+          setSelectedThread(parsed);
+        }
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }, [lastChatStorageKey, selectedThread]);
+
+  // Initial load + real-time 3-second polling + instant sync on Refresh button!
+  useEffect(() => {
+    void loadChat({ initial: true });
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadChat();
+      }
+    }, 3000);
+    const unsub = subscribeTaskSync(() => void loadChat({ manual: true }));
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void loadChat();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(interval);
+      unsub();
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [loadChat]);
 
   const enabledSet = useMemo(() => new Set(enabledMemberUids), [enabledMemberUids]);
@@ -80,6 +133,33 @@ export function TeamChatPage() {
     [messages, selectedThread]
   );
 
+  // Smooth auto-scroll to newest message whenever a message arrives or thread changes
+  useEffect(() => {
+    if (activeMessages.length !== prevMsgCountRef.current) {
+      prevMsgCountRef.current = activeMessages.length;
+      msgEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [activeMessages.length, selectedThread?.id]);
+
+  // If no thread is selected yet and there are previous messages, open the most recent thread automatically!
+  useEffect(() => {
+    if (selectedThread || !user || !chatEnabled || messages.length === 0) return;
+    const latest = messages[messages.length - 1];
+    if (!latest) return;
+    if (latest.threadId.startsWith('dm_')) {
+      const otherUid = latest.threadId.slice(3).split('__').find((id) => id !== user.uid);
+      const other = users.find((u) => u.uid === otherUid);
+      if (other) {
+        selectThread({ id: latest.threadId, title: other.displayName, subtitle: ROLE_META[other.role].label });
+      }
+    } else {
+      const grp = groups.find((g) => g.id === latest.threadId);
+      if (grp) {
+        selectThread({ id: grp.id, title: grp.name, subtitle: `${grp.memberUids.length} members` });
+      }
+    }
+  }, [selectedThread, user, chatEnabled, messages, users, groups, selectThread]);
+
   const lastMessageFor = (threadId: string) => {
     const list = messages.filter((m) => m.threadId === threadId);
     return list[list.length - 1] || null;
@@ -87,14 +167,19 @@ export function TeamChatPage() {
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedThread || !draft.trim()) return;
+    if (!selectedThread || !draft.trim() || sending) return;
+    const text = draft.trim();
+    setSending(true);
     setError('');
     try {
-      const res = await api.sendChatMessage({ threadId: selectedThread.id, text: draft.trim() });
-      setMessages((prev) => [...prev, res.message]);
+      const res = await api.sendChatMessage({ threadId: selectedThread.id, text });
+      setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
       setDraft('');
+      msgEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send message.');
+    } finally {
+      setSending(false);
     }
   };
 
@@ -105,7 +190,7 @@ export function TeamChatPage() {
     try {
       const res = await api.createChatGroup({ name: groupName.trim(), memberUids: groupMembers });
       setGroups((prev) => [res.group, ...prev]);
-      setSelectedThread({ id: res.group.id, title: res.group.name, subtitle: `${res.group.memberUids.length} members` });
+      selectThread({ id: res.group.id, title: res.group.name, subtitle: `${res.group.memberUids.length} members` });
       setGroupName('');
       setGroupMembers([]);
       setShowNewGroup(false);
@@ -116,12 +201,23 @@ export function TeamChatPage() {
 
   const toggleMember = async (uid: string, next: boolean) => {
     setError('');
+    setMemberBusyUid(uid);
+    // Optimistic update so checkbox feels instant!
+    setEnabledMemberUids((prev) =>
+      next ? Array.from(new Set([...prev, uid])) : prev.filter((id) => id !== uid)
+    );
     try {
       await api.setChatMember(uid, next);
       await loadChat();
       await refreshData();
     } catch (err) {
+      // Revert if server failed
+      setEnabledMemberUids((prev) =>
+        next ? prev.filter((id) => id !== uid) : Array.from(new Set([...prev, uid]))
+      );
       setError(err instanceof Error ? err.message : 'Permission denied.');
+    } finally {
+      setMemberBusyUid(null);
     }
   };
 
@@ -132,6 +228,7 @@ export function TeamChatPage() {
   }
 
   // STRICT HR-CONTROLLED GATE: Show locked screen if HR has not added this employee yet!
+  // Auto-unlocks live within 3 seconds as soon as HR enables access!
   if (!chatEnabled) {
     return (
       <div className="card-surface mx-auto max-w-xl p-10 text-center">
@@ -143,9 +240,21 @@ export function TeamChatPage() {
           You can only use Team Chat after <strong>HR Manager</strong> adds your account. Please contact HR to enable
           Team Chat access for <strong>{user.displayName}</strong>.
         </p>
-        <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#fdf4df] px-3 py-1 text-[11px] font-bold text-[#9b6b12]">
-          <UserCheck className="h-3.5 w-3.5" /> Pending HR Approval
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#fdf4df] px-3 py-1 text-[11px] font-bold text-[#9b6b12]">
+            <UserCheck className="h-3.5 w-3.5" /> Pending HR Approval
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadChat({ manual: true })}
+            className="btn-secondary py-1 text-[11px]"
+          >
+            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} /> Check Again
+          </button>
         </div>
+        <p className="mt-3 text-[10.5px] text-[#8c9aa6]">
+          Auto-checking every 3 seconds — once HR allows you, access stays ON permanently until HR removes you.
+        </p>
       </div>
     );
   }
@@ -153,18 +262,30 @@ export function TeamChatPage() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] text-[#738391]">
-          Only employees added by <strong>HR</strong> can access Team Chat. Private messages are kept for 3 calendar months.
-        </p>
-        {canManageChat && (
+        <div className="flex items-center gap-2 text-[11px] text-[#738391]">
+          <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+          <span>
+            Live real-time chat · Access stays permanently enabled until <strong>HR</strong> removes you.
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowManageMembers(true)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#dce3e9] bg-white px-3 py-1.5 text-[11.5px] font-semibold text-[#16232e] hover:bg-[#f4f7f9]"
+            onClick={() => void loadChat({ manual: true })}
+            className="btn-secondary py-1.5 text-[11px]"
           >
-            <Users className="h-3.5 w-3.5 text-[#4e6c87]" /> HR: Manage Chat Members ({enabledMemberUids.length})
+            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} /> Sync
           </button>
-        )}
+          {canManageChat && (
+            <button
+              type="button"
+              onClick={() => setShowManageMembers(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#dce3e9] bg-white px-3 py-1.5 text-[11.5px] font-semibold text-[#16232e] hover:bg-[#f4f7f9]"
+            >
+              <Users className="h-3.5 w-3.5 text-[#4e6c87]" /> HR: Manage Chat Members ({enabledMemberUids.length})
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -202,14 +323,12 @@ export function TeamChatPage() {
                 <button
                   key={g.id}
                   type="button"
-                  onClick={() => setSelectedThread({ id: g.id, title: g.name, subtitle: `${g.memberUids.length} members` })}
+                  onClick={() => selectThread({ id: g.id, title: g.name, subtitle: `${g.memberUids.length} members` })}
                   className={`flex w-full items-center gap-3 px-3.5 py-3 text-left transition ${
                     selected ? 'bg-[#eef3f7]' : 'hover:bg-[#f7f9fb]'
                   }`}
                 >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#334e66] text-[11px] font-bold text-white">
-                    {initials(g.name)}
-                  </div>
+                  <UserAvatar name={g.name} size="sm" className="bg-[#334e66]" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-[12.5px] font-bold text-[#16232e]">{g.name}</span>
@@ -230,31 +349,32 @@ export function TeamChatPage() {
                   : 'No colleagues added by HR yet.'}
               </div>
             ) : (
-              colleagues.map((c, idx) => {
+              colleagues.map((c) => {
                 const tId = dmThreadId(user.uid, c.uid);
                 const last = lastMessageFor(tId);
                 const selected = selectedThread?.id === tId;
-                const online = idx % 2 === 0;
                 return (
                   <button
                     key={c.uid}
                     type="button"
-                    onClick={() => setSelectedThread({ id: tId, title: c.displayName, subtitle: ROLE_META[c.role].label })}
+                    onClick={() => selectThread({ id: tId, title: c.displayName, subtitle: ROLE_META[c.role].label })}
                     className={`flex w-full items-center gap-3 px-3.5 py-3 text-left transition ${
                       selected ? 'bg-[#eef3f7]' : 'hover:bg-[#f7f9fb]'
                     }`}
                   >
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#4e6c87] text-[11px] font-bold text-white">
-                      {initials(c.displayName)}
-                    </div>
+                    <UserAvatar name={c.displayName} avatarUrl={c.avatarUrl} size="sm" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate text-[12.5px] font-bold text-[#16232e]">{c.displayName}</span>
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${online ? 'bg-[#249a62]' : 'bg-[#d9534f]'}`} />
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-[#249a62]" />
                       </div>
                       <div className="flex items-center justify-between gap-2 text-[11px] text-[#7c8c99]">
                         <span className="truncate italic">{last ? last.text : 'No messages yet'}</span>
-                        {last && <span className="shrink-0 text-[10px]">{new Date(last.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>}
+                        {last && (
+                          <span className="shrink-0 text-[10px]">
+                            {new Date(last.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </button>
@@ -285,13 +405,13 @@ export function TeamChatPage() {
                 </div>
                 <h3 className="mt-3 text-[14px] font-bold text-[#16232e]">Select a conversation to start messaging.</h3>
                 <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#738391]">
-                  Only employees added by HR appear here. Direct messages are private; group messages are visible to members only.
+                  All messages persist permanently across logout &amp; login. Select a colleague or group on the left.
                 </p>
               </div>
             </div>
           ) : (
             <>
-              <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
+              <div className="flex-1 space-y-2.5 overflow-y-auto p-5 max-h-[520px]">
                 {activeMessages.length === 0 ? (
                   <div className="py-12 text-center text-xs text-[#738391]">No messages yet. Say hello!</div>
                 ) : (
@@ -307,15 +427,21 @@ export function TeamChatPage() {
                           }`}
                         >
                           {!mine && <div className="mb-0.5 text-[10px] font-bold text-[#4e6c87]">{m.senderName}</div>}
-                          <div>{m.text}</div>
+                          <div className="whitespace-pre-wrap break-words">{m.text}</div>
                           <div className={`mt-1 text-[9.5px] ${mine ? 'text-white/70' : 'text-[#8c9aa6]'}`}>
-                            {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            {new Date(m.timestamp).toLocaleString([], {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
                           </div>
                         </div>
                       </div>
                     );
                   })
                 )}
+                <div ref={msgEndRef} />
               </div>
 
               <form onSubmit={handleSend} className="flex items-center gap-2 border-t border-[#e3e9ee] bg-white p-3">
@@ -325,8 +451,8 @@ export function TeamChatPage() {
                   placeholder={`Message ${selectedThread.title}...`}
                   className="field-input flex-1 rounded-full py-2"
                 />
-                <button type="submit" className="btn-primary py-2">
-                  <Send className="h-3.5 w-3.5" /> Send
+                <button type="submit" disabled={sending || !draft.trim()} className="btn-primary py-2">
+                  <Send className="h-3.5 w-3.5" /> {sending ? 'Sending…' : 'Send'}
                 </button>
               </form>
             </>
@@ -341,7 +467,9 @@ export function TeamChatPage() {
             <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
               <div>
                 <h3 className="text-sm font-bold text-[#16232e]">HR: Manage Team Chat Members</h3>
-                <p className="text-[11px] text-[#738391]">Employees can chat only when checked below.</p>
+                <p className="text-[11px] text-[#738391]">
+                  Once enabled, access stays permanently ON until HR unchecks it.
+                </p>
               </div>
               <button type="button" onClick={() => setShowManageMembers(false)} className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9]">
                 <X className="h-4 w-4" />
@@ -358,12 +486,13 @@ export function TeamChatPage() {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${isIn ? 'bg-[#e4f3ea] text-[#177045]' : 'bg-[#f1f4f7] text-[#6d7f8e]'}`}>
-                        {isIn ? 'Added' : 'Locked'}
+                        {isIn ? 'Allowed' : 'Locked'}
                       </span>
                       <input
                         type="checkbox"
+                        disabled={memberBusyUid === emp.uid}
                         checked={isIn}
-                        onChange={(e) => toggleMember(emp.uid, e.target.checked)}
+                        onChange={(e) => void toggleMember(emp.uid, e.target.checked)}
                       />
                     </div>
                   </label>

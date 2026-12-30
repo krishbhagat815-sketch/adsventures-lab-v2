@@ -10,6 +10,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { A4NoteSheetModal, A4NoteTrigger } from './A4NoteSheetModal';
+import { subscribeTaskSync } from './liveSync';
 import { RoleBadge } from './RoleBadge';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_META, type Role, type TaskItem, type TaskPriority, type WorkflowItem } from '../types';
@@ -140,6 +141,8 @@ export function GoogleCalendarView() {
 
   useEffect(() => {
     loadData();
+    const unsub = subscribeTaskSync(() => void loadData());
+    return () => unsub();
   }, [loadData]);
 
   const events = useMemo<CalEvent[]>(() => {

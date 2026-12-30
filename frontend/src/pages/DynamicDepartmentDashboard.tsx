@@ -30,6 +30,7 @@ import {
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, type DepartmentWorkspaceResponse } from '../api';
 import { NotificationBell, NotificationsPanel } from '../components/NotificationBell';
+import { RefreshPageButton } from '../components/RefreshPageButton';
 import { RoleBadge } from '../components/RoleBadge';
 import { ThemeToggleButton } from '../components/ThemeToggle';
 import { UserAvatar } from '../components/UserAvatar';
@@ -744,6 +745,7 @@ export function DynamicDepartmentDashboard({
                 + Add Task
               </button>
             )}
+            <RefreshPageButton />
             <ThemeToggleButton portal="user" />
             <NotificationBell
               onOpenTask={() => {
