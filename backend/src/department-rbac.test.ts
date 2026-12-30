@@ -1760,3 +1760,106 @@ test('Dynamic Dept 27: Paid leave accrual (+1/mo), carry-forward, probation (0/m
   // Privacy: non-HR cannot view another employee's monthly record (403)
   assert.equal((await req('/api/attendance/employee/u_jr_gd?month=2026-12', { token: veToken })).status, 403);
 });
+
+test('Dynamic Dept 28: Employees cannot assign/forward to self, Admin, or HR + Read By receipt tracking', async () => {
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srDmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const jrDmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Cannot assign to self, Admin, or HR (403)
+  assert.equal(
+    (await req('/api/tasks', {
+      method: 'POST',
+      token: srPmToken,
+      body: { title: 'Self Assign Blocked', assigneeUid: 'u_sr_pm', dueDate: '2026-12-30' },
+    })).status,
+    403
+  );
+  assert.equal(
+    (await req('/api/tasks', {
+      method: 'POST',
+      token: srPmToken,
+      body: { title: 'Admin Assign Blocked', assigneeUid: 'u_admin', dueDate: '2026-12-30' },
+    })).status,
+    403
+  );
+  assert.equal(
+    (await req('/api/tasks', {
+      method: 'POST',
+      token: srDmmToken,
+      body: { title: 'HR Assign Blocked', assigneeUid: 'u_hr', dueDate: '2026-12-30' },
+    })).status,
+    403
+  );
+
+  // Create valid task: Sr. PM -> Sr. DMM
+  const created = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: { title: 'Read Receipt Check', assigneeUid: 'u_sr_dmm', dueDate: '2026-12-30' },
+  });
+  assert.equal(created.status, 201);
+  const taskId = created.data.task.id as string;
+  assert.equal(created.data.task.readAt ?? null, null);
+
+  // Sender reading does NOT mark it read by recipient
+  const senderRead = await req(`/api/tasks/${taskId}/read`, { method: 'POST', token: srPmToken });
+  assert.equal(senderRead.status, 200);
+  assert.equal(senderRead.data.task.readAt ?? null, null);
+
+  // Recipient reading marks readByUid / readByName / readAt
+  const recipientRead = await req(`/api/tasks/${taskId}/read`, { method: 'POST', token: srDmmToken });
+  assert.equal(recipientRead.status, 200);
+  assert.equal(recipientRead.data.task.readByUid, 'u_sr_dmm');
+  assert.ok(recipientRead.data.task.readAt);
+
+  // Cannot forward to self, Admin, or HR (403)
+  assert.equal(
+    (await req(`/api/tasks/${taskId}/reassign`, {
+      method: 'POST',
+      token: srPmToken,
+      body: { assigneeUid: 'u_sr_pm' },
+    })).status,
+    403
+  );
+  assert.equal(
+    (await req(`/api/tasks/${taskId}/reassign`, {
+      method: 'POST',
+      token: srDmmToken,
+      body: { assigneeUid: 'u_admin' },
+    })).status,
+    403
+  );
+  assert.equal(
+    (await req(`/api/tasks/${taskId}/reassign`, {
+      method: 'POST',
+      token: srDmmToken,
+      body: { assigneeUid: 'u_hr' },
+    })).status,
+    403
+  );
+
+  // Valid forward: Sr. DMM -> Jr. DMM resets read receipt to unread
+  const fwd = await req(`/api/tasks/${taskId}/reassign`, {
+    method: 'POST',
+    token: srDmmToken,
+    body: { assigneeUid: 'u_jr_dmm' },
+  });
+  assert.equal(fwd.status, 200);
+  assert.equal(fwd.data.task.readAt, null);
+
+  // New recipient reads it -> readByUid updates to Jr. DMM
+  const jrRead = await req(`/api/tasks/${taskId}/read`, { method: 'POST', token: jrDmmToken });
+  assert.equal(jrRead.status, 200);
+  assert.equal(jrRead.data.task.readByUid, 'u_jr_dmm');
+  assert.ok(jrRead.data.task.readAt);
+});

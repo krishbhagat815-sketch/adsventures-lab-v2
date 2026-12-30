@@ -416,6 +416,11 @@ export const api = {
       `/api/tasks/${encodeURIComponent(id)}/accept`,
       { method: 'POST' }
     ),
+  markTaskRead: (id: string) =>
+    request<{ ok: boolean; task: TaskItem }>(
+      `/api/tasks/${encodeURIComponent(id)}/read`,
+      { method: 'POST' }
+    ),
   reassignTask: (id: string, assigneeUid: string, note?: string) =>
     request<{ ok: boolean; task: TaskItem; message: string }>(
       `/api/tasks/${encodeURIComponent(id)}/reassign`,

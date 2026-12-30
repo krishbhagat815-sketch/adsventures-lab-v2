@@ -577,10 +577,18 @@ export function TaskSyncBoard({
       {forwardTask && (() => {
         const targets = users.filter((u) => {
           if (!u.active || u.role === 'client' || u.uid === forwardTask.assigneeUid) return false;
-          if (user.role !== 'admin' && user.role !== 'hr_manager' && (u.department === 'hr' || u.role === 'hr_manager')) {
+          // Employees cannot forward tasks to themselves, Admin, or HR
+          if (user.role !== 'admin') {
+            if (u.uid === user.uid || u.role === 'admin') return false;
+          }
+          if (
+            user.role !== 'admin' &&
+            user.role !== 'hr_manager' &&
+            (u.department === 'hr' || u.role === 'hr_manager' || u.departmentSlug === 'hr')
+          ) {
             return false;
           }
-          if (user.role === 'hr_manager' && u.department !== 'hr' && u.role !== 'hr_manager') return false;
+          if (user.role === 'hr_manager' && u.department !== 'hr' && u.role !== 'hr_manager' && u.departmentSlug !== 'hr') return false;
           if (u.role === 'jr_pm' && user.role !== 'sr_pm' && user.role !== 'admin') return false;
           return true;
         });

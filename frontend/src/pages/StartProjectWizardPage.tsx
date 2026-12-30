@@ -77,6 +77,7 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
   const [customTypes, setCustomTypes] = useState<CustomContentType[]>([]);
   const [responsibleManagerUid, setResponsibleManagerUid] = useState('');
   const [cycleStatus, setCycleStatus] = useState<CycleStatus>('Planning');
+  const [cycleNote, setCycleNote] = useState('');
   const [selectedDepartment, setSelectedDepartment] = useState('');
 
   // Optional format/platform used for the underlying workflow record
@@ -239,12 +240,14 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
         `Upload Window: ${uploadStart} → ${uploadEnd}`,
         `Planned: ${plannedReels} Reels, ${plannedPosts} Posts${extras.length ? `, ${extras.join(', ')}` : ''} (Total: ${totalPlannedContent})`,
         responsibleManager ? `Responsible Manager: ${responsibleManager.displayName} (${ROLE_META[responsibleManager.role].short})` : '',
+        cycleNote.trim() ? `Note: ${cycleNote.trim()}` : '',
       ]
         .filter(Boolean)
         .join(' | ');
 
       const res = await api.createWorkflow({
         title: `${selectedClient} — ${cycleName.trim() || monthLabel(month)}`,
+        description: cycleNote.trim() || undefined,
         clientName: selectedClient,
         contentType,
         platform,
@@ -280,7 +283,9 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
     return users.filter((u) => {
       if (!u.active || u.role === 'client') return false;
       if (user.role === 'admin') return true;
-      if (u.role === 'hr_manager' || u.department === 'hr') return false;
+      // Employees cannot assign tasks to themselves, Admin, or HR
+      if (u.uid === user.uid || u.role === 'admin') return false;
+      if (u.role === 'hr_manager' || u.department === 'hr' || u.departmentSlug === 'hr') return false;
       if (u.role === 'jr_pm' && user.role !== 'sr_pm') return false;
       if (user.role === 'sr_pm' || user.role === 'sr_dmm' || user.role === 'jr_dmm') return true;
       return deptOf(u) === myDept;
@@ -317,7 +322,12 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
     try {
       await api.createTask({
         title: taskTitle.trim(),
-        description: `Initial task for ${selectedClient} (${cycleName.trim() || monthLabel(month)})`,
+        description: [
+          `Initial task for ${selectedClient} (${cycleName.trim() || monthLabel(month)})`,
+          cycleNote.trim() ? `Note: ${cycleNote.trim()}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
         assigneeUid,
         priority: 'high',
         dueDate: projectEnd || uploadEnd,
@@ -702,6 +712,21 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
               </div>
             </div>
 
+            {/* Row 6: Optional Project Note */}
+            <div>
+              <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
+                Note <span className="font-normal text-[#7c8c99]">(Optional — shared with the assigned team)</span>
+              </label>
+              <textarea
+                rows={3}
+                value={cycleNote}
+                onChange={(e) => setCycleNote(e.target.value)}
+                maxLength={1000}
+                placeholder="Add instructions, brief, references, or important notes for this project cycle..."
+                className="field-input text-xs"
+              />
+            </div>
+
             <div className="flex flex-wrap items-center gap-2.5 pt-2">
               <button
                 type="button"
@@ -746,6 +771,11 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
                   ? `${responsibleManager.displayName} (${ROLE_META[responsibleManager.role].short})`
                   : '—'}
               </div>
+              {cycleNote.trim() && (
+                <div className="sm:col-span-2 rounded-lg border border-[#e3e9ee] bg-white px-3 py-2 text-xs text-[#2c3f4e]">
+                  <strong className="text-[#556776]">Note:</strong> {cycleNote.trim()}
+                </div>
+              )}
             </div>
             <div className="flex gap-2">
               <button type="button" onClick={() => setStep(2)} className="btn-secondary">← Edit details</button>

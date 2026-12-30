@@ -1835,6 +1835,11 @@ app.post('/api/tasks/:id/accept', async (req, res) => {
   const now = new Date().toISOString();
   task.status = 'accepted';
   task.acceptedAt = now;
+  if (!task.readAt) {
+    task.readByUid = actor.uid;
+    task.readByName = actor.displayName;
+    task.readAt = now;
+  }
   task.updatedAt = now;
   appendTaskHistory(task, actor, 'Accepted Task', 'accepted');
   await store.saveTask(task);
@@ -1922,8 +1927,20 @@ app.post('/api/tasks/:id/reassign', async (req, res) => {
     return;
   }
 
+  // Hard Rule: Employees cannot forward tasks to themselves or to Admin
+  if (actor.role !== 'admin') {
+    if (target.uid === actor.uid) {
+      res.status(403).json({ error: 'BLOCKED: Employees cannot forward tasks to themselves.' });
+      return;
+    }
+    if (target.role === 'admin') {
+      res.status(403).json({ error: 'BLOCKED: Employees cannot forward tasks to Admin.' });
+      return;
+    }
+  }
+
   // Hard HR Firewall
-  if (target.department === 'hr' || target.role === 'hr_manager') {
+  if (target.department === 'hr' || target.role === 'hr_manager' || target.departmentSlug === 'hr') {
     if (actor.role !== 'hr_manager' && actor.role !== 'admin') {
       res.status(403).json({ error: 'BLOCKED (HR Firewall): Cannot forward tasks to HR employees.' });
       return;
@@ -1952,6 +1969,9 @@ app.post('/api/tasks/:id/reassign', async (req, res) => {
   task.forwardedByUid = actor.uid;
   task.forwardedByName = actor.displayName;
   task.forwardedAt = now;
+  task.readByUid = null;
+  task.readByName = null;
+  task.readAt = null;
   task.status = 'assigned';
   task.acceptedAt = null;
   task.returnReason = null;
@@ -2332,6 +2352,31 @@ app.post('/api/tasks/:id/review', async (req, res) => {
     message: `${actor.displayName} ${parsed.data.decision.replace('_', ' ')} task "${task.title}".`,
   });
 
+  res.json({ ok: true, task });
+});
+
+// Mark task as Read / Seen by the recipient (assignee).
+app.post('/api/tasks/:id/read', async (req, res) => {
+  const actor = req.user!;
+  const taskId = String(req.params.id);
+  const task = await store.getTask(taskId);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  // Only the recipient (assignee) marks the task as read by them
+  if (task.assigneeUid === actor.uid && !task.readAt) {
+    const now = new Date().toISOString();
+    task.readByUid = actor.uid;
+    task.readByName = actor.displayName;
+    task.readAt = now;
+    task.updatedAt = now;
+    await store.saveTask(task);
+  }
   res.json({ ok: true, task });
 });
 

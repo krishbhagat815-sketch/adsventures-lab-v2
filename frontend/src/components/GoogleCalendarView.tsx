@@ -139,12 +139,6 @@ export function GoogleCalendarView() {
     loadData();
   }, [loadData]);
 
-  useEffect(() => {
-    if (!createAssignee && user) {
-      setCreateAssignee(user.uid);
-    }
-  }, [createAssignee, user]);
-
   const events = useMemo<CalEvent[]>(() => {
     const out: CalEvent[] = [];
     for (const t of tasks) {
@@ -261,7 +255,12 @@ export function GoogleCalendarView() {
     const list = users.filter((u) => {
       if (u.role === 'client') return false;
       if (user.role === 'admin') return true;
-      if (u.role === 'hr_manager' || u.department === 'hr') return user.role === 'hr_manager';
+      // Employees cannot assign tasks to Admin or themselves (HR keeps HR internal tracking)
+      if (u.role === 'admin') return false;
+      if (u.uid === user.uid && user.role !== 'hr_manager') return false;
+      if (u.role === 'hr_manager' || u.department === 'hr' || u.departmentSlug === 'hr') {
+        return user.role === 'hr_manager';
+      }
       if (user.role === 'hr_manager') return false;
       if (u.role === 'jr_pm' && user.role !== 'sr_pm') return false;
       if (user.role === 'sr_pm' || user.role === 'sr_dmm' || user.role === 'jr_dmm') return true;
@@ -273,8 +272,14 @@ export function GoogleCalendarView() {
       }
       return deptOf(u) === myDept;
     });
-    return list.length > 0 ? list : [user];
+    return list;
   }, [users, user]);
+
+  useEffect(() => {
+    if (assignableUsers.length > 0 && !assignableUsers.some((u) => u.uid === createAssignee)) {
+      setCreateAssignee(assignableUsers[0].uid);
+    }
+  }, [assignableUsers, createAssignee]);
 
   const openQuickCreate = (dateKey?: string) => {
     setCreateDate(dateKey || toDateKey(cursor));

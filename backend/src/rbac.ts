@@ -198,8 +198,25 @@ export function canAssignTaskTo(actor: UserProfile, target: UserProfile): { ok: 
   if (!actor.active) return { ok: false, reason: 'Inactive user cannot assign tasks.' };
   if (actor.role === 'admin') return { ok: true };
 
+  // Hard Rule: Non-Admin employees can NEVER assign tasks to Admin
+  if (target.role === 'admin') {
+    return {
+      ok: false,
+      reason: 'BLOCKED: Employees cannot assign tasks to Admin.',
+    };
+  }
+
+  // Hard Rule: Non-Admin employees cannot assign tasks to themselves
+  // (HR Manager retains internal HR self-project checklist tracking only)
+  if (target.uid === actor.uid && actor.role !== 'hr_manager') {
+    return {
+      ok: false,
+      reason: 'BLOCKED: Employees cannot assign tasks to themselves.',
+    };
+  }
+
   // Hard HR Firewall (Diagram 4 & Diagram 6)
-  if (target.department === 'hr' || target.role === 'hr_manager') {
+  if (target.department === 'hr' || target.role === 'hr_manager' || target.departmentSlug === 'hr') {
     if (actor.role === 'hr_manager') return { ok: true };
     return {
       ok: false,

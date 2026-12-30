@@ -187,7 +187,12 @@ export function TasksPage({
     return users.filter((u) => {
       if (u.role === 'client') return false;
       if (user.role === 'admin') return true;
-      if (u.role === 'hr_manager' || u.department === 'hr') return user.role === 'hr_manager';
+      // Non-Admin employees cannot assign tasks to Admin or themselves (HR keeps own HR checklist tracking)
+      if (u.role === 'admin') return false;
+      if (u.uid === user.uid && user.role !== 'hr_manager') return false;
+      if (u.role === 'hr_manager' || u.department === 'hr' || u.departmentSlug === 'hr') {
+        return user.role === 'hr_manager';
+      }
       if (user.role === 'hr_manager') return false;
       if (u.role === 'jr_pm' && user.role !== 'sr_pm') return false;
       if (user.role === 'sr_pm' || user.role === 'sr_dmm' || user.role === 'jr_dmm') return true;
@@ -641,6 +646,18 @@ export function TasksPage({
                         <div className="text-[10.5px] font-medium text-[#3b5973]">
                           {ROLE_META[task.assigneeRole].short}
                         </div>
+                        {task.readAt ? (
+                          <div
+                            title={`Read by ${task.readByName || assignedToLabel} on ${new Date(task.readAt).toLocaleString()}`}
+                            className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-700"
+                          >
+                            ✓ Read by {task.readByName || assignedToLabel}
+                          </div>
+                        ) : (
+                          <div className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-[#f1f4f7] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#7c8c99]">
+                            Unread
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-3">
                         <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}>
@@ -671,6 +688,11 @@ export function TasksPage({
                               setReviewComment('');
                               setCompleteNote('');
                               setReturnReason('');
+                              if (task.assigneeUid === user?.uid && !task.readAt) {
+                                api.markTaskRead(task.id).then((res) => {
+                                  setTasks((prev) => prev.map((t) => (t.id === task.id ? res.task : t)));
+                                }).catch(() => {});
+                              }
                             }}
                             className="inline-flex items-center gap-1 rounded-md border border-[#dce3e9] bg-white px-2 py-1 text-[11px] font-semibold text-[#2c3f4e] hover:bg-[#f1f4f7]"
                           >
@@ -1144,10 +1166,18 @@ export function TasksPage({
         const forwardTargets = users.filter((u) => {
           if (!u.active || u.role === 'client') return false;
           if (u.uid === selectedTask.assigneeUid) return false;
-          if (user?.role !== 'admin' && user?.role !== 'hr_manager' && (u.department === 'hr' || u.role === 'hr_manager')) {
+          // Employees cannot forward tasks to themselves, Admin, or HR
+          if (user?.role !== 'admin') {
+            if (u.uid === user?.uid || u.role === 'admin') return false;
+          }
+          if (
+            user?.role !== 'admin' &&
+            user?.role !== 'hr_manager' &&
+            (u.department === 'hr' || u.role === 'hr_manager' || u.departmentSlug === 'hr')
+          ) {
             return false;
           }
-          if (user?.role === 'hr_manager' && u.department !== 'hr' && u.role !== 'hr_manager') return false;
+          if (user?.role === 'hr_manager' && u.department !== 'hr' && u.role !== 'hr_manager' && u.departmentSlug !== 'hr') return false;
           if (u.role === 'jr_pm' && user?.role !== 'sr_pm' && user?.role !== 'admin') return false;
           return true;
         });
@@ -1203,6 +1233,16 @@ export function TasksPage({
                 <div><span className="text-[#738391]">Department:</span> <strong className="capitalize text-[#16232e]">{(selectedTask.assigneeDepartmentSlug || selectedTask.department).replace(/_/g, ' ')}</strong></div>
                 <div><span className="text-[#738391]">Deadline:</span> <strong className="text-[#16232e]">{selectedTask.dueDate}</strong></div>
                 <div><span className="text-[#738391]">Assigned On:</span> <strong className="text-[#16232e]">{new Date(selectedTask.createdAt).toLocaleString()}</strong></div>
+                <div>
+                  <span className="text-[#738391]">Read By:</span>{' '}
+                  {selectedTask.readAt ? (
+                    <strong className="text-[#157547]">
+                      {selectedTask.readByName || assigneeName} · {new Date(selectedTask.readAt).toLocaleString()}
+                    </strong>
+                  ) : (
+                    <span className="font-semibold text-[#7c8c99]">Not read yet by {assigneeName}</span>
+                  )}
+                </div>
                 {selectedTask.forwardedByName && (
                   <div><span className="text-[#738391]">Forwarded By:</span> <strong className="text-[#1967d2]">{selectedTask.forwardedByName}</strong>{selectedTask.forwardedAt ? ` · ${new Date(selectedTask.forwardedAt).toLocaleString()}` : ''}</div>
                 )}
