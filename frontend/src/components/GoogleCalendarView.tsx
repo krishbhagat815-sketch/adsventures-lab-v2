@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { A4NoteSheetModal, A4NoteTrigger } from './A4NoteSheetModal';
 import { RoleBadge } from './RoleBadge';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_META, type Role, type TaskItem, type TaskPriority, type WorkflowItem } from '../types';
@@ -107,6 +108,8 @@ export function GoogleCalendarView() {
   const [showCreate, setShowCreate] = useState(false);
   const [createTitle, setCreateTitle] = useState('');
   const [createDesc, setCreateDesc] = useState('');
+  const [a4CreateDescOpen, setA4CreateDescOpen] = useState(false);
+  const [a4ViewDescOpen, setA4ViewDescOpen] = useState(false);
   const [createDate, setCreateDate] = useState(todayKey);
   const [createPriority, setCreatePriority] = useState<TaskPriority>('medium');
   const [createAssignee, setCreateAssignee] = useState('');
@@ -843,9 +846,17 @@ export function GoogleCalendarView() {
               )}
               <div className="flex items-center justify-between"><span className="text-[#70757a]">Owner</span><RoleBadge role={selectedEvent.ownerRole} /></div>
               {selectedEvent.description && (
-                <div className="rounded-xl bg-[#f8f9fa] p-3 text-xs leading-relaxed text-[#3c4043]">
-                  {selectedEvent.description}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setA4ViewDescOpen(true)}
+                  className="block w-full rounded-xl bg-[#f8f9fa] p-3 text-left text-xs leading-relaxed text-[#3c4043] transition hover:ring-1 hover:ring-[#4e6c87]"
+                >
+                  <div className="mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#70757a]">
+                    <span>Note / Description</span>
+                    <span className="font-semibold normal-case text-[#4e6c87] dark:text-[#9ec5ea]">Open A4 Note</span>
+                  </div>
+                  <span className="line-clamp-4 whitespace-pre-wrap break-words">{selectedEvent.description}</span>
+                </button>
               )}
 
               {selectedEvent.taskId && (
@@ -1045,16 +1056,37 @@ export function GoogleCalendarView() {
                 </label>
               </div>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#556776]">Description</label>
-              <textarea rows={2} value={createDesc} onChange={(e) => setCreateDesc(e.target.value)} placeholder="Optional details..." className="field-input text-xs" />
-            </div>
+            <A4NoteTrigger
+              label="Description / Note"
+              value={createDesc}
+              placeholder="Click to open A4 note sheet & write details…"
+              onOpen={() => setA4CreateDescOpen(true)}
+            />
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
               <button type="submit" disabled={creating} className="btn-primary">{creating ? 'Saving…' : 'Save Event'}</button>
             </div>
           </form>
         </div>
+      )}
+      <A4NoteSheetModal
+        open={a4CreateDescOpen}
+        title={createTitle.trim() ? `Note — ${createTitle.trim()}` : 'Calendar Event Note (A4 Sheet)'}
+        subtitle={`Date: ${createDate}`}
+        value={createDesc}
+        onChange={setCreateDesc}
+        onClose={() => setA4CreateDescOpen(false)}
+      />
+
+      {selectedEvent && (
+        <A4NoteSheetModal
+          open={a4ViewDescOpen}
+          title={selectedEvent.title}
+          subtitle={`Date: ${selectedEvent.date} · A4 Read View`}
+          value={selectedEvent.description || ''}
+          readOnly
+          onClose={() => setA4ViewDescOpen(false)}
+        />
       )}
     </div>
   );

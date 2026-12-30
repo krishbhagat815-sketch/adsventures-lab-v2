@@ -1,6 +1,7 @@
 import { AlertCircle, Check, CheckCircle2, Plus, X } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { A4NoteSheetModal, A4NoteTrigger } from '../components/A4NoteSheetModal';
 import type { PageKey } from '../components/Layout';
 import { MonthPicker } from '../components/MonthPicker';
 import { useAuth } from '../context/AuthContext';
@@ -78,6 +79,8 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
   const [responsibleManagerUid, setResponsibleManagerUid] = useState('');
   const [cycleStatus, setCycleStatus] = useState<CycleStatus>('Planning');
   const [cycleNote, setCycleNote] = useState('');
+  const [a4NoteOpen, setA4NoteOpen] = useState(false);
+  const [a4ReviewNoteOpen, setA4ReviewNoteOpen] = useState(false);
   const [selectedDepartment, setSelectedDepartment] = useState('');
 
   // Optional format/platform used for the underlying workflow record
@@ -712,20 +715,14 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
               </div>
             </div>
 
-            {/* Row 6: Optional Project Note */}
-            <div>
-              <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                Note <span className="font-normal text-[#7c8c99]">(Optional — shared with the assigned team)</span>
-              </label>
-              <textarea
-                rows={3}
-                value={cycleNote}
-                onChange={(e) => setCycleNote(e.target.value)}
-                maxLength={1000}
-                placeholder="Add instructions, brief, references, or important notes for this project cycle..."
-                className="field-input text-xs"
-              />
-            </div>
+            {/* Row 6: Optional Project Note (opens full A4 Note Sheet on click!) */}
+            <A4NoteTrigger
+              label="Note"
+              optionalHint="(Optional — shared with the assigned team)"
+              value={cycleNote}
+              placeholder="Click to open A4 Note sheet & add instructions, brief, references, or important notes…"
+              onOpen={() => setA4NoteOpen(true)}
+            />
 
             <div className="flex flex-wrap items-center gap-2.5 pt-2">
               <button
@@ -772,9 +769,17 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
                   : '—'}
               </div>
               {cycleNote.trim() && (
-                <div className="sm:col-span-2 rounded-lg border border-[#e3e9ee] bg-white px-3 py-2 text-xs text-[#2c3f4e]">
-                  <strong className="text-[#556776]">Note:</strong> {cycleNote.trim()}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setA4ReviewNoteOpen(true)}
+                  className="sm:col-span-2 rounded-lg border border-[#e3e9ee] bg-white px-3 py-2 text-left text-xs text-[#2c3f4e] transition hover:border-[#4e6c87]"
+                >
+                  <div className="mb-0.5 flex items-center justify-between">
+                    <strong className="text-[#556776]">Note</strong>
+                    <span className="text-[10.5px] font-semibold text-[#4e6c87] dark:text-[#9ec5ea]">Click to open A4 Note</span>
+                  </div>
+                  <span className="line-clamp-3 whitespace-pre-wrap break-words">{cycleNote.trim()}</span>
+                </button>
               )}
             </div>
             <div className="flex gap-2">
@@ -811,6 +816,13 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
                 </select>
               </div>
             </div>
+            <A4NoteTrigger
+              label="Task Description / Note"
+              optionalHint="(Optional — click to open A4 note sheet)"
+              value={cycleNote}
+              placeholder="Click to open A4 note sheet & write task instructions, brief, or references…"
+              onOpen={() => setA4NoteOpen(true)}
+            />
             <div className="flex gap-2">
               <button type="button" onClick={() => onNavigate('tasks')} className="btn-secondary">Skip to Tasks</button>
               <button type="submit" disabled={busy} className="btn-primary disabled:opacity-50">
@@ -820,6 +832,24 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
           </form>
         )}
       </div>
+      <A4NoteSheetModal
+        open={a4NoteOpen}
+        title={cycleName.trim() ? `Project Note — ${cycleName.trim()}` : 'Project Cycle Note (A4 Sheet)'}
+        subtitle={`${selectedClient || 'Client'} · Write full brief, deliverables, references, or instructions`}
+        value={cycleNote}
+        onChange={setCycleNote}
+        onClose={() => setA4NoteOpen(false)}
+        maxLength={5000}
+      />
+
+      <A4NoteSheetModal
+        open={a4ReviewNoteOpen}
+        title={cycleName.trim() ? `Project Note — ${cycleName.trim()}` : 'Project Cycle Note'}
+        subtitle={`${selectedClient || 'Client'} · A4 Read View`}
+        value={cycleNote}
+        readOnly
+        onClose={() => setA4ReviewNoteOpen(false)}
+      />
     </div>
   );
 }

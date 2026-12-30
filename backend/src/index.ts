@@ -1727,7 +1727,7 @@ app.post('/api/tasks', async (req, res) => {
   const actor = req.user!;
   const schema = z.object({
     title: z.string().min(2).max(160),
-    description: z.string().max(1000).default(''),
+    description: z.string().max(5000).default(''),
     assigneeUid: z.string().min(1),
     priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
     dueDate: z.string().min(4),
@@ -2577,11 +2577,11 @@ app.post('/api/workflows', async (req, res) => {
   }
   const schema = z.object({
     title: z.string().min(2).max(160),
-    description: z.string().max(2000).optional().default(''),
+    description: z.string().max(5000).optional().default(''),
     clientName: z.string().min(2).max(120).default('Lumina Skincare'),
     contentType: z.enum(['Reel', 'Poster', 'Carousel', 'Promo Video']).default('Reel'),
     platform: z.enum(['Instagram', 'Facebook', 'YouTube']).default('Instagram'),
-    strategyNotes: z.string().max(1000).default(''),
+    strategyNotes: z.string().max(6000).default(''),
     dueDate: z.string().min(4),
   });
   const parsed = schema.safeParse(req.body);

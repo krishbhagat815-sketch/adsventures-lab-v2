@@ -1,6 +1,7 @@
 import { AlertCircle, CheckCircle2, Clock, Eye, Forward, Plus, RotateCcw, Search, ShieldAlert, Trash2, X, XCircle } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { A4NoteSheetModal, A4NoteTrigger } from '../components/A4NoteSheetModal';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { TaskSyncBoard } from '../components/TaskSyncBoard';
 import { useAuth } from '../context/AuthContext';
@@ -88,6 +89,8 @@ export function TasksPage({
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [a4CreateNoteOpen, setA4CreateNoteOpen] = useState(false);
+  const [a4ViewNoteOpen, setA4ViewNoteOpen] = useState(false);
   const [assigneeUid, setAssigneeUid] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [dueDate, setDueDate] = useState(() => {
@@ -974,16 +977,12 @@ export function TasksPage({
                     />
                   </div>
 
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#556776]">Task Description</label>
-                    <textarea
-                      rows={3}
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      placeholder="Edit the raw footage, add subtitles, transitions and background music."
-                      className="field-input"
-                    />
-                  </div>
+                  <A4NoteTrigger
+                    label="Task Description"
+                    value={description}
+                    placeholder="Edit the raw footage, add subtitles, transitions and background music."
+                    onOpen={() => setA4CreateNoteOpen(true)}
+                  />
 
                   <div>
                     <span className="mb-2 block text-xs font-semibold text-[#556776]">Priority</span>
@@ -1304,10 +1303,17 @@ export function TasksPage({
               </div>
 
               {selectedTask.description && (
-                <div className="mt-3 rounded-xl border border-[#e8edf1] bg-white p-3.5 text-xs leading-relaxed text-[#2c3f4e]">
-                  <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-[#738391]">Description</div>
-                  {selectedTask.description}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setA4ViewNoteOpen(true)}
+                  className="mt-3 block w-full rounded-xl border border-[#e8edf1] bg-white p-3.5 text-left text-xs leading-relaxed text-[#2c3f4e] transition hover:border-[#4e6c87]"
+                >
+                  <div className="mb-1 flex items-center justify-between text-[10.5px] font-bold uppercase tracking-wider text-[#738391]">
+                    <span>Description / Note</span>
+                    <span className="font-semibold normal-case text-[#4e6c87] dark:text-[#9ec5ea]">Click to open A4 Note</span>
+                  </div>
+                  <span className="line-clamp-4 whitespace-pre-wrap break-words">{selectedTask.description}</span>
+                </button>
               )}
 
               {selectedTask.returnReason && selectedTask.status === 'under_review' && (
@@ -1539,6 +1545,26 @@ export function TasksPage({
           </div>
         );
       })()}
+      <A4NoteSheetModal
+        open={a4CreateNoteOpen}
+        title={title.trim() ? `Note — ${title.trim()}` : 'Task Description (A4 Note)'}
+        subtitle="Write full instructions, brief, links, or script · Saves automatically to Task Description"
+        value={description}
+        onChange={setDescription}
+        onClose={() => setA4CreateNoteOpen(false)}
+        placeholder="Edit the raw footage, add subtitles, transitions and background music…"
+      />
+
+      {selectedTask && (
+        <A4NoteSheetModal
+          open={a4ViewNoteOpen}
+          title={selectedTask.title}
+          subtitle={`Description / Note · Assigned by ${selectedTask.assignedByName || ROLE_META[selectedTask.assignedByRole].short}`}
+          value={selectedTask.description}
+          readOnly
+          onClose={() => setA4ViewNoteOpen(false)}
+        />
+      )}
     </div>
   );
 }
