@@ -2,6 +2,7 @@ import { AlertCircle, Lock, MessageSquare, RefreshCw, Send, UserCheck, Users, X 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { subscribeTaskSync } from '../components/liveSync';
+import { markChatMessagesSeen, playNotificationRingtone } from '../components/NotificationBell';
 import { UserAvatar } from '../components/UserAvatar';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_META, type ChatGroup, type ChatMessage } from '../types';
@@ -64,6 +65,18 @@ export function TeamChatPage() {
       setEnabledMembers(res.enabledMembers || []);
       setGroups(res.groups);
       setMessages(res.messages);
+      if (res.chatEnabled && Array.isArray(res.messages) && user) {
+        const freshIds = markChatMessagesSeen(res.messages.map((m) => m.id));
+        if (freshIds.length > 0) {
+          const freshSet = new Set(freshIds);
+          const hasIncoming = res.messages.some(
+            (m) => freshSet.has(m.id) && m.senderUid !== user.uid
+          );
+          if (hasIncoming && localStorage.getItem('avl_notif_sound') !== 'off') {
+            void playNotificationRingtone(user.ringtoneId, user.customRingtoneDataUrl);
+          }
+        }
+      }
       setError('');
     } catch (e) {
       if (opts.initial || opts.manual) {
@@ -73,7 +86,7 @@ export function TeamChatPage() {
       if (opts.initial) setLoading(false);
       if (opts.manual) window.setTimeout(() => setRefreshing(false), 300);
     }
-  }, []);
+  }, [user]);
 
   // Restore last active conversation right after login so old chat is immediately visible!
   useEffect(() => {
@@ -188,6 +201,7 @@ export function TeamChatPage() {
     setError('');
     try {
       const res = await api.sendChatMessage({ threadId: selectedThread.id, text });
+      markChatMessagesSeen([res.message.id]);
       setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
       setDraft('');
       msgEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });

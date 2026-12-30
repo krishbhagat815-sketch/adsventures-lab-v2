@@ -58,6 +58,27 @@ export async function playNotificationRingtone(
   return playRingtoneById(ctx, ringtoneId, customDataUrl);
 }
 
+// Shared dedupe set across NotificationBell & TeamChatPage so incoming chat messages
+// ring ONCE immediately (never twice, and never for old history on initial load).
+let sharedSeenChatIds: Set<string> | null = null;
+export function markChatMessagesSeen(ids: string[]): string[] {
+  if (sharedSeenChatIds === null) {
+    sharedSeenChatIds = new Set(ids);
+    return [];
+  }
+  const fresh: string[] = [];
+  for (const id of ids) {
+    if (!sharedSeenChatIds.has(id)) {
+      sharedSeenChatIds.add(id);
+      fresh.push(id);
+    }
+  }
+  return fresh;
+}
+export function resetSeenChatIds(): void {
+  sharedSeenChatIds = null;
+}
+
 function typeMeta(type: NotificationType): { icon: React.ComponentType<{ className?: string }>; cls: string } {
   switch (type) {
     case 'task_completed_pending_review':
@@ -149,7 +170,7 @@ export function NotificationBell({
 
   const triggerAlert = useCallback((newest?: NotificationRecord) => {
     if (soundEnabledRef.current) {
-      void playNotificationRingtone();
+      void playNotificationRingtone(activeUser?.ringtoneId, activeUser?.customRingtoneDataUrl);
     }
     setRinging(true);
     if (ringTimerRef.current) window.clearTimeout(ringTimerRef.current);
@@ -160,22 +181,52 @@ export function NotificationBell({
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       toastTimerRef.current = window.setTimeout(() => setToastNotif(null), 8000);
     }
-  }, [soundEnabledRef]);
+  }, [soundEnabledRef, activeUser?.ringtoneId, activeUser?.customRingtoneDataUrl]);
 
   const load = useCallback(async () => {
     if (!activeUser) return;
     try {
-      const res = await api.notifications.list();
+      const [res, chatRes] = await Promise.all([
+        api.notifications.list(),
+        api.chat().catch(() => null),
+      ]);
       const next = res.notifications;
       const prevSeen = seenIdsRef.current;
+      let alertRecord: NotificationRecord | undefined;
       if (prevSeen === null) {
         seenIdsRef.current = new Set(next.map((n) => n.id));
       } else {
         const freshUnread = next.filter((n) => !n.read && !prevSeen.has(n.id));
         next.forEach((n) => prevSeen.add(n.id));
         if (freshUnread.length > 0) {
-          triggerAlert(freshUnread[0]);
+          alertRecord = freshUnread[0];
         }
+      }
+
+      // Check incoming Team Chat messages globally so ringtone plays on EVERY page!
+      if (chatRes?.chatEnabled && Array.isArray(chatRes.messages)) {
+        const freshChatIds = markChatMessagesSeen(chatRes.messages.map((m) => m.id));
+        if (freshChatIds.length > 0) {
+          const freshSet = new Set(freshChatIds);
+          const incoming = chatRes.messages
+            .filter((m) => freshSet.has(m.id) && m.senderUid !== activeUser.uid);
+          if (incoming.length > 0 && !alertRecord) {
+            const latest = incoming[incoming.length - 1];
+            alertRecord = {
+              id: `chat_toast_${latest.id}`,
+              recipientUid: activeUser.uid,
+              type: 'task_assigned',
+              title: `New Chat — ${latest.senderName}`,
+              message: latest.text,
+              read: false,
+              createdAt: latest.timestamp,
+            };
+          }
+        }
+      }
+
+      if (alertRecord) {
+        triggerAlert(alertRecord);
       }
       setItems(next);
       setUnreadCount(res.unreadCount);
@@ -186,6 +237,10 @@ export function NotificationBell({
 
   useEffect(() => {
     seenIdsRef.current = null;
+    resetSeenChatIds();
+  }, [activeUser?.uid]);
+
+  useEffect(() => {
     void load();
     const id = setInterval(() => {
       void load();
@@ -268,7 +323,7 @@ export function NotificationBell({
   };
 
   const handleTestRing = async () => {
-    const ok = await playNotificationRingtone();
+    const ok = await playNotificationRingtone(activeUser?.ringtoneId, activeUser?.customRingtoneDataUrl);
     setFeedback(
       ok
         ? 'Ringtone played! Sound is working.'
