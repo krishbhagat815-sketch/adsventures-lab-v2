@@ -55,7 +55,7 @@ const PAGE_TITLES: Record<PageKey, string> = {
   dashboard: 'Dashboard',
   tasks: 'Tasks',
   workflow: 'Project Progress',
-  start_project: 'Start New Project',
+  start_project: 'Assign New Task',
   content_schedule: 'Content Schedule',
   shoots: 'Shoots',
   calendar: 'Calendar',
@@ -226,7 +226,7 @@ export function Layout({
 
           {projectsOpen && !collapsed && (
             <div className="ml-4 space-y-0.5 border-l border-[#374b5d] pl-1.5">
-              {navBtn('start_project', 'Start New Project', PlusCircle)}
+              {navBtn('start_project', 'Assign New Task', PlusCircle)}
             </div>
           )}
 

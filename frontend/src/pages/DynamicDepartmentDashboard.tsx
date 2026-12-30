@@ -41,7 +41,6 @@ import { AttendancePage } from './AttendancePage';
 import { DashboardPage } from './DashboardPage';
 import { EmployeeReportsPage } from './EmployeeReportsPage';
 import { EnhancedProfilePage } from './EnhancedProfilePage';
-import { HrProjectWizardPage } from './HrProjectWizardPage';
 import { PayrollPage } from './PayrollPage';
 import { HrApprovalsPage, HrRequestFormPage } from './PersonalHrSection';
 import { StartProjectWizardPage } from './StartProjectWizardPage';
@@ -168,11 +167,7 @@ export function DynamicDepartmentDashboard({
 
   const defaultNavTitle =
     activeKey === 'projects_new'
-      ? portalUser?.role === 'hr_manager' ||
-        portalUser?.department === 'hr' ||
-        portalUser?.departmentSlug === 'hr'
-        ? 'Start HR Project'
-        : 'Start New Project'
+      ? 'Assign New Task'
         : activeKey === 'dept_calendar'
           ? 'Calendar'
           : activeKey === 'dept_chat'
@@ -327,7 +322,7 @@ export function DynamicDepartmentDashboard({
                     className={sideBtnCls(activeKey === 'projects_new')}
                   >
                     <PlusCircle className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
-                    <span>Start New Project</span>
+                    <span>Assign New Task</span>
                   </button>
                 )}
                 {visibleDeptTaskItems.map((item) => {
@@ -565,14 +560,7 @@ export function DynamicDepartmentDashboard({
         const tasksMenu = ws.department.menuItems.find((i) => i.section === 'tasks');
         if (tasksMenu) setActiveKey(tasksMenu.key);
       };
-      return isHr ? (
-        <HrProjectWizardPage
-          onOpenHrTasks={goTasks}
-          onOpenPayroll={() => setActiveKey('hr_payroll')}
-        />
-      ) : (
-        <StartProjectWizardPage onNavigate={goTasks} />
-      );
+      return <StartProjectWizardPage onNavigate={goTasks} hrMode={isHr} />;
     }
     if (activeKey === 'hr_approvals') return <HrApprovalsPage />;
     if (activeKey === 'hr_employees') return <AdminEmployeesPage mode="hr" />;

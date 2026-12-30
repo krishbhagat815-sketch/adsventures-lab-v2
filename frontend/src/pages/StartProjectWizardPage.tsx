@@ -28,24 +28,29 @@ function defaultDeadline(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
+export function StartProjectWizardPage({
+  onNavigate,
+  hrMode = false,
+}: {
+  onNavigate: (p: PageKey) => void;
+  hrMode?: boolean;
+}) {
   const { user, users } = useAuth();
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2>(hrMode ? 2 : 1);
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [allTasks, setAllTasks] = useState<TaskItem[]>([]);
   const [selectedClient, setSelectedClient] = useState('');
 
-  // Step 2: Assign New Task fields (exact layout matching Screenshot 1!)
+  // Step 2: Assign New Task fields (exact layout matching reference design)
   const [taskMode, setTaskMode] = useState<'project' | 'extra'>('project');
-  const [modalDept, setModalDept] = useState<string>('all');
+  const [modalDept, setModalDept] = useState<string>(hrMode ? 'hr' : 'all');
   const [assigneeUid, setAssigneeUid] = useState<string>('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [a4NoteOpen, setA4NoteOpen] = useState(false);
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [dueDate, setDueDate] = useState<string>(() => defaultDeadline());
-  const [workflowId, setWorkflowId] = useState<string>('');
   const [previewTab, setPreviewTab] = useState<'match' | 'by_date' | 'by_dept'>('match');
 
   const [busy, setBusy] = useState(false);
@@ -179,7 +184,7 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedClient) {
+    if (!hrMode && !selectedClient) {
       setError('Please select a client first.');
       setStep(1);
       return;
@@ -196,10 +201,10 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
     setError('');
     setSuccess('');
     try {
-      let linkedWorkflowId: string | null = workflowId || null;
+      let linkedWorkflowId: string | null = null;
 
-      // Auto-create a project workflow record for this client when starting a Regular / Project Task without an existing link
-      if (taskMode === 'project' && !linkedWorkflowId && user?.role !== 'hr_manager') {
+      // Auto-create a project record for non-HR Regular / Project tasks
+      if (!hrMode && taskMode === 'project' && user?.role !== 'hr_manager') {
         const canStartWf =
           user?.role === 'admin' || user?.role === 'sr_pm' || user?.role === 'sr_dmm';
         if (canStartWf) {
@@ -222,7 +227,7 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
       }
 
       const finalDescription = [
-        `Client: ${selectedClient}`,
+        !hrMode && selectedClient ? `Client: ${selectedClient}` : '',
         description.trim(),
       ]
         .filter(Boolean)
@@ -234,18 +239,17 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
         assigneeUid,
         priority,
         dueDate,
-        workflowId: taskMode === 'extra' ? null : linkedWorkflowId,
+        workflowId: taskMode === 'extra' || hrMode ? null : linkedWorkflowId,
       });
 
       broadcastTaskSync();
       await loadData();
       const targetName = users.find((u) => u.uid === assigneeUid)?.displayName || 'employee';
       setSuccess(
-        `${taskMode === 'extra' ? 'Extra task' : 'Task'} "${title.trim()}" assigned to ${targetName} for ${selectedClient}!`
+        `${taskMode === 'extra' ? 'Extra task' : 'Task'} "${title.trim()}" assigned to ${targetName}${!hrMode && selectedClient ? ` for ${selectedClient}` : ''}!`
       );
       setTitle('');
       setDescription('');
-      setWorkflowId('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not assign task.');
     } finally {
@@ -256,14 +260,17 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-[15px] font-bold text-[#16232e]">Start New Project</h2>
+        <h2 className="text-[15px] font-bold text-[#16232e]">Assign New Task</h2>
         <p className="text-[11.5px] text-[#738391]">
-          First select the client, then assign the task with full A4 note, priority &amp; deadline
+          {hrMode
+            ? 'Assign HR tasks confidentially to HR Juniors & HR Team with full A4 note'
+            : 'First select the client, then assign the task with full A4 note, priority & deadline'}
         </p>
       </div>
 
-      {/* 2 Step Pills */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Step Pills (hidden for HR since HR goes straight to Assign New Task) */}
+      {!hrMode && (
+        <div className="flex flex-wrap items-center gap-2">
         {STEPS.map((s) => {
           const active = step === s.num;
           const done = step > s.num;
@@ -294,6 +301,7 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
           );
         })}
       </div>
+      )}
 
       {error && (
         <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">
@@ -329,7 +337,6 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
               value={selectedClient}
               onChange={(e) => {
                 setSelectedClient(e.target.value);
-                setWorkflowId('');
               }}
               className="field-input"
             >
@@ -391,16 +398,22 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
                   Assign New Task
                 </h3>
                 <p className="text-[11px] text-[#6d7f8e]">
-                  Client: <strong className="text-[#16232e]">{selectedClient}</strong>
+                  {hrMode ? (
+                    'HR Department (Confidential)'
+                  ) : (
+                    <>Client: <strong className="text-[#16232e]">{selectedClient}</strong></>
+                  )}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
-              >
-                ← Change Client
-              </button>
+              {!hrMode && (
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
+                >
+                  ← Change Client
+                </button>
+              )}
             </div>
 
             {/* Project Task vs Extra Task toggle */}
@@ -412,14 +425,11 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
                   taskMode === 'project' ? 'bg-white text-[#16232e] shadow-sm' : 'text-[#556776] hover:text-[#16232e]'
                 }`}
               >
-                Regular / Project Task
+                {hrMode ? 'Regular HR Task' : 'Regular / Project Task'}
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setTaskMode('extra');
-                  setWorkflowId('');
-                }}
+                onClick={() => setTaskMode('extra')}
                 className={`rounded-lg py-1.5 text-xs font-bold transition ${
                   taskMode === 'extra' ? 'bg-amber-500 text-white shadow-sm' : 'text-[#556776] hover:text-[#16232e]'
                 }`}
@@ -520,26 +530,12 @@ export function StartProjectWizardPage({ onNavigate }: { onNavigate: (p: PageKey
               />
             </div>
 
-            {taskMode === 'project' && (
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">
-                  Link to Project (Optional)
-                </label>
-                <select value={workflowId} onChange={(e) => setWorkflowId(e.target.value)} className="field-input">
-                  <option value="">Create new project for {selectedClient}</option>
-                  {clientWorkflows.map((wf) => (
-                    <option key={wf.id} value={wf.id}>
-                      {wf.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setStep(1)} className="btn-secondary">
-                Cancel
-              </button>
+              {!hrMode && (
+                <button type="button" onClick={() => setStep(1)} className="btn-secondary">
+                  Cancel
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={busy || !assigneeUid}

@@ -302,7 +302,7 @@ export function DashboardPage({
             </button>
           )}
           <button type="button" onClick={() => onNavigate('start_project')} className="btn-secondary">
-            Start New Project
+            Assign New Task
           </button>
           <button type="button" onClick={() => onNavigate('publishing')} className="btn-secondary">
             Reports

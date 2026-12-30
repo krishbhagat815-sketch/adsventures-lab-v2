@@ -33,7 +33,7 @@ export const ADMIN_NAV: { path: string; accessKey: string; label: string; icon: 
   { path: '/admin/departments', accessKey: 'admin_departments', label: 'Departments', icon: Layers },
   { path: '/admin/employees', accessKey: 'admin_employees', label: 'Employees', icon: Users },
   { path: '/admin/clients', accessKey: 'admin_clients', label: 'Clients', icon: Building2 },
-  { path: '/admin/projects/new', accessKey: 'admin_projects_new', label: 'Start New Project', icon: PlusCircle },
+  { path: '/admin/projects/new', accessKey: 'admin_projects_new', label: 'Assign New Task', icon: PlusCircle },
   { path: '/admin/calendar', accessKey: 'admin_calendar', label: 'Calendar', icon: Calendar },
   { path: '/admin/chat', accessKey: 'admin_chat', label: 'Team Chat', icon: MessageSquare },
   { path: '/admin/tasks', accessKey: 'admin_tasks', label: 'Tasks', icon: CheckSquare },
@@ -174,7 +174,7 @@ export function AdminLayout({
                           }`}
                         >
                           <PlusCircle className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
-                          <span>Start New Project</span>
+                          <span>Assign New Task</span>
                         </button>
                       )}
                     </div>
