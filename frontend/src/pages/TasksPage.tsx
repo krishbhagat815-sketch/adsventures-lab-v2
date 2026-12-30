@@ -891,7 +891,7 @@ export function TasksPage({
                 <div className="flex items-center justify-between border-b border-[#edf1f4] pb-3">
                   <div className="flex items-center gap-2">
                     <h3 className="text-[15px] font-bold text-[#16232e]">
-                      {taskMode === 'extra' ? 'Assign Extra Task' : 'Assign Task'}
+                      {taskMode === 'extra' ? 'Assign Extra Task' : 'Assign New Task'}
                     </h3>
                     {taskMode === 'extra' && (
                       <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
@@ -935,40 +935,103 @@ export function TasksPage({
                   </p>
                 )}
 
-                <div className="mt-3.5 space-y-3">
+                <div className="mt-3.5 space-y-3.5">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#556776]">Title</label>
+                    <label className="mb-1 block text-xs font-semibold text-[#556776]">Department</label>
+                    <select value={modalDept} onChange={(e) => setModalDept(e.target.value)} className="field-input">
+                      <option value="all">All Departments</option>
+                      {modalDeptOptions.map((slug) => (
+                        <option key={slug} value={slug}>
+                          {fmtSlug(slug)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#556776]">Select Employee</label>
+                    <select value={assigneeUid} onChange={(e) => setAssigneeUid(e.target.value)} className="field-input">
+                      {modalAssignees.length === 0 ? (
+                        <option value="">No assignable employees</option>
+                      ) : (
+                        modalAssignees.map((u) => (
+                          <option key={u.uid} value={u.uid}>
+                            {u.displayName} — {u.designation || ROLE_META[u.role].label}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#556776]">Task Title</label>
                     <input
                       required
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      placeholder={taskMode === 'extra' ? 'e.g., Urgent Story Resize or Backup Export' : 'e.g., Floor Plan Draft'}
+                      placeholder={taskMode === 'extra' ? 'e.g., Urgent Story Resize' : 'Edit Instagram Reel'}
                       className="field-input"
                     />
                   </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#556776]">Department</label>
-                      <select value={modalDept} onChange={(e) => setModalDept(e.target.value)} className="field-input">
-                        <option value="all">All Departments</option>
-                        {modalDeptOptions.map((slug) => (
-                          <option key={slug} value={slug}>
-                            {fmtSlug(slug)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#556776]">Assign To</label>
-                      <select value={assigneeUid} onChange={(e) => setAssigneeUid(e.target.value)} className="field-input">
-                        {modalAssignees.map((u) => (
-                          <option key={u.uid} value={u.uid}>
-                            {u.displayName} ({ROLE_META[u.role].short})
-                          </option>
-                        ))}
-                      </select>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#556776]">Task Description</label>
+                    <textarea
+                      rows={3}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Edit the raw footage, add subtitles, transitions and background music."
+                      className="field-input"
+                    />
+                  </div>
+
+                  <div>
+                    <span className="mb-2 block text-xs font-semibold text-[#556776]">Priority</span>
+                    <div className="flex flex-wrap items-center gap-5">
+                      {(['low', 'medium', 'high', 'urgent'] as TaskPriority[]).map((p) => {
+                        const selected = priority === p;
+                        return (
+                          <label
+                            key={p}
+                            className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold capitalize text-[#16232e]"
+                          >
+                            <input
+                              type="radio"
+                              name="task-priority"
+                              value={p}
+                              checked={selected}
+                              onChange={() => setPriority(p)}
+                              className="sr-only"
+                            />
+                            <span
+                              className={`flex h-4 w-4 items-center justify-center rounded-full border-2 transition ${
+                                selected
+                                  ? 'border-[#4e6c87] bg-[#4e6c87] dark:border-white dark:bg-white'
+                                  : 'border-[#94a3b8] bg-transparent'
+                              }`}
+                            >
+                              {selected && (
+                                <span className="h-1.5 w-1.5 rounded-full bg-white dark:bg-[#162230]" />
+                              )}
+                            </span>
+                            <span>{p}</span>
+                          </label>
+                        );
+                      })}
                     </div>
                   </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#556776]">Deadline</label>
+                    <input
+                      type="date"
+                      required
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className="field-input"
+                    />
+                  </div>
+
                   {taskMode === 'project' && workflows.length > 0 && (
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-[#556776]">Link to Project (Optional)</label>
@@ -987,25 +1050,6 @@ export function TasksPage({
                       </select>
                     </div>
                   )}
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#556776]">Priority</label>
-                      <select value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)} className="field-input">
-                        <option value="low">Low</option>
-                        <option value="medium">Medium</option>
-                        <option value="high">High</option>
-                        <option value="urgent">Urgent</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#556776]">Internal Deadline</label>
-                      <input type="date" required value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="field-input" />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#556776]">Instructions</label>
-                    <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Add details, links, or notes..." className="field-input" />
-                  </div>
                 </div>
                 <div className="mt-5 flex justify-end gap-2">
                   <button type="button" onClick={closeCreate} className="btn-secondary">Cancel</button>

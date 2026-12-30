@@ -6,6 +6,7 @@ const root = (p) => path.resolve(__dirname, p).replace(/\\/g, '/');
 
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: [
     root('./index.html'),
     root('./src/**/*.{ts,tsx}'),
