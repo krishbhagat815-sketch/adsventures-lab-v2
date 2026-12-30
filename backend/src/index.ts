@@ -517,6 +517,70 @@ adminRouter.get('/me', (req, res) => {
   res.json({ portal: 'admin', user: req.user, meta: ROLE_META[req.user!.role] });
 });
 
+// STRICT ADMIN-ONLY: Only Admin can update their own Name, Email & Password.
+adminRouter.put('/me/profile', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only Admin can change account name, email, or password here.' });
+    return;
+  }
+  const schema = z.object({
+    displayName: z.string().min(2).max(120).optional(),
+    email: z.string().email().max(160).optional(),
+    currentPassword: z.string().min(1).max(128).optional(),
+    newPassword: z.string().min(6).max(128).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid input. Name (min 2), valid email, and password (min 6 chars) required.' });
+    return;
+  }
+  const current = await store.getUser(actor.uid);
+  if (!current) {
+    res.status(404).json({ error: 'Admin account not found.' });
+    return;
+  }
+  const patch: Partial<UserProfile> = {};
+  if (parsed.data.displayName !== undefined) {
+    patch.displayName = parsed.data.displayName.trim();
+  }
+  if (parsed.data.email !== undefined) {
+    const nextEmail = parsed.data.email.trim().toLowerCase();
+    if (nextEmail !== current.email.toLowerCase()) {
+      const allUsers = await store.listUsers();
+      if (allUsers.some((u) => u.uid !== current.uid && u.email.toLowerCase() === nextEmail)) {
+        res.status(409).json({ error: 'That email address is already in use by another account.' });
+        return;
+      }
+      patch.email = nextEmail;
+    }
+  }
+  if (parsed.data.newPassword) {
+    if (!parsed.data.currentPassword) {
+      res.status(400).json({ error: 'Please enter your current password to set a new password.' });
+      return;
+    }
+    if (!current.passwordHash || !verifyPassword(parsed.data.currentPassword, current.passwordHash)) {
+      res.status(400).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+    patch.passwordHash = hashPassword(parsed.data.newPassword);
+  }
+  if (Object.keys(patch).length === 0) {
+    res.json({ ok: true, user: sanitizeUser(current) });
+    return;
+  }
+  const updated = await store.updateUser(current.uid, patch);
+  await store.addAudit({
+    category: 'security',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: actor.uid,
+    message: `Admin updated own account (${Object.keys(patch).map((k) => (k === 'passwordHash' ? 'password' : k)).join(', ')}).`,
+  });
+  res.json({ ok: true, user: sanitizeUser(updated!) });
+});
+
 adminRouter.get('/dashboard', async (_req, res) => {
   const [users, tasks, workflows, clients, audits, settings] = await Promise.all([
     store.listUsers(),

@@ -257,6 +257,17 @@ export const api = {
   // Strict Admin Portal APIs
   admin: {
     me: () => request<{ portal: 'admin'; user: UserProfile }>('/api/admin/me', {}, 'admin'),
+    updateOwnProfile: (body: {
+      displayName?: string;
+      email?: string;
+      currentPassword?: string;
+      newPassword?: string;
+    }) =>
+      request<{ ok: boolean; user: UserProfile }>(
+        '/api/admin/me/profile',
+        { method: 'PUT', body: JSON.stringify(body) },
+        'admin'
+      ),
     dashboard: () =>
       request<{
         portal: 'admin';

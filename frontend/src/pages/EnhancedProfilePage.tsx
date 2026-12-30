@@ -1,4 +1,4 @@
-import { Camera, Check, Moon, Music, Play, Sun, Trash2, Upload } from 'lucide-react';
+import { Camera, Check, KeyRound, Moon, Music, Pencil, Play, Sun, Trash2, Upload, X } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { playNotificationRingtone } from '../components/NotificationBell';
@@ -147,6 +147,13 @@ export function EnhancedProfilePage({
   const [profileErr, setProfileErr] = useState('');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadingRing, setUploadingRing] = useState(false);
+  const [editingAccount, setEditingAccount] = useState(false);
+  const [acctName, setAcctName] = useState('');
+  const [acctEmail, setAcctEmail] = useState('');
+  const [acctCurrentPwd, setAcctCurrentPwd] = useState('');
+  const [acctNewPwd, setAcctNewPwd] = useState('');
+  const [acctConfirmPwd, setAcctConfirmPwd] = useState('');
+  const [acctBusy, setAcctBusy] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const ringInputRef = useRef<HTMLInputElement>(null);
   const wheelRef = useRef<HTMLDivElement>(null);
@@ -344,6 +351,42 @@ export function EnhancedProfilePage({
     setTimeout(() => setSavedNotice(''), 2500);
   };
 
+  const handleSaveAdminAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || user.role !== 'admin') return;
+    setProfileErr('');
+    if (acctNewPwd && acctNewPwd.length < 6) {
+      setProfileErr('New password must be at least 6 characters.');
+      return;
+    }
+    if (acctNewPwd && acctNewPwd !== acctConfirmPwd) {
+      setProfileErr('New password and confirm password do not match.');
+      return;
+    }
+    if (acctNewPwd && !acctCurrentPwd) {
+      setProfileErr('Please enter your current password to change password.');
+      return;
+    }
+    setAcctBusy(true);
+    try {
+      await api.admin.updateOwnProfile({
+        displayName: acctName.trim(),
+        email: acctEmail.trim(),
+        ...(acctNewPwd ? { currentPassword: acctCurrentPwd, newPassword: acctNewPwd } : {}),
+      });
+      await refreshData();
+      setEditingAccount(false);
+      setAcctCurrentPwd('');
+      setAcctNewPwd('');
+      setAcctConfirmPwd('');
+      flashProfileMsg('Admin account updated successfully!');
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : 'Could not update Admin account.');
+    } finally {
+      setAcctBusy(false);
+    }
+  };
+
   if (!user) return null;
 
   const deptLabel = departmentName || ROLE_META[user.role].departmentLabel;
@@ -428,31 +471,142 @@ export function EnhancedProfilePage({
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3.5 text-[12.5px]">
-              <div>
-                <div className="text-[11px] text-[#7c8c99]">Name</div>
-                <div className="mt-0.5 font-medium text-[#16232e]">{user.displayName}</div>
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#738391]">
+                Account Details
               </div>
-              <div>
-                <div className="text-[11px] text-[#7c8c99]">Email</div>
-                <div className="mt-0.5 font-medium text-[#16232e] break-all">{user.email}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[#7c8c99]">Role</div>
-                <div className="mt-0.5 font-medium text-[#16232e]">{ROLE_META[user.role].label}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[#7c8c99]">Department</div>
-                <div className="mt-0.5 font-medium text-[#16232e]">{deptLabel}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[#7c8c99]">Position</div>
-                <div className="mt-0.5 font-medium text-[#16232e]">{user.designation || ROLE_META[user.role].label}</div>
-              </div>
+              {user.role === 'admin' && !editingAccount && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAcctName(user.displayName);
+                    setAcctEmail(user.email);
+                    setAcctCurrentPwd('');
+                    setAcctNewPwd('');
+                    setAcctConfirmPwd('');
+                    setProfileErr('');
+                    setEditingAccount(true);
+                  }}
+                  className="btn-secondary py-1 text-[11px]"
+                >
+                  <Pencil className="h-3 w-3" /> Edit Name, Email &amp; Password
+                </button>
+              )}
             </div>
 
+            {user.role === 'admin' && editingAccount ? (
+              <form onSubmit={handleSaveAdminAccount} className="mt-3 space-y-3 rounded-xl border border-[#d2e3fc] bg-[#f4f8ff]/60 p-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#16232e]">
+                    <KeyRound className="h-3.5 w-3.5 text-[#4e6c87]" /> Update Admin Credentials
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingAccount(false)}
+                    className="rounded p-0.5 text-[#738391] hover:bg-[#e8edf1]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Name *</label>
+                    <input
+                      required
+                      minLength={2}
+                      value={acctName}
+                      onChange={(e) => setAcctName(e.target.value)}
+                      className="field-input text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Email *</label>
+                    <input
+                      required
+                      type="email"
+                      value={acctEmail}
+                      onChange={(e) => setAcctEmail(e.target.value)}
+                      className="field-input text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="border-t border-[#d2e3fc] pt-2.5">
+                  <div className="mb-2 text-[10.5px] font-semibold text-[#556776]">
+                    Change Password <span className="font-normal text-[#7c8c99]">(leave blank to keep current password)</span>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">Current Password</label>
+                      <input
+                        type="password"
+                        value={acctCurrentPwd}
+                        onChange={(e) => setAcctCurrentPwd(e.target.value)}
+                        placeholder="Current"
+                        className="field-input text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">New Password</label>
+                      <input
+                        type="password"
+                        minLength={6}
+                        value={acctNewPwd}
+                        onChange={(e) => setAcctNewPwd(e.target.value)}
+                        placeholder="Min 6 chars"
+                        className="field-input text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">Confirm Password</label>
+                      <input
+                        type="password"
+                        minLength={6}
+                        value={acctConfirmPwd}
+                        onChange={(e) => setAcctConfirmPwd(e.target.value)}
+                        placeholder="Re-enter"
+                        className="field-input text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setEditingAccount(false)} className="btn-secondary py-1.5 text-xs">
+                    Cancel
+                  </button>
+                  <button type="submit" disabled={acctBusy} className="btn-primary py-1.5 text-xs">
+                    {acctBusy ? 'Saving…' : 'Save Changes'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-3.5 text-[12.5px]">
+                <div>
+                  <div className="text-[11px] text-[#7c8c99]">Name</div>
+                  <div className="mt-0.5 font-medium text-[#16232e]">{user.displayName}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#7c8c99]">Email</div>
+                  <div className="mt-0.5 font-medium text-[#16232e] break-all">{user.email}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#7c8c99]">Role</div>
+                  <div className="mt-0.5 font-medium text-[#16232e]">{ROLE_META[user.role].label}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#7c8c99]">Department</div>
+                  <div className="mt-0.5 font-medium text-[#16232e]">{deptLabel}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#7c8c99]">Position</div>
+                  <div className="mt-0.5 font-medium text-[#16232e]">{user.designation || ROLE_META[user.role].label}</div>
+                </div>
+              </div>
+            )}
+
             <p className="mt-5 text-[11px] text-[#7c8c99]">
-              To change your department or position, ask the Sr. Project Manager. Role changes are made by an Admin.
+              {user.role === 'admin'
+                ? 'Only Admin can change account name, email, and password.'
+                : 'Name, email & password changes are restricted to Admin only. To change your department or position, ask the Sr. Project Manager.'}
             </p>
           </div>
 

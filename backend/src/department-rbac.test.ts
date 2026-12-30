@@ -1997,3 +1997,69 @@ test('Dynamic Dept 30: Dynamic Custom Roles (additive only — system roles & ex
   const stillThere = await req('/api/admin/employees', { token: adminToken });
   assert.ok(stillThere.data.employees.some((e: any) => e.email === 'finance.member@adsventureslab.local'));
 });
+
+test('Dynamic Dept 31: Strictly ONLY Admin can update their own name, email & password', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Non-Admin blocked (403)
+  assert.equal(
+    (await req('/api/admin/me/profile', {
+      method: 'PUT',
+      token: srPmToken,
+      body: { displayName: 'Hacked', email: 'hack@adsventureslab.local' },
+    })).status,
+    403
+  );
+
+  // Wrong current password rejected (400)
+  assert.equal(
+    (await req('/api/admin/me/profile', {
+      method: 'PUT',
+      token: adminToken,
+      body: { currentPassword: 'WrongPassword', newPassword: 'NewAdmin@456' },
+    })).status,
+    400
+  );
+
+  // Valid update succeeds (200)
+  const updated = await req('/api/admin/me/profile', {
+    method: 'PUT',
+    token: adminToken,
+    body: {
+      displayName: 'Super Admin Updated',
+      email: 'superadmin@adsventureslab.local',
+      currentPassword: 'Admin@123',
+      newPassword: 'NewAdmin@456',
+    },
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.user.displayName, 'Super Admin Updated');
+  assert.equal(updated.data.user.email, 'superadmin@adsventureslab.local');
+
+  // Login works with new email & password
+  const reLogin = await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'superadmin@adsventureslab.local', password: 'NewAdmin@456' },
+  });
+  assert.equal(reLogin.status, 200);
+
+  // Restore original seed Admin credentials cleanly
+  const restore = await req('/api/admin/me/profile', {
+    method: 'PUT',
+    token: reLogin.data.token as string,
+    body: {
+      displayName: 'Admin / Super Admin',
+      email: 'admin@adsventureslab.local',
+      currentPassword: 'NewAdmin@456',
+      newPassword: 'Admin@123',
+    },
+  });
+  assert.equal(restore.status, 200);
+});
