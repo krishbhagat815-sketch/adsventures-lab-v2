@@ -19,6 +19,7 @@ const STEPS = [
 ];
 
 function fmtSlug(slug: string): string {
+  if (slug === 'social_media_marketing') return 'Digital Marketing';
   return slug.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 

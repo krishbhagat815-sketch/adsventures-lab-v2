@@ -108,7 +108,7 @@ export function defaultMenuItemsForDepartment(slug: string): DepartmentMenuItem[
     case 'social_media_marketing':
       return [
         { key: 'dashboard', label: 'Dashboard', section: 'overview' },
-        { key: 'smm_tasks', label: 'Social Media Tasks', section: 'tasks' },
+        { key: 'smm_tasks', label: 'Digital Marketing Tasks', section: 'tasks' },
         { key: 'content_projects', label: 'Content Plans & Cycles', section: 'projects' },
         { key: 'uploads', label: 'Publishing Queue', section: 'uploads' },
         { key: 'revisions', label: 'Content Review', section: 'revisions' },
@@ -178,7 +178,7 @@ export function defaultMenuItemsForDepartment(slug: string): DepartmentMenuItem[
 export function seedDepartments(): DepartmentRecord[] {
   const ts = new Date().toISOString();
   const defs: { slug: string; code: string; name: string; description: string; isSystem?: boolean }[] = [
-    { slug: 'social_media_marketing', code: 'SMM', name: 'Social Media Marketing', description: 'Content calendars, reels, captions, scheduling & community growth', isSystem: true },
+    { slug: 'social_media_marketing', code: 'DM', name: 'Digital Marketing', description: 'Digital campaigns, content calendars, reels, captions, scheduling & growth', isSystem: true },
     { slug: 'graphic_design', code: 'GD', name: 'Graphic Design', description: 'Posters, carousels, thumbnails & visual brand systems', isSystem: true },
     { slug: 'video_editing', code: 'VE', name: 'Video Editing', description: 'Reels, promo cuts, grading, subtitles & sound design', isSystem: true },
     { slug: 'digital_marketing', code: 'DM', name: 'Digital Marketing', description: 'Performance ads, funnels, analytics & growth strategy', isSystem: true },

@@ -29,6 +29,29 @@ function fmtShortDate(iso: string): string {
   });
 }
 
+function allowedBaseRolesForDept(deptSlug: string, isHrMode: boolean): Role[] {
+  if (isHrMode || deptSlug === 'hr') return ['hr_manager', 'jr_dmm'];
+  switch (deptSlug) {
+    case 'social_media_marketing':
+    case 'digital_marketing':
+    case 'seo':
+    case 'content_writing':
+      return ['sr_dmm', 'jr_dmm'];
+    case 'project_management':
+      return ['sr_pm', 'jr_pm'];
+    case 'graphic_design':
+      return ['sr_gd', 'jr_gd'];
+    case 'video_editing':
+      return ['sr_ve', 'jr_ve'];
+    case 'videography':
+      return ['sr_vg', 'jr_vg'];
+    case 'client_portal':
+      return ['client'];
+    default:
+      return ALL_ROLES.filter((r) => r !== 'admin' && r !== 'hr_manager' && r !== 'client');
+  }
+}
+
 export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }) {
   const isHrMode = mode === 'hr';
   const empApi = isHrMode ? api.hr : api.admin;
@@ -41,8 +64,8 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
   const [showRolesModal, setShowRolesModal] = useState(false);
   const [newRoleLabel, setNewRoleLabel] = useState('');
   const [newRoleShort, setNewRoleShort] = useState('');
-  const [newRoleBase, setNewRoleBase] = useState<Role>(isHrMode ? 'hr_manager' : 'jr_gd');
-  const [newRoleDept, setNewRoleDept] = useState<string>(isHrMode ? 'hr' : 'graphic_design');
+  const [newRoleDept, setNewRoleDept] = useState<string>(isHrMode ? 'hr' : 'social_media_marketing');
+  const [newRoleBase, setNewRoleBase] = useState<Role>(isHrMode ? 'hr_manager' : 'sr_dmm');
   const [roleBusy, setRoleBusy] = useState(false);
   const [customRoleId, setCustomRoleId] = useState<string>('');
   const [customRoleLabel, setCustomRoleLabel] = useState<string>('');
@@ -384,7 +407,10 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
             onClick={() => {
               setErr('');
               setMsg('');
-              setNewRoleDept(isHrMode ? 'hr' : departments[0]?.slug || 'graphic_design');
+              const startDept = isHrMode ? 'hr' : departments[0]?.slug || 'social_media_marketing';
+              setNewRoleDept(startDept);
+              const matching = allowedBaseRolesForDept(startDept, isHrMode);
+              setNewRoleBase(matching[0] || (isHrMode ? 'hr_manager' : 'jr_dmm'));
               setShowRolesModal(true);
             }}
             className="inline-flex items-center gap-1.5 rounded-full border border-[#dce3e9] bg-white px-3.5 py-2 text-xs font-bold text-[#16232e] transition hover:bg-[#f4f7f9]"
@@ -595,7 +621,10 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                   <button
                     type="button"
                     onClick={() => {
-                      setNewRoleDept(isHrMode ? 'hr' : departmentSlug);
+                      const startDept = isHrMode ? 'hr' : departmentSlug;
+                      setNewRoleDept(startDept);
+                      const matching = allowedBaseRolesForDept(startDept, isHrMode);
+                      setNewRoleBase(matching[0] || (isHrMode ? 'hr_manager' : 'jr_dmm'));
                       setShowRolesModal(true);
                     }}
                     className="text-[10.5px] font-bold text-[#4e6c87] hover:underline"
@@ -892,7 +921,14 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                   <select
                     disabled={isHrMode}
                     value={isHrMode ? 'hr' : newRoleDept}
-                    onChange={(e) => setNewRoleDept(e.target.value)}
+                    onChange={(e) => {
+                      const nextDept = e.target.value;
+                      setNewRoleDept(nextDept);
+                      const matching = allowedBaseRolesForDept(nextDept, isHrMode);
+                      if (matching.length > 0 && !matching.includes(newRoleBase)) {
+                        setNewRoleBase(matching[0]);
+                      }
+                    }}
                     className="field-input text-xs disabled:opacity-70"
                   >
                     {departments.map((d) => (
@@ -903,12 +939,18 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Permission Level (Base Role)</label>
                   <select
-                    value={newRoleBase}
+                    value={
+                      allowedBaseRolesForDept(isHrMode ? 'hr' : newRoleDept, isHrMode).includes(newRoleBase)
+                        ? newRoleBase
+                        : allowedBaseRolesForDept(isHrMode ? 'hr' : newRoleDept, isHrMode)[0] || 'jr_dmm'
+                    }
                     onChange={(e) => setNewRoleBase(e.target.value as Role)}
                     className="field-input text-xs"
                   >
-                    {ALL_ROLES.filter((r) => r !== 'admin' && (!isHrMode || r === 'hr_manager' || r === 'jr_dmm')).map((r) => (
-                      <option key={r} value={r}>{ROLE_META[r].label}</option>
+                    {allowedBaseRolesForDept(isHrMode ? 'hr' : newRoleDept, isHrMode).map((r) => (
+                      <option key={r} value={r}>
+                        {isHrMode && r === 'jr_dmm' ? 'Jr. HR Level (HR Only)' : ROLE_META[r].label}
+                      </option>
                     ))}
                   </select>
                 </div>

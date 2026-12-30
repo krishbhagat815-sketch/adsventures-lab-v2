@@ -814,7 +814,9 @@ export function TasksPage({
       {/* Assign Task / Extra Task Modal with Date-wise & Department-wise Task Preview */}
       {createOpen && (() => {
         const fmtSlug = (slug: string) =>
-          slug.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+          slug === 'social_media_marketing'
+            ? 'Digital Marketing'
+            : slug.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
         const taskDeptSlugOf = (t: TaskItem) => {
           if (t.assigneeDepartmentSlug) return t.assigneeDepartmentSlug;
           const u = userMap.get(t.assigneeUid);
@@ -1278,7 +1280,7 @@ export function TasksPage({
               <div className="mt-4 grid gap-3 rounded-xl border border-[#e8edf1] bg-[#fafbfc] p-4 text-xs sm:grid-cols-2">
                 <div><span className="text-[#738391]">Assigned By:</span> <strong className="text-[#16232e]">{assignerName}</strong> ({ROLE_META[selectedTask.assignedByRole].short})</div>
                 <div><span className="text-[#738391]">Assigned To:</span> <strong className="text-[#16232e]">{assigneeName}</strong> ({ROLE_META[selectedTask.assigneeRole].short})</div>
-                <div><span className="text-[#738391]">Department:</span> <strong className="capitalize text-[#16232e]">{(selectedTask.assigneeDepartmentSlug || selectedTask.department).replace(/_/g, ' ')}</strong></div>
+                <div><span className="text-[#738391]">Department:</span> <strong className="capitalize text-[#16232e]">{(selectedTask.assigneeDepartmentSlug || selectedTask.department) === 'social_media_marketing' ? 'Digital Marketing' : (selectedTask.assigneeDepartmentSlug || selectedTask.department).replace(/_/g, ' ')}</strong></div>
                 <div><span className="text-[#738391]">Deadline:</span> <strong className="text-[#16232e]">{selectedTask.dueDate}</strong></div>
                 <div><span className="text-[#738391]">Assigned On:</span> <strong className="text-[#16232e]">{new Date(selectedTask.createdAt).toLocaleString()}</strong></div>
                 <div>

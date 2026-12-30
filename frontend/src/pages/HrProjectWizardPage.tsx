@@ -508,7 +508,7 @@ export function HrProjectWizardPage({
                 <select value={scope} onChange={(e) => setScope(e.target.value)} className="field-input">
                   <option value="All Employees">All Employees</option>
                   <option value="Human Resource">Human Resource Only</option>
-                  <option value="Social Media Marketing">Social Media / Digital Marketing</option>
+                  <option value="Digital Marketing">Digital Marketing</option>
                   <option value="Graphic Design">Graphic Design</option>
                   <option value="Video Editing">Video Editing</option>
                   <option value="Videography">Videography</option>

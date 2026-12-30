@@ -76,12 +76,12 @@ function seedUsers(): UserProfile[] {
     mk('u_admin', 'admin@adsventureslab.local', 'Admin / Super Admin', 'admin'),
     mk('u_sr_dmm', 'sr.dmm@adsventureslab.local', 'Sr. DMM Lead', 'sr_dmm', 'u_admin', false, {
       departmentSlug: 'social_media_marketing',
-      designation: 'Social Media Manager',
+      designation: 'Digital Marketing Manager',
       allowedDepartments: ['social_media_marketing', 'digital_marketing'],
     }),
     mk('u_jr_dmm', 'jr.dmm@adsventureslab.local', 'Jr. DMM Specialist', 'jr_dmm', 'u_sr_dmm', false, {
       departmentSlug: 'social_media_marketing',
-      designation: 'Jr. Social Media Executive',
+      designation: 'Jr. Digital Marketing Executive',
     }),
     mk('u_sr_pm', 'sr.pm@adsventureslab.local', 'Sr. Project Manager', 'sr_pm', 'u_admin', false, {
       departmentSlug: 'project_management',
@@ -492,6 +492,20 @@ async function seedCollectionIfEmpty<T extends object>(
   if (count > 0) return;
   const docs = items.map((item) => ({ ...item, _id: keyFn(item) as unknown }));
   await col.insertMany(docs as any[]);
+}
+
+function normalizeDeptDisplay(d: DepartmentRecord): DepartmentRecord {
+  if (d.slug === 'social_media_marketing' && /social media/i.test(d.name)) {
+    return {
+      ...d,
+      name: 'Digital Marketing',
+      code: d.code === 'SMM' ? 'DM' : d.code,
+      menuItems: d.menuItems.map((m) =>
+        m.key === 'smm_tasks' ? { ...m, label: 'Digital Marketing Tasks' } : m
+      ),
+    };
+  }
+  return d;
 }
 
 export const store = {
@@ -950,27 +964,29 @@ export const store = {
   async listDepartments(): Promise<DepartmentRecord[]> {
     if (useFirestore && db) {
       const snap = await db.collection('departments').get();
-      if (!snap.empty) return snap.docs.map((d) => d.data() as DepartmentRecord);
+      if (!snap.empty) return snap.docs.map((d) => normalizeDeptDisplay(d.data() as DepartmentRecord));
     }
     const mdb = getMongoDb();
     if (isMongoReady() && mdb) {
       const docs = await mdb.collection('departments').find({}).toArray();
-      return stripIds<DepartmentRecord>(docs as any);
+      return stripIds<DepartmentRecord>(docs as any).map(normalizeDeptDisplay);
     }
-    return mem.departments;
+    return mem.departments.map(normalizeDeptDisplay);
   },
 
   async getDepartment(slug: string): Promise<DepartmentRecord | null> {
     if (useFirestore && db) {
       const doc = await db.collection('departments').doc(slug).get();
-      if (doc.exists) return doc.data() as DepartmentRecord;
+      if (doc.exists) return normalizeDeptDisplay(doc.data() as DepartmentRecord);
     }
     const mdb = getMongoDb();
     if (isMongoReady() && mdb) {
       const doc = await mdb.collection('departments').findOne({ _id: slug as any });
-      return stripId<DepartmentRecord>(doc as any);
+      const found = stripId<DepartmentRecord>(doc as any);
+      return found ? normalizeDeptDisplay(found) : null;
     }
-    return mem.departments.find((d) => d.slug === slug) || null;
+    const found = mem.departments.find((d) => d.slug === slug) || null;
+    return found ? normalizeDeptDisplay(found) : null;
   },
 
   async saveDepartment(dept: DepartmentRecord): Promise<DepartmentRecord> {
