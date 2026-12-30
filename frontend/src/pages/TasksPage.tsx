@@ -537,7 +537,7 @@ export function TasksPage({
 
         <select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">
           <option value="all">All departments</option>
-          <option value="digital_marketing">Social Media / DM</option>
+          <option value="digital_marketing">Digital Marketing</option>
           <option value="project_management">Project Management</option>
           <option value="creative_production">Creative Production</option>
           {(user?.role === 'admin' || user?.role === 'hr_manager') && <option value="hr">Human Resource</option>}
@@ -643,8 +643,8 @@ export function TasksPage({
                           {task.workflowId ? contentType : 'Extra Task'}{task.description ? ` · ${task.description}` : ''}
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-[#2f4252]">{clientName}</td>
-                      <td className="px-3 py-3 text-[#2f4252]">{deptLabel === 'Digital Marketing' ? 'Social Media' : deptLabel}</td>
+                      <td className="px-3 py-3 font-medium text-[#2f4252]">{clientName}</td>
+                      <td className="px-3 py-3 font-medium text-[#2f4252]">{deptLabel}</td>
                       <td className="px-3 py-3">
                         <div className="font-medium text-[#16232e]">{assignedByLabel}</div>
                         <div className="text-[10.5px] text-[#7c8c99]">{ROLE_META[task.assignedByRole].short}</div>
