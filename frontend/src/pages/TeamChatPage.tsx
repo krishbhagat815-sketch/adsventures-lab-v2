@@ -15,6 +15,9 @@ export function TeamChatPage() {
   const [chatEnabled, setChatEnabled] = useState(false);
   const [canManageChat, setCanManageChat] = useState(false);
   const [enabledMemberUids, setEnabledMemberUids] = useState<string[]>([]);
+  const [enabledMembers, setEnabledMembers] = useState<
+    { uid: string; displayName: string; role: string; designation?: string; avatarUrl?: string | null }[]
+  >([]);
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,6 +61,7 @@ export function TeamChatPage() {
       setChatEnabled(res.chatEnabled);
       setCanManageChat(res.canManageChat);
       setEnabledMemberUids(res.enabledMemberUids);
+      setEnabledMembers(res.enabledMembers || []);
       setGroups(res.groups);
       setMessages(res.messages);
       setError('');
@@ -109,14 +113,25 @@ export function TeamChatPage() {
 
   const enabledSet = useMemo(() => new Set(enabledMemberUids), [enabledMemberUids]);
 
-  // Only show colleagues who have been explicitly added to Team Chat by HR!
-  const colleagues = useMemo(
-    () =>
-      users
-        .filter((u) => u.uid !== user?.uid && u.role !== 'client' && enabledSet.has(u.uid))
-        .filter((u) => !search.trim() || u.displayName.toLowerCase().includes(search.toLowerCase())),
-    [users, user?.uid, enabledSet, search]
-  );
+  // Show all HR-approved colleagues PLUS Admin (so everyone can chat with Admin directly!)
+  const colleagues = useMemo(() => {
+    const source =
+      enabledMembers.length > 0
+        ? enabledMembers
+        : users
+            .filter((u) => enabledSet.has(u.uid))
+            .map((u) => ({
+              uid: u.uid,
+              displayName: u.displayName,
+              role: u.role,
+              designation: u.designation,
+              avatarUrl: u.avatarUrl || null,
+            }));
+    return source
+      .filter((u) => u.uid !== user?.uid && u.role !== 'client')
+      .filter((u) => !search.trim() || u.displayName.toLowerCase().includes(search.toLowerCase()))
+      .sort((a, b) => (a.role === 'admin' ? -1 : b.role === 'admin' ? 1 : a.displayName.localeCompare(b.displayName)));
+  }, [enabledMembers, users, user?.uid, enabledSet, search]);
 
   const manageableEmployees = useMemo(
     () => users.filter((u) => u.role !== 'client' && u.role !== 'hr_manager' && u.role !== 'admin'),
@@ -357,7 +372,7 @@ export function TeamChatPage() {
                   <button
                     key={c.uid}
                     type="button"
-                    onClick={() => selectThread({ id: tId, title: c.displayName, subtitle: ROLE_META[c.role].label })}
+                    onClick={() => selectThread({ id: tId, title: c.displayName, subtitle: c.designation || ROLE_META[c.role as keyof typeof ROLE_META]?.label || c.role })}
                     className={`flex w-full items-center gap-3 px-3.5 py-3 text-left transition ${
                       selected ? 'bg-[#eef3f7]' : 'hover:bg-[#f7f9fb]'
                     }`}
@@ -530,7 +545,7 @@ export function TeamChatPage() {
                         )
                       }
                     />
-                    <span>{c.displayName} ({ROLE_META[c.role].short})</span>
+                    <span>{c.displayName} ({ROLE_META[c.role as keyof typeof ROLE_META]?.short || c.role})</span>
                   </label>
                 ))
               )}

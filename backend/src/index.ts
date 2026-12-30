@@ -3884,15 +3884,24 @@ app.get('/api/chat', async (req, res) => {
   const allUsers = await store.listUsers();
   const canManage = canManageChatMembers(actor);
   const enabled = isChatEnabled(actor);
-  const enabledMemberUids = allUsers
-    .filter((u) => isChatEnabled(u) && (actor.role === 'admin' || u.role !== 'admin'))
-    .map((u) => u.uid);
+  // Admin stays strictly hidden across the rest of the app, but IS visible inside Team Chat
+  // so HR & HR-enabled employees can message Admin directly.
+  const chatEnabledUsers = allUsers.filter((u) => u.active && isChatEnabled(u));
+  const enabledMemberUids = chatEnabledUsers.map((u) => u.uid);
+  const enabledMembers = chatEnabledUsers.map((u) => ({
+    uid: u.uid,
+    displayName: u.displayName,
+    role: u.role,
+    designation: u.designation,
+    avatarUrl: u.avatarUrl || null,
+  }));
 
   if (!enabled) {
     res.json({
       chatEnabled: false,
       canManageChat: canManage,
       enabledMemberUids: [],
+      enabledMembers: [],
       groups: [],
       messages: [],
     });
@@ -3919,6 +3928,7 @@ app.get('/api/chat', async (req, res) => {
     chatEnabled: true,
     canManageChat: canManage,
     enabledMemberUids,
+    enabledMembers,
     groups,
     messages,
   });

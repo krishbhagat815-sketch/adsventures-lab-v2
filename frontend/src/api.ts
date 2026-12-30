@@ -614,6 +614,13 @@ export const api = {
       chatEnabled: boolean;
       canManageChat: boolean;
       enabledMemberUids: string[];
+      enabledMembers?: {
+        uid: string;
+        displayName: string;
+        role: Role;
+        designation?: string;
+        avatarUrl?: string | null;
+      }[];
       groups: ChatGroup[];
       messages: ChatMessage[];
     }>(threadId ? `/api/chat?threadId=${encodeURIComponent(threadId)}` : '/api/chat'),

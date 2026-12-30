@@ -157,7 +157,7 @@ export function Layout({
     );
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-[#253644] text-[#d6e0e8]">
+    <div style={{ background: 'var(--avl-sidebar-bg, #253644)' }} className="flex h-full flex-col text-[#d6e0e8] transition-all">
       {/* Brand Header matching screenshot */}
       <div className="relative flex items-center justify-between px-4 pb-3 pt-4">
         <div className={collapsed ? 'mx-auto text-center' : ''}>

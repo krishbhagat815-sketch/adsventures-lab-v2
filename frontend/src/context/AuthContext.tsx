@@ -3,7 +3,7 @@ import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { api, getPortalToken, setPortalToken, type DemoAccount } from '../api';
 import { auth, isFirebaseConfigured } from '../firebase';
 import { setSavedCustomRingtone, setSavedRingtoneId } from '../utils/ringtones';
-import { applyColorScheme } from '../utils/theme';
+import { applyColorScheme, applySavedSidebarTheme } from '../utils/theme';
 import type { PortalType, UserProfile } from '../types';
 
 interface AuthContextValue {
@@ -66,6 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setPortalUser(nextUser);
 
     const activePrefsUser = nextAdmin || nextUser;
+    applySavedSidebarTheme(activePrefsUser?.uid || null);
     if (activePrefsUser) {
       if (activePrefsUser.themePreference === 'dark' || activePrefsUser.themePreference === 'light') {
         applyColorScheme(activePrefsUser.themePreference);
