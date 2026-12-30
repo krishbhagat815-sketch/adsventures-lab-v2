@@ -184,7 +184,7 @@ export function TasksPage({
       return u.department;
     };
     const myDept = deptOf(user);
-    return users.filter((u) => {
+    const filtered = users.filter((u) => {
       if (u.role === 'client') return false;
       if (user.role === 'admin') return true;
       // Non-Admin employees cannot assign tasks to Admin or themselves (HR keeps own HR checklist tracking)
@@ -204,6 +204,11 @@ export function TasksPage({
       }
       return deptOf(u) === myDept;
     });
+    // Sort HR Juniors BEFORE self so HR Manager immediately picks juniors first!
+    if (user.role === 'hr_manager') {
+      return [...filtered].sort((a, b) => (a.uid === user.uid ? 1 : b.uid === user.uid ? -1 : 0));
+    }
+    return filtered;
   }, [users, user]);
   const deptSlugOf = useCallback((u: { role: string; departmentSlug?: string; department: string }) => {
     if (u.departmentSlug) return u.departmentSlug;

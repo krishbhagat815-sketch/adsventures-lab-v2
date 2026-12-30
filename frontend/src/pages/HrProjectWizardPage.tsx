@@ -192,23 +192,33 @@ export function HrProjectWizardPage({
   const [success, setSuccess] = useState('');
   const [createdCount, setCreatedCount] = useState(0);
 
-  // Strictly HR employees (respects HR firewall!)
+  // Strictly HR employees (HR Juniors FIRST, then HR Manager self fallback!)
+  const hrJuniors = useMemo(
+    () =>
+      users.filter(
+        (u) =>
+          u.active &&
+          u.role !== 'admin' &&
+          u.role !== 'client' &&
+          u.uid !== user?.uid &&
+          (u.role === 'hr_manager' || u.department === 'hr' || u.departmentSlug === 'hr')
+      ),
+    [users, user?.uid]
+  );
+
   const hrAssignees = useMemo(() => {
-    const list = users.filter(
-      (u) => u.active && (u.role === 'hr_manager' || u.department === 'hr' || u.departmentSlug === 'hr')
-    );
-    if (user && !list.some((u) => u.uid === user.uid) && (user.role === 'hr_manager' || user.role === 'admin')) {
-      return [user, ...list];
+    if (user && (user.role === 'hr_manager' || user.role === 'admin')) {
+      return [...hrJuniors, user];
     }
-    return list;
-  }, [users, user]);
+    return hrJuniors;
+  }, [hrJuniors, user]);
 
   useEffect(() => {
-    if (!assigneeUid && hrAssignees.length > 0) {
-      const preferred = hrAssignees.find((u) => u.uid === user?.uid) || hrAssignees[0];
-      setAssigneeUid(preferred.uid);
+    if (hrAssignees.length > 0 && !hrAssignees.some((u) => u.uid === assigneeUid)) {
+      // Auto-select the first HR Junior whenever available!
+      setAssigneeUid(hrJuniors.length > 0 ? hrJuniors[0].uid : hrAssignees[0].uid);
     }
-  }, [hrAssignees, assigneeUid, user?.uid]);
+  }, [hrAssignees, hrJuniors, assigneeUid]);
 
   useEffect(() => {
     api
@@ -562,15 +572,24 @@ export function HrProjectWizardPage({
 
             <div>
               <label className="mb-1.5 block text-[12px] font-semibold text-[#3f5263]">
-                Assign To (HR Department Only) <span className="text-rose-500">*</span>
+                Assign To (HR Juniors &amp; HR Team Only) <span className="text-rose-500">*</span>
               </label>
               <select value={assigneeUid} onChange={(e) => setAssigneeUid(e.target.value)} className="field-input max-w-md">
-                {hrAssignees.map((u) => (
-                  <option key={u.uid} value={u.uid}>
-                    {u.displayName} ({ROLE_META[u.role].short})
-                  </option>
-                ))}
+                {hrAssignees.map((u) => {
+                  const isSelf = u.uid === user?.uid;
+                  return (
+                    <option key={u.uid} value={u.uid}>
+                      {u.displayName} — {u.designation || ROLE_META[u.role].short}
+                      {isSelf ? ' (Self)' : ' (HR Junior / Team)'}
+                    </option>
+                  );
+                })}
               </select>
+              {hrJuniors.length === 0 && (
+                <p className="mt-2 max-w-xl rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-[11.5px] font-medium text-amber-900">
+                  No HR Junior added yet. Go to <strong>Employees → + Add Employee → Department: Human Resource</strong> (e.g., Designation: <em>Jr. HR Executive</em>) — after adding, they will appear right here to assign tasks!
+                </p>
+              )}
             </div>
 
             <div className="space-y-2 rounded-xl border border-[#e3e9ee] bg-white p-4">

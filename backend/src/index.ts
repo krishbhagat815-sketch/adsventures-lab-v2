@@ -81,6 +81,10 @@ app.use(
     credentials: true,
   })
 );
+function isHrTeamMember(u: UserProfile): boolean {
+  return u.role === 'hr_manager' || u.department === 'hr' || u.departmentSlug === 'hr';
+}
+
 app.use(express.json({ limit: '4mb' }));
 
 // Public health check
@@ -758,7 +762,10 @@ adminRouter.post('/employees', async (req, res) => {
     ifscCode: parsed.data.ifscCode?.trim().toUpperCase() || undefined,
     isProbation: Boolean(parsed.data.isProbation),
     salaryStructure: parsed.data.salaryStructure,
-    allowedDepartments: role !== 'admin' && role !== 'hr_manager' ? allowed.filter((s) => s !== 'hr') : allowed,
+    allowedDepartments:
+      role !== 'admin' && role !== 'hr_manager' && parsed.data.departmentSlug !== 'hr'
+        ? allowed.filter((s) => s !== 'hr')
+        : allowed,
     previousDepartmentHistory: [],
     active: parsed.data.active,
     chatEnabled: role === 'hr_manager' || role === 'admin',
@@ -853,7 +860,7 @@ adminRouter.put('/employees/:uid', async (req, res) => {
     : deptChanged
       ? [nextSlug]
       : resolveAuthorizedDepartments(target);
-  if (nextRole !== 'admin' && nextRole !== 'hr_manager') {
+  if (nextRole !== 'admin' && nextRole !== 'hr_manager' && nextSlug !== 'hr') {
     nextAllowed = nextAllowed.filter((s) => s !== 'hr');
   }
 
@@ -1490,6 +1497,14 @@ app.get('/api/tasks', async (req, res) => {
     res.json({ tasks: all.filter((t) => t.department === 'hr') });
     return;
   }
+  if (isHrTeamMember(actor)) {
+    res.json({
+      tasks: all.filter(
+        (t) => t.department === 'hr' && (t.assigneeUid === actor.uid || t.assignedByUid === actor.uid)
+      ),
+    });
+    return;
+  }
   // All non-HR roles strictly excluded from HR tasks
   res.json({ tasks: all.filter((t) => t.department !== 'hr') });
 });
@@ -1516,7 +1531,11 @@ app.get('/api/tasks/sync', async (req, res) => {
       ? allRaw
       : actor.role === 'hr_manager'
         ? allRaw.filter((t) => t.department === 'hr')
-        : allRaw.filter((t) => t.department !== 'hr');
+        : isHrTeamMember(actor)
+          ? allRaw.filter(
+              (t) => t.department === 'hr' && (t.assigneeUid === actor.uid || t.assignedByUid === actor.uid)
+            )
+          : allRaw.filter((t) => t.department !== 'hr');
 
   const sortRecent = (list: TaskItem[]) =>
     list.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -1815,7 +1834,7 @@ app.post('/api/tasks/:id/accept', async (req, res) => {
     res.status(404).json({ error: 'Task not found.' });
     return;
   }
-  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
     res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
     return;
   }
@@ -1885,7 +1904,7 @@ app.post('/api/tasks/:id/reassign', async (req, res) => {
     res.status(404).json({ error: 'Task not found.' });
     return;
   }
-  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
     res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
     return;
   }
@@ -1941,12 +1960,12 @@ app.post('/api/tasks/:id/reassign', async (req, res) => {
 
   // Hard HR Firewall
   if (target.department === 'hr' || target.role === 'hr_manager' || target.departmentSlug === 'hr') {
-    if (actor.role !== 'hr_manager' && actor.role !== 'admin') {
+    if (!isHrTeamMember(actor) && actor.role !== 'admin') {
       res.status(403).json({ error: 'BLOCKED (HR Firewall): Cannot forward tasks to HR employees.' });
       return;
     }
-  } else if (actor.role === 'hr_manager') {
-    res.status(403).json({ error: 'HR Manager can only forward tasks within HR Department.' });
+  } else if (actor.role === 'hr_manager' || isHrTeamMember(actor)) {
+    res.status(403).json({ error: 'HR team can only forward tasks within HR Department.' });
     return;
   }
 
@@ -2044,7 +2063,7 @@ app.post('/api/tasks/:id/return-for-review', async (req, res) => {
     res.status(404).json({ error: 'Task not found.' });
     return;
   }
-  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
     res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
     return;
   }
@@ -2153,7 +2172,7 @@ app.post('/api/tasks/:id/complete', async (req, res) => {
     res.status(404).json({ error: 'Task not found.' });
     return;
   }
-  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
     res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
     return;
   }
@@ -2253,7 +2272,7 @@ app.post('/api/tasks/:id/review', async (req, res) => {
     res.status(404).json({ error: 'Task not found.' });
     return;
   }
-  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
     res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
     return;
   }
@@ -2364,7 +2383,7 @@ app.post('/api/tasks/:id/read', async (req, res) => {
     res.status(404).json({ error: 'Task not found.' });
     return;
   }
-  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
     res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
     return;
   }
@@ -2387,7 +2406,7 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
     res.status(404).json({ error: 'Task not found.' });
     return;
   }
-  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
     res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
     return;
   }
@@ -2425,7 +2444,7 @@ app.patch('/api/tasks/:id/reschedule', async (req, res) => {
     res.status(404).json({ error: 'Task not found.' });
     return;
   }
-  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
     res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
     return;
   }
@@ -2510,7 +2529,7 @@ app.delete('/api/tasks/:id', async (req, res) => {
     res.status(404).json({ error: 'Task not found.' });
     return;
   }
-  if (task.department === 'hr' && actor.role !== 'hr_manager' && actor.role !== 'admin') {
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
     res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
     return;
   }
@@ -4583,7 +4602,10 @@ app.post('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
     ifscCode: parsed.data.ifscCode?.trim().toUpperCase() || undefined,
     isProbation: Boolean(parsed.data.isProbation),
     salaryStructure: parsed.data.salaryStructure,
-    allowedDepartments: role !== 'admin' && role !== 'hr_manager' ? allowed.filter((s) => s !== 'hr') : allowed,
+    allowedDepartments:
+      role !== 'admin' && role !== 'hr_manager' && parsed.data.departmentSlug !== 'hr'
+        ? allowed.filter((s) => s !== 'hr')
+        : allowed,
     previousDepartmentHistory: [],
     active: parsed.data.active,
     chatEnabled: role === 'hr_manager' || role === 'admin',
@@ -4669,7 +4691,7 @@ app.put('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
     : deptChanged
       ? [nextSlug]
       : resolveAuthorizedDepartments(target);
-  if (nextRole !== 'admin' && nextRole !== 'hr_manager') {
+  if (nextRole !== 'admin' && nextRole !== 'hr_manager' && nextSlug !== 'hr') {
     nextAllowed = nextAllowed.filter((s) => s !== 'hr');
   }
   const updated = await store.updateUser(target.uid, {

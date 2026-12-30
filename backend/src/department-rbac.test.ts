@@ -1863,3 +1863,75 @@ test('Dynamic Dept 28: Employees cannot assign/forward to self, Admin, or HR + R
   assert.equal(jrRead.data.task.readByUid, 'u_jr_dmm');
   assert.ok(jrRead.data.task.readAt);
 });
+
+test('Dynamic Dept 29: HR Manager assigns HR tasks to HR Juniors while non-HR firewall stays blocked', async () => {
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // HR Manager adds an HR Junior inside Human Resource department
+  const createdJr = await req('/api/hr/employees', {
+    method: 'POST',
+    token: hrToken,
+    body: {
+      displayName: 'Jr. HR Executive',
+      email: 'jr.hr.exec@adsventureslab.local',
+      password: 'User@123',
+      departmentSlug: 'hr',
+      designation: 'Jr. HR Executive',
+      role: 'jr_dmm',
+      active: true,
+    },
+  });
+  assert.equal(createdJr.status, 201);
+  const jrHrUid = createdJr.data.employee.uid as string;
+  assert.equal(createdJr.data.employee.department, 'hr');
+  assert.ok(createdJr.data.employee.allowedDepartments.includes('hr'));
+
+  // HR Manager assigns an HR task to the HR Junior
+  const hrTask = await req('/api/tasks', {
+    method: 'POST',
+    token: hrToken,
+    body: {
+      title: 'Collect Onboarding Documents',
+      description: 'Verify PAN, Aadhaar, and bank details',
+      assigneeUid: jrHrUid,
+      priority: 'high',
+      dueDate: '2027-01-10',
+    },
+  });
+  assert.equal(hrTask.status, 201);
+  const taskId = hrTask.data.task.id as string;
+  assert.equal(hrTask.data.task.department, 'hr');
+
+  // HR Junior logs in -> sees ONLY their HR task, marks read, accepts & completes it!
+  const jrHrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.hr.exec@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  const jrList = await req('/api/tasks', { token: jrHrToken });
+  assert.equal(jrList.status, 200);
+  assert.ok(jrList.data.tasks.some((t: any) => t.id === taskId));
+  assert.ok(jrList.data.tasks.every((t: any) => t.department === 'hr'));
+
+  assert.equal((await req(`/api/tasks/${taskId}/read`, { method: 'POST', token: jrHrToken })).status, 200);
+  assert.equal((await req(`/api/tasks/${taskId}/accept`, { method: 'POST', token: jrHrToken })).status, 200);
+  assert.equal((await req(`/api/tasks/${taskId}/complete`, { method: 'POST', token: jrHrToken, body: { comment: 'All docs verified' } })).status, 200);
+
+  // Non-HR (Sr. PM) is STILL 100% blocked from seeing/reading/assigning HR Junior tasks!
+  assert.equal((await req(`/api/tasks/${taskId}/read`, { method: 'POST', token: srPmToken })).status, 403);
+  assert.equal(
+    (await req('/api/tasks', {
+      method: 'POST',
+      token: srPmToken,
+      body: { title: 'Blocked PM->JrHR', assigneeUid: jrHrUid, dueDate: '2027-01-10' },
+    })).status,
+    403
+  );
+});
