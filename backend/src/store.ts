@@ -4,6 +4,7 @@ import {
   ChatGroup,
   ChatMessage,
   ClientRecord,
+  CustomRoleRecord,
   DepartmentRecord,
   HrRequestRecord,
   NotificationRecord,
@@ -461,6 +462,7 @@ class LocalStore {
   departments: DepartmentRecord[] = seedDepartments();
   hrRequests: HrRequestRecord[] = [];
   payrollSlips: PayrollSlipRecord[] = [];
+  customRoles: CustomRoleRecord[] = [];
   passwordResets: PasswordResetRecord[] = [];
   notifications: NotificationRecord[] = [];
 }
@@ -1271,5 +1273,63 @@ export const store = {
     const before = mem.payrollSlips.length;
     mem.payrollSlips = mem.payrollSlips.filter((p) => p.id !== id);
     return mem.payrollSlips.length < before;
+  },
+
+  async listCustomRoles(): Promise<CustomRoleRecord[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('customRoles').orderBy('createdAt', 'desc').get();
+      return snap.docs.map((d) => d.data() as CustomRoleRecord);
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const docs = await mdb.collection('customRoles').find({}).sort({ createdAt: -1 }).toArray();
+      return stripIds<CustomRoleRecord>(docs as any);
+    }
+    return mem.customRoles.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  },
+
+  async getCustomRole(id: string): Promise<CustomRoleRecord | null> {
+    if (useFirestore && db) {
+      const doc = await db.collection('customRoles').doc(id).get();
+      return doc.exists ? (doc.data() as CustomRoleRecord) : null;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const doc = await mdb.collection('customRoles').findOne({ _id: id as any });
+      return stripId<CustomRoleRecord>(doc as any);
+    }
+    return mem.customRoles.find((r) => r.id === id) || null;
+  },
+
+  async saveCustomRole(rec: CustomRoleRecord): Promise<CustomRoleRecord> {
+    if (useFirestore && db) {
+      await db.collection('customRoles').doc(rec.id).set(rec, { merge: true });
+    } else if (isMongoReady() && getMongoDb()) {
+      await getMongoDb()!.collection('customRoles').replaceOne(
+        { _id: rec.id as any },
+        { ...rec, _id: rec.id as any },
+        { upsert: true }
+      );
+    } else {
+      const idx = mem.customRoles.findIndex((r) => r.id === rec.id);
+      if (idx >= 0) mem.customRoles[idx] = rec;
+      else mem.customRoles.unshift(rec);
+    }
+    return rec;
+  },
+
+  async deleteCustomRole(id: string): Promise<boolean> {
+    if (useFirestore && db) {
+      await db.collection('customRoles').doc(id).delete();
+      return true;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const res = await mdb.collection('customRoles').deleteOne({ _id: id as any });
+      return res.deletedCount > 0;
+    }
+    const before = mem.customRoles.length;
+    mem.customRoles = mem.customRoles.filter((r) => r.id !== id);
+    return mem.customRoles.length < before;
   },
 };

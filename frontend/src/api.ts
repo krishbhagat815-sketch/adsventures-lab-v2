@@ -6,6 +6,7 @@ import type {
   ChatGroup,
   ChatMessage,
   ClientRecord,
+  CustomRoleRecord,
   Department,
   DepartmentRecord,
   EmployeeLeaveMonthSummary,
@@ -287,6 +288,8 @@ export const api = {
       isProbation?: boolean;
       salaryStructure?: UserProfile['salaryStructure'];
       role: Role;
+      customRoleId?: string | null;
+      customRoleLabel?: string | null;
       seniorUid?: string | null;
       allowedDepartments?: string[];
       active?: boolean;
@@ -306,6 +309,8 @@ export const api = {
         isProbation?: boolean;
         salaryStructure?: UserProfile['salaryStructure'];
         role?: Role;
+        customRoleId?: string | null;
+        customRoleLabel?: string | null;
         seniorUid?: string | null;
         allowedDepartments?: string[];
         active?: boolean;
@@ -485,6 +490,8 @@ export const api = {
       isProbation?: boolean;
       salaryStructure?: UserProfile['salaryStructure'];
       role: Role;
+      customRoleId?: string | null;
+      customRoleLabel?: string | null;
       seniorUid?: string | null;
       allowedDepartments?: string[];
       active?: boolean;
@@ -503,6 +510,8 @@ export const api = {
         isProbation?: boolean;
         salaryStructure?: UserProfile['salaryStructure'];
         role?: Role;
+        customRoleId?: string | null;
+        customRoleLabel?: string | null;
         seniorUid?: string | null;
         allowedDepartments?: string[];
         active?: boolean;
@@ -635,6 +644,25 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify({ status, reviewNote }),
       }),
+  },
+  customRoles: {
+    list: (portal?: PortalType) =>
+      request<{ roles: CustomRoleRecord[] }>('/api/roles/custom', {}, portal),
+    create: (
+      body: { label: string; short?: string; baseRole: Role; departmentSlug: string; isSenior?: boolean },
+      portal?: PortalType
+    ) =>
+      request<{ role: CustomRoleRecord }>(
+        '/api/roles/custom',
+        { method: 'POST', body: JSON.stringify(body) },
+        portal
+      ),
+    remove: (id: string, portal?: PortalType) =>
+      request<{ ok: boolean; deletedId: string }>(
+        `/api/roles/custom/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        portal
+      ),
   },
   payroll: {
     employees: () => request<{ employees: UserProfile[] }>('/api/payroll/employees'),

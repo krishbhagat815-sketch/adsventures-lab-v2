@@ -108,6 +108,19 @@ export interface DepartmentHistoryEntry {
   changedByUid: string;
 }
 
+export interface CustomRoleRecord {
+  id: string;
+  slug: string;
+  label: string;
+  short: string;
+  baseRole: Role;
+  departmentSlug: string;
+  isSenior: boolean;
+  createdByUid?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface NoticePeriodInfo {
   active: boolean;
   days: number;
@@ -184,6 +197,9 @@ export interface UserProfile {
   /** Custom uploaded ringtone metadata & data URL. */
   customRingtoneName?: string | null;
   customRingtoneDataUrl?: string | null;
+  /** Optional Admin/HR-created custom role metadata (preserves underlying security `role`). */
+  customRoleId?: string | null;
+  customRoleLabel?: string | null;
   permissions: ModulePermissionMap;
   createdAt: string;
   updatedAt: string;

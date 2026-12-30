@@ -13,6 +13,7 @@ import {
   ChatGroup,
   ChatMessage,
   ClientRecord,
+  CustomRoleRecord,
   Department,
   DepartmentMenuItem,
   DepartmentRecord,
@@ -722,6 +723,8 @@ adminRouter.post('/employees', async (req, res) => {
     role: z.enum([
       'admin', 'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client',
     ]),
+    customRoleId: z.string().max(80).nullable().optional(),
+    customRoleLabel: z.string().max(80).nullable().optional(),
     seniorUid: z.string().nullable().optional(),
     allowedDepartments: z.array(z.string()).optional(),
     active: z.boolean().default(true),
@@ -762,6 +765,8 @@ adminRouter.post('/employees', async (req, res) => {
     ifscCode: parsed.data.ifscCode?.trim().toUpperCase() || undefined,
     isProbation: Boolean(parsed.data.isProbation),
     salaryStructure: parsed.data.salaryStructure,
+    customRoleId: parsed.data.customRoleId ?? null,
+    customRoleLabel: parsed.data.customRoleLabel?.trim() || null,
     allowedDepartments:
       role !== 'admin' && role !== 'hr_manager' && parsed.data.departmentSlug !== 'hr'
         ? allowed.filter((s) => s !== 'hr')
@@ -824,6 +829,8 @@ adminRouter.put('/employees/:uid', async (req, res) => {
     role: z.enum([
       'admin', 'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client',
     ]).optional(),
+    customRoleId: z.string().max(80).nullable().optional(),
+    customRoleLabel: z.string().max(80).nullable().optional(),
     seniorUid: z.string().nullable().optional(),
     allowedDepartments: z.array(z.string()).optional(),
     active: z.boolean().optional(),
@@ -878,6 +885,9 @@ adminRouter.put('/employees/:uid', async (req, res) => {
     ifscCode: parsed.data.ifscCode !== undefined ? parsed.data.ifscCode.trim().toUpperCase() : target.ifscCode,
     isProbation: parsed.data.isProbation !== undefined ? parsed.data.isProbation : target.isProbation,
     salaryStructure: parsed.data.salaryStructure !== undefined ? parsed.data.salaryStructure : target.salaryStructure,
+    customRoleId: parsed.data.customRoleId !== undefined ? parsed.data.customRoleId : target.customRoleId,
+    customRoleLabel:
+      parsed.data.customRoleLabel !== undefined ? (parsed.data.customRoleLabel?.trim() || null) : target.customRoleLabel,
     allowedDepartments: nextAllowed,
     previousDepartmentHistory: history,
     seniorUid: parsed.data.seniorUid !== undefined ? parsed.data.seniorUid : target.seniorUid,
@@ -4500,6 +4510,109 @@ function requireHrOrAdmin(req: express.Request, res: express.Response, next: exp
   next();
 }
 
+// =========================================================================
+// DYNAMIC CUSTOM ROLES (100% additive — never deletes the 13 system roles!)
+// Admin manages any department; HR Manager manages HR custom roles only.
+// =========================================================================
+app.get('/api/roles/custom', async (req, res) => {
+  const actor = req.user!;
+  const all = await store.listCustomRoles();
+  if (actor.role === 'admin') {
+    res.json({ roles: all });
+    return;
+  }
+  if (actor.role === 'hr_manager' || isHrTeamMember(actor)) {
+    res.json({ roles: all.filter((r) => r.departmentSlug === 'hr') });
+    return;
+  }
+  res.json({ roles: all.filter((r) => r.departmentSlug !== 'hr') });
+});
+
+app.post('/api/roles/custom', requireHrOrAdmin, async (req, res) => {
+  const actor = req.user!;
+  const schema = z.object({
+    label: z.string().min(2).max(60),
+    short: z.string().min(1).max(16).optional(),
+    baseRole: z.enum([
+      'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client',
+    ]),
+    departmentSlug: z.string().min(2).max(80),
+    isSenior: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid custom role data. Label (min 2 chars), baseRole & department are required.' });
+    return;
+  }
+  const cleanLabel = parsed.data.label.trim();
+  const deptSlug = actor.role === 'hr_manager' ? 'hr' : parsed.data.departmentSlug.trim();
+  if (actor.role === 'hr_manager' && parsed.data.departmentSlug !== 'hr') {
+    res.status(403).json({ error: 'HR Manager can only create custom roles inside HR Department.' });
+    return;
+  }
+  const slug = slugifyDepartment(cleanLabel);
+  if (!slug) {
+    res.status(400).json({ error: 'Role name must contain letters or numbers.' });
+    return;
+  }
+  const existing = await store.listCustomRoles();
+  if (existing.some((r) => r.slug === slug && r.departmentSlug === deptSlug)) {
+    res.status(409).json({ error: `A custom role named "${cleanLabel}" already exists in this department.` });
+    return;
+  }
+  const now = new Date().toISOString();
+  const autoShort =
+    parsed.data.short?.trim() ||
+    cleanLabel
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => w[0].toUpperCase())
+      .join('')
+      .slice(0, 6);
+  const record: CustomRoleRecord = {
+    id: `crole_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    slug,
+    label: cleanLabel,
+    short: autoShort,
+    baseRole: parsed.data.baseRole as Role,
+    departmentSlug: deptSlug,
+    isSenior: Boolean(parsed.data.isSenior ?? ROLE_META[parsed.data.baseRole as Role].isSenior),
+    createdByUid: actor.uid,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await store.saveCustomRole(record);
+  await store.addAudit({
+    category: 'permission',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    message: `CUSTOM ROLE CREATED: "${record.label}" (${record.short}) → base ${record.baseRole}, dept ${record.departmentSlug}.`,
+  });
+  res.status(201).json({ role: record });
+});
+
+app.delete('/api/roles/custom/:id', requireHrOrAdmin, async (req, res) => {
+  const actor = req.user!;
+  const id = String(req.params.id);
+  const existing = await store.getCustomRole(id);
+  if (!existing) {
+    res.status(404).json({ error: 'Custom role not found (built-in system roles cannot be deleted).' });
+    return;
+  }
+  if (actor.role === 'hr_manager' && existing.departmentSlug !== 'hr') {
+    res.status(403).json({ error: 'HR Manager can only delete HR custom roles.' });
+    return;
+  }
+  await store.deleteCustomRole(id);
+  await store.addAudit({
+    category: 'permission',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    message: `CUSTOM ROLE REMOVED: "${existing.label}" (existing employees & history preserved).`,
+  });
+  res.json({ ok: true, deletedId: id });
+});
+
 app.get('/api/hr/departments', requireHrOrAdmin, async (_req, res) => {
   const [depts, users, tasks] = await Promise.all([
     store.listDepartments(),
@@ -4571,6 +4684,8 @@ app.post('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
     role: z.enum([
       'admin', 'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client',
     ]),
+    customRoleId: z.string().max(80).nullable().optional(),
+    customRoleLabel: z.string().max(80).nullable().optional(),
     seniorUid: z.string().nullable().optional(),
     allowedDepartments: z.array(z.string()).optional(),
     active: z.boolean().default(true),
@@ -4609,6 +4724,8 @@ app.post('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
     ifscCode: parsed.data.ifscCode?.trim().toUpperCase() || undefined,
     isProbation: Boolean(parsed.data.isProbation),
     salaryStructure: parsed.data.salaryStructure,
+    customRoleId: parsed.data.customRoleId ?? null,
+    customRoleLabel: parsed.data.customRoleLabel?.trim() || null,
     allowedDepartments:
       role !== 'admin' && role !== 'hr_manager' && parsed.data.departmentSlug !== 'hr'
         ? allowed.filter((s) => s !== 'hr')
@@ -4676,6 +4793,8 @@ app.put('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
     role: z.enum([
       'admin', 'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client',
     ]).optional(),
+    customRoleId: z.string().max(80).nullable().optional(),
+    customRoleLabel: z.string().max(80).nullable().optional(),
     seniorUid: z.string().nullable().optional(),
     allowedDepartments: z.array(z.string()).optional(),
     active: z.boolean().optional(),
@@ -4715,6 +4834,9 @@ app.put('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
     ifscCode: parsed.data.ifscCode !== undefined ? parsed.data.ifscCode.trim().toUpperCase() : target.ifscCode,
     isProbation: parsed.data.isProbation !== undefined ? parsed.data.isProbation : target.isProbation,
     salaryStructure: parsed.data.salaryStructure !== undefined ? parsed.data.salaryStructure : target.salaryStructure,
+    customRoleId: parsed.data.customRoleId !== undefined ? parsed.data.customRoleId : target.customRoleId,
+    customRoleLabel:
+      parsed.data.customRoleLabel !== undefined ? (parsed.data.customRoleLabel?.trim() || null) : target.customRoleLabel,
     allowedDepartments: nextAllowed,
     previousDepartmentHistory: history,
     seniorUid: parsed.data.seniorUid !== undefined ? parsed.data.seniorUid : target.seniorUid,

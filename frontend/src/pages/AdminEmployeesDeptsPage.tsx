@@ -1,8 +1,8 @@
-import { AlertCircle, CheckCircle2, Clock, History, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, History, Pencil, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, type DynamicDepartmentSummary } from '../api';
 import { RoleBadge } from '../components/RoleBadge';
-import { ROLE_META, type Role, type UserProfile } from '../types';
+import { ROLE_META, type CustomRoleRecord, type Role, type UserProfile } from '../types';
 
 const ALL_ROLES: Role[] = [
   'sr_dmm', 'jr_dmm', 'sr_pm', 'jr_pm', 'sr_gd', 'jr_gd', 'sr_ve', 'jr_ve', 'sr_vg', 'jr_vg', 'hr_manager', 'client', 'admin',
@@ -32,10 +32,20 @@ function fmtShortDate(iso: string): string {
 export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }) {
   const isHrMode = mode === 'hr';
   const empApi = isHrMode ? api.hr : api.admin;
+  const rolePortal = isHrMode ? 'user' : 'admin';
   const availableRoles = isHrMode ? ALL_ROLES.filter((r) => r !== 'admin') : ALL_ROLES;
 
   const [employees, setEmployees] = useState<UserProfile[]>([]);
   const [departments, setDepartments] = useState<DynamicDepartmentSummary[]>([]);
+  const [customRoles, setCustomRoles] = useState<CustomRoleRecord[]>([]);
+  const [showRolesModal, setShowRolesModal] = useState(false);
+  const [newRoleLabel, setNewRoleLabel] = useState('');
+  const [newRoleShort, setNewRoleShort] = useState('');
+  const [newRoleBase, setNewRoleBase] = useState<Role>(isHrMode ? 'hr_manager' : 'jr_gd');
+  const [newRoleDept, setNewRoleDept] = useState<string>(isHrMode ? 'hr' : 'graphic_design');
+  const [roleBusy, setRoleBusy] = useState(false);
+  const [customRoleId, setCustomRoleId] = useState<string>('');
+  const [customRoleLabel, setCustomRoleLabel] = useState<string>('');
   const [editing, setEditing] = useState<UserProfile | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [noticeModalOpen, setNoticeModalOpen] = useState(false);
@@ -81,13 +91,18 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
 
   const load = useCallback(async () => {
     try {
-      const [e, d] = await Promise.all([empApi.employees(), empApi.departments()]);
+      const [e, d, cr] = await Promise.all([
+        empApi.employees(),
+        empApi.departments(),
+        api.customRoles.list(rolePortal).catch(() => ({ roles: [] })),
+      ]);
       setEmployees(e.employees);
       setDepartments(d.departments);
+      setCustomRoles(cr.roles);
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Unable to load employees.');
     }
-  }, [empApi]);
+  }, [empApi, rolePortal]);
 
   useEffect(() => {
     load();
@@ -122,6 +137,8 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
       securityDeposit: 0,
     });
     setRole('jr_gd');
+    setCustomRoleId('');
+    setCustomRoleLabel('');
     setSeniorUid('u_sr_pm');
     setAllowedDepts([]);
     setActive(true);
@@ -158,6 +175,8 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
       securityDeposit: emp.salaryStructure?.securityDeposit ?? 0,
     });
     setRole(emp.role);
+    setCustomRoleId(emp.customRoleId || '');
+    setCustomRoleLabel(emp.customRoleLabel || '');
     setSeniorUid(emp.seniorUid || '');
     setAllowedDepts(emp.allowedDepartments || [emp.departmentSlug || 'project_management']);
     setActive(emp.active);
@@ -184,6 +203,8 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
           isProbation,
           salaryStructure: salary,
           role,
+          customRoleId: customRoleId || null,
+          customRoleLabel: customRoleLabel || null,
           seniorUid: seniorUid || null,
           allowedDepartments: Array.from(new Set([departmentSlug, ...allowedDepts])),
           active,
@@ -204,6 +225,8 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
           isProbation,
           salaryStructure: salary,
           role,
+          customRoleId: customRoleId || null,
+          customRoleLabel: customRoleLabel || null,
           seniorUid: seniorUid || null,
           allowedDepartments: Array.from(new Set([departmentSlug, ...allowedDepts])),
           active,
@@ -297,6 +320,53 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     }
   };
 
+  const handleCreateCustomRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRoleLabel.trim()) return;
+    setRoleBusy(true);
+    setErr('');
+    setMsg('');
+    try {
+      const res = await api.customRoles.create(
+        {
+          label: newRoleLabel.trim(),
+          short: newRoleShort.trim() || undefined,
+          baseRole: newRoleBase,
+          departmentSlug: isHrMode ? 'hr' : newRoleDept,
+        },
+        rolePortal
+      );
+      setCustomRoles((prev) => [res.role, ...prev]);
+      setNewRoleLabel('');
+      setNewRoleShort('');
+      setMsg(`Custom role "${res.role.label}" created! It is now available in the Role dropdown.`);
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Could not create custom role.');
+    } finally {
+      setRoleBusy(false);
+    }
+  };
+
+  const handleDeleteCustomRole = async (cr: CustomRoleRecord) => {
+    if (!window.confirm(`Delete custom role "${cr.label}"? All existing employees & history will be preserved.`)) return;
+    setRoleBusy(true);
+    setErr('');
+    setMsg('');
+    try {
+      await api.customRoles.remove(cr.id, rolePortal);
+      setCustomRoles((prev) => prev.filter((r) => r.id !== cr.id));
+      if (customRoleId === cr.id) {
+        setCustomRoleId('');
+        setCustomRoleLabel('');
+      }
+      setMsg(`Removed custom role "${cr.label}". Existing employees are safe.`);
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Could not remove custom role.');
+    } finally {
+      setRoleBusy(false);
+    }
+  };
+
   const deptMap = new Map(departments.map((d) => [d.slug, d.name]));
 
   return (
@@ -309,6 +379,19 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setErr('');
+              setMsg('');
+              setNewRoleDept(isHrMode ? 'hr' : departments[0]?.slug || 'graphic_design');
+              setShowRolesModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#dce3e9] bg-white px-3.5 py-2 text-xs font-bold text-[#16232e] transition hover:bg-[#f4f7f9]"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-[#4e6c87]" />
+            Manage Roles{customRoles.length > 0 ? ` (${customRoles.length})` : ''}
+          </button>
           <button
             type="button"
             onClick={() => openNoticeModal()}
@@ -359,7 +442,16 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                       )}
                     </td>
                     <td className="px-3 py-3 text-[#4c5e6d]">{emp.designation || ROLE_META[emp.role].label}</td>
-                    <td className="px-3 py-3"><RoleBadge role={emp.role} /></td>
+                    <td className="px-3 py-3">
+                      <div className="flex flex-col items-start gap-1">
+                        <RoleBadge role={emp.role} />
+                        {emp.customRoleLabel && (
+                          <span className="inline-flex rounded-full border border-[#d2e3fc] bg-[#eef4ff] px-2 py-0.5 text-[9.5px] font-bold text-[#1d4ed8]">
+                            {emp.customRoleLabel}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-3 py-3">
                       <code className="rounded bg-[#eef3f7] px-2 py-0.5 text-[10.5px] text-[#334e66]">
                         {emp.role === 'admin' ? '/admin/dashboard' : `/user/dept/${slug}`}
@@ -498,11 +590,57 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                 <input value={designation} onChange={(e) => setDesignation(e.target.value)} placeholder="e.g., Graphic Designer" className="field-input" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Role</label>
-                <select value={role} onChange={(e) => setRole(e.target.value as Role)} className="field-input">
-                  {availableRoles.map((r) => (
-                    <option key={r} value={r}>{ROLE_META[r].label}</option>
-                  ))}
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-[#556776]">Role</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewRoleDept(isHrMode ? 'hr' : departmentSlug);
+                      setShowRolesModal(true);
+                    }}
+                    className="text-[10.5px] font-bold text-[#4e6c87] hover:underline"
+                  >
+                    + Add Role
+                  </button>
+                </div>
+                <select
+                  value={customRoleId ? `custom:${customRoleId}` : role}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val.startsWith('custom:')) {
+                      const id = val.slice(7);
+                      const cr = customRoles.find((c) => c.id === id);
+                      if (cr) {
+                        setRole(cr.baseRole);
+                        setCustomRoleId(cr.id);
+                        setCustomRoleLabel(cr.label);
+                        if (!editing) {
+                          setDepartmentSlug(cr.departmentSlug);
+                          if (!designation.trim()) setDesignation(cr.label);
+                        }
+                      }
+                    } else {
+                      setRole(val as Role);
+                      setCustomRoleId('');
+                      setCustomRoleLabel('');
+                    }
+                  }}
+                  className="field-input"
+                >
+                  <optgroup label="Built-in System Roles (Protected)">
+                    {availableRoles.map((r) => (
+                      <option key={r} value={r}>{ROLE_META[r].label}</option>
+                    ))}
+                  </optgroup>
+                  {customRoles.length > 0 && (
+                    <optgroup label="Custom Roles">
+                      {customRoles.map((cr) => (
+                        <option key={cr.id} value={`custom:${cr.id}`}>
+                          {cr.label} ({cr.short})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
               <div>
@@ -698,6 +836,142 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
               <button type="submit" className="btn-primary">{editing ? 'Save Changes' : 'Create Employee'}</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {showRolesModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#16232e]/55 p-4" onClick={() => setShowRolesModal(false)}>
+          <div
+            className="card-surface max-h-[90vh] w-full max-w-xl overflow-y-auto p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-[#edf1f4] pb-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#16232e]">
+                  <ShieldCheck className="h-4 w-4 text-[#4e6c87]" />
+                  Manage Roles (Dynamic Custom Roles)
+                </h3>
+                <p className="mt-0.5 text-[11px] text-[#6d7f8e]">
+                  Add new custom roles anytime. All 13 built-in system roles stay safely preserved and cannot be deleted.
+                </p>
+              </div>
+              <button type="button" onClick={() => setShowRolesModal(false)} className="rounded-lg p-1 text-[#738391] hover:bg-[#f1f5f9]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateCustomRole} className="space-y-3 rounded-xl border border-[#d2e3fc] bg-[#f4f8ff]/60 p-4">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#1b2936]">
+                + Create New Custom Role
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Role Name *</label>
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={60}
+                    value={newRoleLabel}
+                    onChange={(e) => setNewRoleLabel(e.target.value)}
+                    placeholder={isHrMode ? 'e.g., Jr. HR Executive' : 'e.g., Accountant, SEO Lead'}
+                    className="field-input text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Short Badge (Optional)</label>
+                  <input
+                    maxLength={16}
+                    value={newRoleShort}
+                    onChange={(e) => setNewRoleShort(e.target.value)}
+                    placeholder={isHrMode ? 'e.g., Jr. HR' : 'e.g., ACCT'}
+                    className="field-input text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Default Department</label>
+                  <select
+                    disabled={isHrMode}
+                    value={isHrMode ? 'hr' : newRoleDept}
+                    onChange={(e) => setNewRoleDept(e.target.value)}
+                    className="field-input text-xs disabled:opacity-70"
+                  >
+                    {departments.map((d) => (
+                      <option key={d.slug} value={d.slug}>{d.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Permission Level (Base Role)</label>
+                  <select
+                    value={newRoleBase}
+                    onChange={(e) => setNewRoleBase(e.target.value as Role)}
+                    className="field-input text-xs"
+                  >
+                    {ALL_ROLES.filter((r) => r !== 'admin' && (!isHrMode || r === 'hr_manager' || r === 'jr_dmm')).map((r) => (
+                      <option key={r} value={r}>{ROLE_META[r].label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button type="submit" disabled={roleBusy} className="btn-primary py-1.5 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> {roleBusy ? 'Adding…' : 'Add Custom Role'}
+                </button>
+              </div>
+            </form>
+
+            <div>
+              <div className="mb-2 text-[11.5px] font-bold text-[#16232e]">
+                Custom Roles ({customRoles.length})
+              </div>
+              {customRoles.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#dce3e9] p-4 text-center text-xs text-[#738391]">
+                  No custom roles added yet. Create one above!
+                </div>
+              ) : (
+                <div className="divide-y divide-[#edf1f4] rounded-xl border border-[#e8edf1]">
+                  {customRoles.map((cr) => (
+                    <div key={cr.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-[#16232e]">{cr.label}</span>
+                          <span className="rounded-full bg-[#eef4ff] px-2 py-0.5 text-[10px] font-bold text-[#1d4ed8]">{cr.short}</span>
+                        </div>
+                        <div className="mt-0.5 text-[10.5px] text-[#738391]">
+                          Dept: {deptMap.get(cr.departmentSlug) || cr.departmentSlug} · Inherits: {ROLE_META[cr.baseRole].label}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={roleBusy}
+                        onClick={() => void handleDeleteCustomRole(cr)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" /> Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="mb-2 text-[11.5px] font-bold text-[#16232e]">
+                Built-in System Roles ({availableRoles.length}) — Protected
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {availableRoles.map((r) => (
+                  <span
+                    key={r}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#e3e9ee] bg-[#fafbfc] px-2.5 py-1 text-[11px] font-semibold text-[#4c5e6d]"
+                  >
+                    {ROLE_META[r].label}
+                    <span className="rounded bg-[#e8edf1] px-1.5 py-0.5 text-[9px] font-bold text-[#6d7f8e]">System</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

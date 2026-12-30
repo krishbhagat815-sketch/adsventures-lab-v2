@@ -1935,3 +1935,65 @@ test('Dynamic Dept 29: HR Manager assigns HR tasks to HR Juniors while non-HR fi
     403
   );
 });
+
+test('Dynamic Dept 30: Dynamic Custom Roles (additive only — system roles & existing employees safe)', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Admin creates a custom role "Accountant"
+  const acctRole = await req('/api/roles/custom', {
+    method: 'POST',
+    token: adminToken,
+    body: { label: 'Accountant', short: 'ACCT', baseRole: 'jr_dmm', departmentSlug: 'seo' },
+  });
+  assert.equal(acctRole.status, 201);
+  const acctRoleId = acctRole.data.role.id as string;
+  assert.equal(acctRole.data.role.label, 'Accountant');
+
+  // HR Manager creates an HR custom role
+  const hrJrRole = await req('/api/roles/custom', {
+    method: 'POST',
+    token: hrToken,
+    body: { label: 'HR Coordinator', short: 'HRC', baseRole: 'jr_dmm', departmentSlug: 'hr' },
+  });
+  assert.equal(hrJrRole.status, 201);
+
+  // HR Manager is BLOCKED from creating non-HR custom role (403)
+  const hrBlocked = await req('/api/roles/custom', {
+    method: 'POST',
+    token: hrToken,
+    body: { label: 'Sales Lead', baseRole: 'sr_dmm', departmentSlug: 'seo' },
+  });
+  assert.equal(hrBlocked.status, 403);
+
+  // Employee assigned the custom role keeps both base role & customRoleLabel
+  const empRes = await req('/api/admin/employees', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      displayName: 'Finance Member',
+      email: 'finance.member@adsventureslab.local',
+      password: 'User@123',
+      departmentSlug: 'seo',
+      designation: 'Accountant',
+      role: 'jr_dmm',
+      customRoleId: acctRoleId,
+      customRoleLabel: 'Accountant',
+      active: true,
+    },
+  });
+  assert.equal(empRes.status, 201);
+  assert.equal(empRes.data.employee.customRoleLabel, 'Accountant');
+
+  // Removing the custom role preserves the employee safely
+  const delRes = await req(`/api/roles/custom/${acctRoleId}`, { method: 'DELETE', token: adminToken });
+  assert.equal(delRes.status, 200);
+  const stillThere = await req('/api/admin/employees', { token: adminToken });
+  assert.ok(stillThere.data.employees.some((e: any) => e.email === 'finance.member@adsventureslab.local'));
+});
