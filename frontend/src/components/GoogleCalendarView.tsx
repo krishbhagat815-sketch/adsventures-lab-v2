@@ -25,7 +25,8 @@ interface CalEvent {
   workflowId?: string;
   assignedByUid?: string;
   title: string;
-  date: string; // YYYY-MM-DD
+  startDate?: string | null;
+  date: string; // YYYY-MM-DD (Deadline / Due Date)
   category: CalCategory;
   subtitle: string;
   ownerRole: Role;
@@ -116,6 +117,7 @@ export function GoogleCalendarView() {
   const [createDesc, setCreateDesc] = useState('');
   const [a4CreateDescOpen, setA4CreateDescOpen] = useState(false);
   const [a4ViewDescOpen, setA4ViewDescOpen] = useState(false);
+  const [createStartDate, setCreateStartDate] = useState(todayKey);
   const [createDate, setCreateDate] = useState(todayKey);
   const [createPriority, setCreatePriority] = useState<TaskPriority>('medium');
   const [createAssignee, setCreateAssignee] = useState('');
@@ -125,6 +127,7 @@ export function GoogleCalendarView() {
   const [draggingItem, setDraggingItem] = useState<DragPayload | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string>('');
+  const [moveStartInput, setMoveStartInput] = useState<string>('');
   const [moveDateInput, setMoveDateInput] = useState<string>('');
   const [savingMove, setSavingMove] = useState(false);
   const [deletingEvent, setDeletingEvent] = useState(false);
@@ -135,6 +138,7 @@ export function GoogleCalendarView() {
   };
 
   useEffect(() => {
+    setMoveStartInput(selectedEvent?.startDate || '');
     setMoveDateInput(selectedEvent?.date || '');
   }, [selectedEvent]);
 
@@ -159,6 +163,7 @@ export function GoogleCalendarView() {
         taskId: t.id,
         assignedByUid: t.assignedByUid,
         title: t.title,
+        startDate: t.startDate || null,
         date: t.dueDate,
         category: 'task',
         subtitle: `Task · ${ROLE_META[t.assigneeRole].short}`,
@@ -192,11 +197,25 @@ export function GoogleCalendarView() {
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalEvent[]>();
+    const push = (dk: string, ev: CalEvent) => {
+      const list = map.get(dk) || [];
+      list.push(ev);
+      map.set(dk, list);
+    };
     for (const ev of events) {
       if (!ev.date) continue;
-      const list = map.get(ev.date) || [];
-      list.push(ev);
-      map.set(ev.date, list);
+      if (ev.startDate && ev.startDate < ev.date) {
+        let cur = parseDateKey(ev.startDate);
+        const end = parseDateKey(ev.date);
+        let guard = 0;
+        while (cur <= end && guard < 62) {
+          push(toDateKey(cur), ev);
+          cur = addDays(cur, 1);
+          guard += 1;
+        }
+      } else {
+        push(ev.date, ev);
+      }
     }
     return map;
   }, [events]);
@@ -297,7 +316,9 @@ export function GoogleCalendarView() {
   }, [assignableUsers, createAssignee]);
 
   const openQuickCreate = (dateKey?: string) => {
-    setCreateDate(dateKey || toDateKey(cursor));
+    const baseDate = dateKey || toDateKey(cursor);
+    setCreateStartDate(baseDate);
+    setCreateDate(baseDate);
     setCreateTitle('');
     setCreateDesc('');
     setCreateError('');
@@ -307,6 +328,10 @@ export function GoogleCalendarView() {
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!createTitle.trim()) return;
+    if (createStartDate && createDate < createStartDate) {
+      setCreateError('Deadline Date cannot be earlier than Start Date.');
+      return;
+    }
     setCreating(true);
     setCreateError('');
     try {
@@ -315,12 +340,16 @@ export function GoogleCalendarView() {
         description: createDesc.trim() || 'Scheduled via Calendar',
         assigneeUid: createAssignee || user!.uid,
         priority: createPriority,
+        startDate: createStartDate || null,
         dueDate: createDate,
         color: createColor || null,
       });
       setShowCreate(false);
       await loadData();
-      showToast(`Task added to ${createDate}`);
+      const rangeText = createStartDate && createStartDate !== createDate
+        ? `${createStartDate} → ${createDate}`
+        : createDate;
+      showToast(`Task added (${rangeText})`);
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Could not schedule event.');
     } finally {
@@ -376,15 +405,40 @@ export function GoogleCalendarView() {
     return draggingItem;
   };
 
-  const handleRescheduleItem = async (payload: DragPayload, newDate: string) => {
+  const handleRescheduleItem = async (
+    payload: DragPayload,
+    newDate: string,
+    explicitStartDate?: string | null
+  ) => {
     if (payload.kind === 'task') {
       const existing = tasks.find((t) => t.id === payload.id);
-      if (!existing || existing.dueDate === newDate) return;
-      setTasks((prev) => prev.map((t) => (t.id === payload.id ? { ...t, dueDate: newDate } : t)));
+      if (!existing) return;
+      let nextStart: string | null | undefined = explicitStartDate;
+      if (explicitStartDate === undefined) {
+        if (existing.startDate && existing.dueDate && existing.dueDate !== newDate) {
+          const deltaDays = Math.round(
+            (parseDateKey(newDate).getTime() - parseDateKey(existing.dueDate).getTime()) / 86400000
+          );
+          nextStart = toDateKey(addDays(parseDateKey(existing.startDate), deltaDays));
+        } else {
+          nextStart = existing.startDate ?? null;
+        }
+      }
+      if (nextStart && newDate < nextStart) {
+        showToast('Deadline Date cannot be earlier than Start Date.');
+        return;
+      }
+      if (existing.dueDate === newDate && (existing.startDate ?? null) === (nextStart ?? null)) return;
+      setTasks((prev) =>
+        prev.map((t) => (t.id === payload.id ? { ...t, startDate: nextStart ?? null, dueDate: newDate } : t))
+      );
       try {
-        await api.rescheduleTask(payload.id, { dueDate: newDate });
-        showToast(`Moved "${existing.title}" → ${newDate}`);
-        setSelectedEvent((cur) => (cur && cur.taskId === payload.id ? { ...cur, date: newDate } : cur));
+        await api.rescheduleTask(payload.id, { startDate: nextStart ?? null, dueDate: newDate });
+        const label = nextStart && nextStart !== newDate ? `${nextStart} → ${newDate}` : newDate;
+        showToast(`Moved "${existing.title}" → ${label}`);
+        setSelectedEvent((cur) =>
+          cur && cur.taskId === payload.id ? { ...cur, startDate: nextStart ?? null, date: newDate } : cur
+        );
       } catch (err) {
         setTasks((prev) => prev.map((t) => (t.id === payload.id ? existing : t)));
         showToast(err instanceof Error ? err.message : 'Could not move task.');
@@ -939,7 +993,13 @@ export function GoogleCalendarView() {
               </button>
             </div>
             <div className="space-y-2 text-xs text-[#3c4043]">
-              <div className="flex items-center justify-between"><span className="text-[#70757a]">Date</span><strong>{selectedEvent.date}</strong></div>
+              {selectedEvent.startDate && (
+                <div className="flex items-center justify-between"><span className="text-[#70757a]">Start Date</span><strong>{selectedEvent.startDate}</strong></div>
+              )}
+              <div className="flex items-center justify-between">
+                <span className="text-[#70757a]">{selectedEvent.startDate ? 'Deadline Date' : 'Date'}</span>
+                <strong>{selectedEvent.date}</strong>
+              </div>
               <div className="flex items-center justify-between"><span className="text-[#70757a]">Status</span><strong className="capitalize">{selectedEvent.statusLabel}</strong></div>
               {selectedEvent.priority && (
                 <div className="flex items-center justify-between"><span className="text-[#70757a]">Priority</span><strong className="uppercase">{selectedEvent.priority}</strong></div>
@@ -963,35 +1023,80 @@ export function GoogleCalendarView() {
                 <div className="space-y-3 border-t border-[#edf1f4] pt-3">
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[#556776]">
-                      Move to Another Date
+                      {selectedEvent.taskId ? 'Start & Deadline Dates' : 'Move to Another Date'}
                     </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="date"
-                        value={moveDateInput}
-                        onChange={(e) => setMoveDateInput(e.target.value)}
-                        className="field-input flex-1 py-1.5 text-xs"
-                      />
-                      <button
-                        type="button"
-                        disabled={savingMove || !moveDateInput || moveDateInput === selectedEvent.date}
-                        onClick={async () => {
-                          if (!moveDateInput) return;
-                          const payload: DragPayload | null = selectedEvent.taskId
-                            ? { kind: 'task', id: selectedEvent.taskId }
-                            : selectedEvent.workflowId
-                              ? { kind: 'workflow', id: selectedEvent.workflowId }
-                              : null;
-                          if (!payload) return;
-                          setSavingMove(true);
-                          await handleRescheduleItem(payload, moveDateInput);
-                          setSavingMove(false);
-                        }}
-                        className="btn-primary py-1.5 text-xs"
-                      >
-                        {savingMove ? 'Moving…' : 'Move Date'}
-                      </button>
-                    </div>
+                    {selectedEvent.taskId ? (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <span className="mb-0.5 block text-[10px] font-semibold text-[#70757a]">Start Date</span>
+                            <input
+                              type="date"
+                              value={moveStartInput}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setMoveStartInput(val);
+                                if (val && moveDateInput && moveDateInput < val) setMoveDateInput(val);
+                              }}
+                              className="field-input w-full py-1.5 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <span className="mb-0.5 block text-[10px] font-semibold text-[#70757a]">Deadline Date</span>
+                            <input
+                              type="date"
+                              value={moveDateInput}
+                              min={moveStartInput || undefined}
+                              onChange={(e) => setMoveDateInput(e.target.value)}
+                              className="field-input w-full py-1.5 text-xs"
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={
+                            savingMove ||
+                            !moveDateInput ||
+                            (moveDateInput === selectedEvent.date && (moveStartInput || '') === (selectedEvent.startDate || ''))
+                          }
+                          onClick={async () => {
+                            if (!selectedEvent.taskId || !moveDateInput) return;
+                            setSavingMove(true);
+                            await handleRescheduleItem(
+                              { kind: 'task', id: selectedEvent.taskId },
+                              moveDateInput,
+                              moveStartInput || null
+                            );
+                            setSavingMove(false);
+                          }}
+                          className="btn-primary w-full justify-center py-1.5 text-xs"
+                        >
+                          {savingMove ? 'Updating…' : 'Update Dates'}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="date"
+                          value={moveDateInput}
+                          onChange={(e) => setMoveDateInput(e.target.value)}
+                          className="field-input flex-1 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingMove || !moveDateInput || moveDateInput === selectedEvent.date}
+                          onClick={async () => {
+                            if (!moveDateInput || !selectedEvent.workflowId) return;
+                            setSavingMove(true);
+                            await handleRescheduleItem({ kind: 'workflow', id: selectedEvent.workflowId }, moveDateInput);
+                            setSavingMove(false);
+                          }}
+                          className="btn-primary py-1.5 text-xs"
+                        >
+                          {savingMove ? 'Moving…' : 'Move Date'}
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -1129,18 +1234,39 @@ export function GoogleCalendarView() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Date *</label>
-                <input type="date" required value={createDate} onChange={(e) => setCreateDate(e.target.value)} className="field-input text-xs" />
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Start Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={createStartDate}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCreateStartDate(val);
+                    if (val && createDate < val) setCreateDate(val);
+                  }}
+                  className="field-input text-xs"
+                />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Priority</label>
-                <select value={createPriority} onChange={(e) => setCreatePriority(e.target.value as TaskPriority)} className="field-input text-xs">
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                  <option value="urgent">Urgent</option>
-                </select>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Deadline Date *</label>
+                <input
+                  type="date"
+                  required
+                  min={createStartDate || undefined}
+                  value={createDate}
+                  onChange={(e) => setCreateDate(e.target.value)}
+                  className="field-input text-xs"
+                />
               </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Priority</label>
+              <select value={createPriority} onChange={(e) => setCreatePriority(e.target.value as TaskPriority)} className="field-input text-xs">
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+              </select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#556776]">Assign To</label>

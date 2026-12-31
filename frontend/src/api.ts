@@ -398,9 +398,9 @@ export const api = {
     }),
   tasks: () => request<{ tasks: TaskItem[] }>('/api/tasks'),
   tasksSync: () => request<TaskSyncResponse>('/api/tasks/sync'),
-  createTask: (body: { title: string; description: string; assigneeUid: string; priority: TaskPriority; dueDate: string; color?: string | null; workflowId?: string | null }) =>
+  createTask: (body: { title: string; description: string; assigneeUid: string; priority: TaskPriority; startDate?: string | null; dueDate: string; color?: string | null; workflowId?: string | null }) =>
     request<{ task: TaskItem }>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
-  rescheduleTask: (id: string, body: { dueDate?: string; color?: string | null }) =>
+  rescheduleTask: (id: string, body: { startDate?: string | null; dueDate?: string; color?: string | null }) =>
     request<{ ok: boolean; task: TaskItem }>(`/api/tasks/${encodeURIComponent(id)}/reschedule`, {
       method: 'PATCH',
       body: JSON.stringify(body),

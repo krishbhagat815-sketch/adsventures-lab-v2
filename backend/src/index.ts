@@ -1793,6 +1793,7 @@ app.post('/api/tasks', async (req, res) => {
     description: z.string().max(5000).default(''),
     assigneeUid: z.string().min(1),
     priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     dueDate: z.string().min(4),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
     workflowId: z.string().nullable().optional(),
@@ -1800,6 +1801,10 @@ app.post('/api/tasks', async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid task data.', details: parsed.error.flatten() });
+    return;
+  }
+  if (parsed.data.startDate && parsed.data.dueDate < parsed.data.startDate) {
+    res.status(400).json({ error: 'Deadline Date cannot be earlier than Start Date.' });
     return;
   }
 
@@ -1838,6 +1843,7 @@ app.post('/api/tasks', async (req, res) => {
     assigneeRole: target.role,
     priority: parsed.data.priority,
     status: 'assigned',
+    startDate: parsed.data.startDate ?? null,
     dueDate: parsed.data.dueDate,
     color: parsed.data.color ?? null,
     workflowId: parsed.data.workflowId ?? null,
@@ -2523,6 +2529,7 @@ app.patch('/api/tasks/:id/reschedule', async (req, res) => {
     return;
   }
   const schema = z.object({
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   });
@@ -2531,12 +2538,21 @@ app.patch('/api/tasks/:id/reschedule', async (req, res) => {
     res.status(400).json({ error: 'Invalid date or colour value.' });
     return;
   }
+  const nextStart = parsed.data.startDate !== undefined ? parsed.data.startDate : task.startDate ?? null;
+  const nextDue = parsed.data.dueDate !== undefined ? parsed.data.dueDate : task.dueDate;
+  if (nextStart && nextDue < nextStart) {
+    res.status(400).json({ error: 'Deadline Date cannot be earlier than Start Date.' });
+    return;
+  }
+  const prevStart = task.startDate ?? null;
   const prevDate = task.dueDate;
+  if (parsed.data.startDate !== undefined) task.startDate = parsed.data.startDate;
   if (parsed.data.dueDate !== undefined) task.dueDate = parsed.data.dueDate;
   if (parsed.data.color !== undefined) task.color = parsed.data.color;
   task.updatedAt = new Date().toISOString();
-  if (parsed.data.dueDate && parsed.data.dueDate !== prevDate) {
-    appendTaskHistory(task, actor, `Rescheduled on calendar: ${prevDate} → ${parsed.data.dueDate}`, task.status);
+  if ((parsed.data.dueDate && parsed.data.dueDate !== prevDate) || (parsed.data.startDate !== undefined && parsed.data.startDate !== prevStart)) {
+    const rangeLabel = task.startDate ? `${task.startDate} → ${task.dueDate}` : task.dueDate;
+    appendTaskHistory(task, actor, `Rescheduled on calendar: ${rangeLabel}`, task.status);
   }
   await store.saveTask(task);
   res.json({ ok: true, task });

@@ -389,6 +389,8 @@ export interface TaskItem {
   assigneeRole: Role;
   priority: TaskPriority;
   status: TaskStatus;
+  /** Optional start date (YYYY-MM-DD) for multi-day calendar tasks. */
+  startDate?: string | null;
   dueDate: string;
   /** Optional custom calendar display hex colour (e.g. '#e11d48'). */
   color?: string | null;
