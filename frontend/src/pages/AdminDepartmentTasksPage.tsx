@@ -648,14 +648,17 @@ export function AdminDepartmentTasksPage({
                                   <Forward className="h-3 w-3" /> Reassign
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                disabled={rowBusy}
-                                onClick={() => handleDelete(task)}
-                                className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                              >
-                                <Trash2 className="h-3 w-3" /> Delete
-                              </button>
+                              {(user?.role === 'admin' || task.assignedByUid === user?.uid) && (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() => handleDelete(task)}
+                                  title={user?.role === 'admin' ? 'Delete task (Admin)' : 'Delete task you assigned'}
+                                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                >
+                                  <Trash2 className="h-3 w-3" /> Delete
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
