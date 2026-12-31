@@ -1758,6 +1758,19 @@ test('Dynamic Dept 27: Paid leave accrual (+1/mo), carry-forward, probation (0/m
   assert.equal(gdSum.unpaidLeaveDays, 1);
   assert.equal(gdSum.paidLeaveRemaining, 0);
 
+  // FY Carry-Forward check (note: Dynamic Dept 6 approved 2 leaves in 2027-01, so Jan closes at 0 -> Feb closes at 1 -> Mar has carryIn=1, remaining=2)
+  const marSum = (await req('/api/attendance/summary?uid=u_jr_gd&month=2027-03', { token: hrToken })).data.summary;
+  assert.equal(marSum.carryForwardIn, 1);
+  assert.equal(marSum.earnedThisMonth, 1);
+  assert.equal(marSum.paidLeaveRemaining, 2);
+
+  // FY Reset check (1 April 2027): Carry-forward resets to 0 and starts fresh from +1!
+  const aprSum = (await req('/api/attendance/summary?uid=u_jr_gd&month=2027-04', { token: hrToken })).data.summary;
+  assert.equal(aprSum.carryForwardIn, 0);
+  assert.equal(aprSum.earnedThisMonth, 1);
+  assert.equal(aprSum.availablePaidLeave, 1);
+  assert.equal(aprSum.paidLeaveRemaining, 1);
+
   // Set Jr. VE on PROBATION (0 paid leave/mo) & approve a 2-day leave -> BOTH days unpaid!
   const setProb = await req('/api/attendance/probation/u_jr_ve', {
     method: 'PUT',

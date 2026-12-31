@@ -337,7 +337,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
               <span>·</span>
               <span>Short / Absent: &lt; {HALF_DAY_MINUTES / 60}h</span>
               <span>·</span>
-              <span className="text-[#157547]">Paid Leave: +1/month (Carry-forward) · Probation: 0</span>
+              <span className="text-[#157547]">Paid Leave: +1/month (Apr–Mar FY Reset) · Probation: 0</span>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">

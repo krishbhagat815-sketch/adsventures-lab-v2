@@ -3655,11 +3655,12 @@ app.get('/api/attendance/overview', async (req, res) => {
 });
 
 // =========================================================================
-// PAID LEAVE ACCRUAL & CARRY-FORWARD ENGINE
+// PAID LEAVE ACCRUAL & CARRY-FORWARD ENGINE (Financial Year: 1 April – 31 March)
 // Company Rule:
 //   - Regular employees earn +1 Paid Leave every month.
 //   - Probation employees earn 0 Paid Leave per month (all leaves are unpaid).
-//   - Unused Paid Leave automatically carries forward to the next month.
+//   - Unused Paid Leave carries forward ONLY within 1 April – 31 March.
+//   - On 1 April every year, carried-forward total resets to 0 and starts fresh from +1.
 // =========================================================================
 function daysInMonth(ym: string): number {
   const [y, m] = ym.split('-').map(Number);
@@ -3725,8 +3726,12 @@ function computeEmployeeLeaveMonth(
   approvedDayMap: Map<string, string>;
 } {
   const joinIso = (emp.dateOfJoining || emp.createdAt || `${targetMonth}-01`).slice(0, 10);
-  let startYm = joinIso.slice(0, 7);
-  if (!/^\d{4}-\d{2}$/.test(startYm) || startYm > targetMonth) startYm = targetMonth;
+  const joinYm = joinIso.slice(0, 7);
+  const [ty, tm] = targetMonth.split('-').map(Number);
+  const fyStartYear = tm >= 4 ? ty : ty - 1;
+  const fyStartYm = `${fyStartYear}-04`;
+  let startYm = /^\d{4}-\d{2}$/.test(joinYm) && joinYm > fyStartYm ? joinYm : fyStartYm;
+  if (startYm > targetMonth) startYm = targetMonth;
 
   const isProbation = Boolean(emp.isProbation);
   const months = listMonthsInclusive(startYm, targetMonth);
@@ -3735,6 +3740,11 @@ function computeEmployeeLeaveMonth(
   let targetApprovedMap = new Map<string, string>();
 
   for (const m of months) {
+    // Annual Financial Year Reset (1 April – 31 March):
+    // Carry-forward total resets to 0 every 1 April, then starts fresh from +1.
+    if (m.endsWith('-04')) {
+      carryIn = 0;
+    }
     const earned = isProbation ? 0 : 1;
     const available = carryIn + earned;
     const dayMap = approvedLeaveMapForMonth(emp.uid, m, allHrRequests);
