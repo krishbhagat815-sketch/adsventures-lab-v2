@@ -753,6 +753,9 @@ adminRouter.post('/employees', async (req, res) => {
     designation: z.string().min(2).max(120).optional(),
     employeeCode: z.string().max(60).optional(),
     dateOfJoining: z.string().max(40).optional(),
+    dateOfBirth: z.string().max(40).optional(),
+    contactNumber: z.string().max(40).optional(),
+    emergencyContactNumber: z.string().max(40).optional(),
     bankName: z.string().max(100).optional(),
     bankAccountNumber: z.string().max(60).optional(),
     ifscCode: z.string().max(30).optional(),
@@ -772,6 +775,7 @@ adminRouter.post('/employees', async (req, res) => {
         tds: z.number().finite().min(0).default(0),
         esic: z.number().finite().min(0).default(0),
         securityDeposit: z.number().finite().min(0).default(0),
+        autoSecurityDeposit: z.boolean().optional(),
       })
       .optional(),
     role: z.enum([
@@ -814,6 +818,9 @@ adminRouter.post('/employees', async (req, res) => {
     designation: parsed.data.designation?.trim() || ROLE_META[role].label,
     employeeCode: parsed.data.employeeCode?.trim() || undefined,
     dateOfJoining: parsed.data.dateOfJoining?.trim() || ts.slice(0, 10),
+    dateOfBirth: parsed.data.dateOfBirth?.trim() || undefined,
+    contactNumber: parsed.data.contactNumber?.trim() || undefined,
+    emergencyContactNumber: parsed.data.emergencyContactNumber?.trim() || undefined,
     bankName: parsed.data.bankName?.trim() || undefined,
     bankAccountNumber: parsed.data.bankAccountNumber?.trim() || undefined,
     ifscCode: parsed.data.ifscCode?.trim().toUpperCase() || undefined,
@@ -859,6 +866,9 @@ adminRouter.put('/employees/:uid', async (req, res) => {
     designation: z.string().min(2).max(120).optional(),
     employeeCode: z.string().max(60).optional(),
     dateOfJoining: z.string().max(40).optional(),
+    dateOfBirth: z.string().max(40).optional(),
+    contactNumber: z.string().max(40).optional(),
+    emergencyContactNumber: z.string().max(40).optional(),
     bankName: z.string().max(100).optional(),
     bankAccountNumber: z.string().max(60).optional(),
     ifscCode: z.string().max(30).optional(),
@@ -878,6 +888,7 @@ adminRouter.put('/employees/:uid', async (req, res) => {
         tds: z.number().finite().min(0).default(0),
         esic: z.number().finite().min(0).default(0),
         securityDeposit: z.number().finite().min(0).default(0),
+        autoSecurityDeposit: z.boolean().optional(),
       })
       .optional(),
     role: z.enum([
@@ -933,6 +944,12 @@ adminRouter.put('/employees/:uid', async (req, res) => {
     designation: parsed.data.designation?.trim() || target.designation,
     employeeCode: parsed.data.employeeCode !== undefined ? parsed.data.employeeCode.trim() : target.employeeCode,
     dateOfJoining: parsed.data.dateOfJoining !== undefined ? parsed.data.dateOfJoining.trim() : target.dateOfJoining,
+    dateOfBirth: parsed.data.dateOfBirth !== undefined ? parsed.data.dateOfBirth.trim() : target.dateOfBirth,
+    contactNumber: parsed.data.contactNumber !== undefined ? parsed.data.contactNumber.trim() : target.contactNumber,
+    emergencyContactNumber:
+      parsed.data.emergencyContactNumber !== undefined
+        ? parsed.data.emergencyContactNumber.trim()
+        : target.emergencyContactNumber,
     bankName: parsed.data.bankName !== undefined ? parsed.data.bankName.trim() : target.bankName,
     bankAccountNumber:
       parsed.data.bankAccountNumber !== undefined ? parsed.data.bankAccountNumber.trim() : target.bankAccountNumber,
@@ -4905,6 +4922,9 @@ app.post('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
     designation: z.string().min(2).max(120).optional(),
     employeeCode: z.string().max(60).optional(),
     dateOfJoining: z.string().max(40).optional(),
+    dateOfBirth: z.string().max(40).optional(),
+    contactNumber: z.string().max(40).optional(),
+    emergencyContactNumber: z.string().max(40).optional(),
     bankName: z.string().max(100).optional(),
     bankAccountNumber: z.string().max(60).optional(),
     ifscCode: z.string().max(30).optional(),
@@ -4924,6 +4944,7 @@ app.post('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
         tds: z.number().finite().min(0).default(0),
         esic: z.number().finite().min(0).default(0),
         securityDeposit: z.number().finite().min(0).default(0),
+        autoSecurityDeposit: z.boolean().optional(),
       })
       .optional(),
     role: z.enum([
@@ -4964,6 +4985,9 @@ app.post('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
     designation: parsed.data.designation?.trim() || ROLE_META[role].label,
     employeeCode: parsed.data.employeeCode?.trim() || undefined,
     dateOfJoining: parsed.data.dateOfJoining?.trim() || ts.slice(0, 10),
+    dateOfBirth: parsed.data.dateOfBirth?.trim() || undefined,
+    contactNumber: parsed.data.contactNumber?.trim() || undefined,
+    emergencyContactNumber: parsed.data.emergencyContactNumber?.trim() || undefined,
     bankName: parsed.data.bankName?.trim() || undefined,
     bankAccountNumber: parsed.data.bankAccountNumber?.trim() || undefined,
     ifscCode: parsed.data.ifscCode?.trim().toUpperCase() || undefined,
@@ -5014,6 +5038,9 @@ app.put('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
     designation: z.string().min(2).max(120).optional(),
     employeeCode: z.string().max(60).optional(),
     dateOfJoining: z.string().max(40).optional(),
+    dateOfBirth: z.string().max(40).optional(),
+    contactNumber: z.string().max(40).optional(),
+    emergencyContactNumber: z.string().max(40).optional(),
     bankName: z.string().max(100).optional(),
     bankAccountNumber: z.string().max(60).optional(),
     ifscCode: z.string().max(30).optional(),
@@ -5033,6 +5060,7 @@ app.put('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
         tds: z.number().finite().min(0).default(0),
         esic: z.number().finite().min(0).default(0),
         securityDeposit: z.number().finite().min(0).default(0),
+        autoSecurityDeposit: z.boolean().optional(),
       })
       .optional(),
     role: z.enum([
@@ -5073,6 +5101,12 @@ app.put('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
     designation: parsed.data.designation?.trim() || target.designation,
     employeeCode: parsed.data.employeeCode !== undefined ? parsed.data.employeeCode.trim() : target.employeeCode,
     dateOfJoining: parsed.data.dateOfJoining !== undefined ? parsed.data.dateOfJoining.trim() : target.dateOfJoining,
+    dateOfBirth: parsed.data.dateOfBirth !== undefined ? parsed.data.dateOfBirth.trim() : target.dateOfBirth,
+    contactNumber: parsed.data.contactNumber !== undefined ? parsed.data.contactNumber.trim() : target.contactNumber,
+    emergencyContactNumber:
+      parsed.data.emergencyContactNumber !== undefined
+        ? parsed.data.emergencyContactNumber.trim()
+        : target.emergencyContactNumber,
     bankName: parsed.data.bankName !== undefined ? parsed.data.bankName.trim() : target.bankName,
     bankAccountNumber:
       parsed.data.bankAccountNumber !== undefined ? parsed.data.bankAccountNumber.trim() : target.bankAccountNumber,

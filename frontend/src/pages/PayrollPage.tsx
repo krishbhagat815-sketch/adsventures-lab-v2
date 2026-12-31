@@ -109,6 +109,7 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
   const [previewModalSlip, setPreviewModalSlip] = useState<PayrollSlipRecord | null>(null);
   const [attSummary, setAttSummary] = useState<EmployeeLeaveMonthSummary | null>(null);
   const [fetchingAtt, setFetchingAtt] = useState(false);
+  const [autoSecurityDeposit, setAutoSecurityDeposit] = useState(true);
 
   const fetchAttendanceIntoPayroll = useCallback(async (uid: string, month: string) => {
     if (!uid || !/^\d{4}-\d{2}$/.test(month)) return;
@@ -151,6 +152,13 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
         setForm((prev) => {
           if (prev.employeeUid || empRes.employees.length === 0) return prev;
           const first = empRes.employees[0];
+          const firstBasic = first.salaryStructure?.basicSalary ?? 0;
+          const firstSavedSec = first.salaryStructure?.securityDeposit ?? 0;
+          const firstAuto =
+            first.salaryStructure?.autoSecurityDeposit !== undefined
+              ? first.salaryStructure.autoSecurityDeposit
+              : firstSavedSec === Math.round(firstBasic * 0.1);
+          window.setTimeout(() => setAutoSecurityDeposit(firstAuto), 0);
           return {
             ...prev,
             employeeUid: first.uid,
@@ -160,7 +168,7 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
             bankName: first.bankName || '',
             bankAccountNumber: first.bankAccountNumber || '',
             ifscCode: first.ifscCode || '',
-            basicSalary: first.salaryStructure?.basicSalary ?? 0,
+            basicSalary: firstBasic,
             hra: first.salaryStructure?.hra ?? 0,
             medicalAllowance: first.salaryStructure?.medicalAllowance ?? 0,
             cityCompensatoryAllowance: first.salaryStructure?.cityCompensatoryAllowance ?? 0,
@@ -172,7 +180,7 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
             professionalTax: first.salaryStructure?.professionalTax ?? 0,
             tds: first.salaryStructure?.tds ?? 0,
             esic: first.salaryStructure?.esic ?? 0,
-            securityDeposit: first.salaryStructure?.securityDeposit ?? 0,
+            securityDeposit: firstAuto ? Math.round(firstBasic * 0.1) : firstSavedSec,
           };
         });
       } else {
@@ -200,6 +208,13 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
 
   const handleEmployeePick = (uid: string) => {
     const emp = employees.find((e) => e.uid === uid);
+    const basicVal = emp?.salaryStructure?.basicSalary ?? 0;
+    const savedSec = emp?.salaryStructure?.securityDeposit ?? 0;
+    const shouldAuto =
+      emp?.salaryStructure?.autoSecurityDeposit !== undefined
+        ? emp.salaryStructure.autoSecurityDeposit
+        : savedSec === Math.round(basicVal * 0.1);
+    setAutoSecurityDeposit(shouldAuto);
     setForm((prev) => ({
       ...prev,
       id: undefined,
@@ -210,7 +225,7 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
       bankName: emp?.bankName || '',
       bankAccountNumber: emp?.bankAccountNumber || '',
       ifscCode: emp?.ifscCode || '',
-      basicSalary: emp?.salaryStructure?.basicSalary ?? 0,
+      basicSalary: basicVal,
       hra: emp?.salaryStructure?.hra ?? 0,
       medicalAllowance: emp?.salaryStructure?.medicalAllowance ?? 0,
       cityCompensatoryAllowance: emp?.salaryStructure?.cityCompensatoryAllowance ?? 0,
@@ -222,7 +237,7 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
       professionalTax: emp?.salaryStructure?.professionalTax ?? 0,
       tds: emp?.salaryStructure?.tds ?? 0,
       esic: emp?.salaryStructure?.esic ?? 0,
-      securityDeposit: emp?.salaryStructure?.securityDeposit ?? 0,
+      securityDeposit: shouldAuto ? Math.round(basicVal * 0.1) : savedSec,
     }));
   };
 
@@ -296,7 +311,14 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
 
   const setNum = (key: keyof FormState, val: string) => {
     const clean = val.replace(/^0+(?=\d)/, '');
-    setForm((prev) => ({ ...prev, [key]: clean === '' ? 0 : Math.max(0, Number(clean) || 0) }));
+    const numVal = clean === '' ? 0 : Math.max(0, Number(clean) || 0);
+    setForm((prev) => ({
+      ...prev,
+      [key]: numVal,
+      ...(key === 'basicSalary' && autoSecurityDeposit
+        ? { securityDeposit: Math.round(numVal * 0.1) }
+        : {}),
+    }));
   };
 
   const validateAllRequired = (): string[] => {
@@ -729,9 +751,25 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
             ))}
           </div>
 
-          <h3 className="border-b border-[#edf1f4] pb-2 pt-1 text-[13.5px] font-bold text-[#16232e]">
-            4. Deductions (Rs.)
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#edf1f4] pb-2 pt-1">
+            <h3 className="text-[13.5px] font-bold text-[#16232e]">
+              4. Deductions (Rs.)
+            </h3>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#cde6d8] bg-[#f4fbf7] px-2.5 py-0.5 text-[10.5px] font-bold text-[#157547]">
+              <input
+                type="checkbox"
+                checked={autoSecurityDeposit}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setAutoSecurityDeposit(checked);
+                  if (checked) {
+                    setForm((prev) => ({ ...prev, securityDeposit: Math.round(prev.basicSalary * 0.1) }));
+                  }
+                }}
+              />
+              <span>Sec. Deposit: Auto 10% (Rs.{Math.round(form.basicSalary * 0.1).toLocaleString('en-IN')})</span>
+            </label>
+          </div>
           <div className="grid grid-cols-2 gap-2.5">
             {(
               [
@@ -741,22 +779,25 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
                 ['esic', 'ESIC'],
                 ['securityDeposit', 'Security Deposit'],
               ] as [keyof FormState, string][]
-            ).map(([k, lbl]) => (
-              <div key={k}>
-                <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">
-                  {lbl} {k === 'basicSalary' && <span className="text-rose-500">*</span>}
-                </label>
-                <input
-                  required={k === 'basicSalary'}
-                  type="number"
-                  min={k === 'basicSalary' ? 1 : 0}
-                  placeholder="0"
-                  value={(form[k] as number) === 0 ? '' : (form[k] as number)}
-                  onChange={(e) => setNum(k, e.target.value)}
-                  className="field-input text-xs"
-                />
-              </div>
-            ))}
+            ).map(([k, lbl]) => {
+              const isAutoSec = k === 'securityDeposit' && autoSecurityDeposit;
+              return (
+                <div key={k}>
+                  <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">
+                    {lbl}{isAutoSec ? ' (10% of Basic)' : ''}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    disabled={isAutoSec}
+                    placeholder="0"
+                    value={(form[k] as number) === 0 ? '' : (form[k] as number)}
+                    onChange={(e) => setNum(k, e.target.value)}
+                    className={`field-input text-xs ${isAutoSec ? 'bg-[#eef6f1] font-bold text-[#157547]' : ''}`}
+                  />
+                </div>
+              );
+            })}
             <div>
               <label className="mb-1 block text-[10.5px] font-semibold text-[#556776]">Leave Deduction (blank=auto)</label>
               <input

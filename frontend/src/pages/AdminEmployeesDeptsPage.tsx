@@ -88,10 +88,14 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
   const [designation, setDesignation] = useState('');
   const [employeeCode, setEmployeeCode] = useState('');
   const [dateOfJoining, setDateOfJoining] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [contactNumber, setContactNumber] = useState('');
+  const [emergencyContactNumber, setEmergencyContactNumber] = useState('');
   const [bankName, setBankName] = useState('');
   const [bankAccountNumber, setBankAccountNumber] = useState('');
   const [ifscCode, setIfscCode] = useState('');
   const [isProbation, setIsProbation] = useState(false);
+  const [autoSecurityDeposit, setAutoSecurityDeposit] = useState(true);
   const [salary, setSalary] = useState({
     basicSalary: 0,
     hra: 0,
@@ -140,10 +144,14 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     setDesignation('');
     setEmployeeCode('');
     setDateOfJoining(new Date().toISOString().slice(0, 10));
+    setDateOfBirth('');
+    setContactNumber('');
+    setEmergencyContactNumber('');
     setBankName('');
     setBankAccountNumber('');
     setIfscCode('');
     setIsProbation(false);
+    setAutoSecurityDeposit(true);
     setSalary({
       basicSalary: 0,
       hra: 0,
@@ -178,12 +186,22 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     setDesignation(emp.designation || ROLE_META[emp.role].label);
     setEmployeeCode(emp.employeeCode || '');
     setDateOfJoining(emp.dateOfJoining || emp.createdAt.slice(0, 10));
+    setDateOfBirth(emp.dateOfBirth || '');
+    setContactNumber(emp.contactNumber || '');
+    setEmergencyContactNumber(emp.emergencyContactNumber || '');
     setBankName(emp.bankName || '');
     setBankAccountNumber(emp.bankAccountNumber || '');
     setIfscCode(emp.ifscCode || '');
     setIsProbation(Boolean(emp.isProbation));
+    const basicVal = emp.salaryStructure?.basicSalary ?? 0;
+    const savedSec = emp.salaryStructure?.securityDeposit ?? 0;
+    const shouldAuto =
+      emp.salaryStructure?.autoSecurityDeposit !== undefined
+        ? emp.salaryStructure.autoSecurityDeposit
+        : savedSec === Math.round(basicVal * 0.1);
+    setAutoSecurityDeposit(shouldAuto);
     setSalary({
-      basicSalary: emp.salaryStructure?.basicSalary ?? 0,
+      basicSalary: basicVal,
       hra: emp.salaryStructure?.hra ?? 0,
       medicalAllowance: emp.salaryStructure?.medicalAllowance ?? 0,
       cityCompensatoryAllowance: emp.salaryStructure?.cityCompensatoryAllowance ?? 0,
@@ -195,7 +213,7 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
       professionalTax: emp.salaryStructure?.professionalTax ?? 0,
       tds: emp.salaryStructure?.tds ?? 0,
       esic: emp.salaryStructure?.esic ?? 0,
-      securityDeposit: emp.salaryStructure?.securityDeposit ?? 0,
+      securityDeposit: shouldAuto ? Math.round(basicVal * 0.1) : savedSec,
     });
     setRole(emp.role);
     setCustomRoleId(emp.customRoleId || '');
@@ -220,11 +238,18 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
           designation: designation.trim(),
           employeeCode: employeeCode.trim(),
           dateOfJoining: dateOfJoining.trim(),
+          dateOfBirth: dateOfBirth.trim(),
+          contactNumber: contactNumber.trim(),
+          emergencyContactNumber: emergencyContactNumber.trim(),
           bankName: bankName.trim(),
           bankAccountNumber: bankAccountNumber.trim(),
           ifscCode: ifscCode.trim().toUpperCase(),
           isProbation,
-          salaryStructure: salary,
+          salaryStructure: {
+            ...salary,
+            securityDeposit: autoSecurityDeposit ? Math.round(salary.basicSalary * 0.1) : salary.securityDeposit,
+            autoSecurityDeposit,
+          },
           role,
           customRoleId: customRoleId || null,
           customRoleLabel: customRoleLabel || null,
@@ -242,11 +267,18 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
           designation: designation.trim() || undefined,
           employeeCode: employeeCode.trim() || undefined,
           dateOfJoining: dateOfJoining.trim() || undefined,
+          dateOfBirth: dateOfBirth.trim() || undefined,
+          contactNumber: contactNumber.trim() || undefined,
+          emergencyContactNumber: emergencyContactNumber.trim() || undefined,
           bankName: bankName.trim() || undefined,
           bankAccountNumber: bankAccountNumber.trim() || undefined,
           ifscCode: ifscCode.trim().toUpperCase() || undefined,
           isProbation,
-          salaryStructure: salary,
+          salaryStructure: {
+            ...salary,
+            securityDeposit: autoSecurityDeposit ? Math.round(salary.basicSalary * 0.1) : salary.securityDeposit,
+            autoSecurityDeposit,
+          },
           role,
           customRoleId: customRoleId || null,
           customRoleLabel: customRoleLabel || null,
@@ -595,12 +627,12 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Email Address</label>
-                <input required type="email" disabled={Boolean(editing)} value={email} onChange={(e) => setEmail(e.target.value)} className="field-input disabled:bg-[#f4f7f9]" />
+                <input required type="email" autoComplete="off" disabled={Boolean(editing)} value={email} onChange={(e) => setEmail(e.target.value)} className="field-input disabled:bg-[#f4f7f9]" />
               </div>
               {!editing && (
                 <div className="md:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-[#556776]">Initial Login Password (min 6 chars)</label>
-                  <input required type="password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Set secure initial password" className="field-input" />
+                  <input required type="password" autoComplete="new-password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Set secure initial password" className="field-input" />
                 </div>
               )}
               <div>
@@ -680,6 +712,44 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                     <option key={e.uid} value={e.uid}>{e.displayName} ({ROLE_META[e.role].short})</option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            {/* Personal & Contact Details */}
+            <div className="space-y-3 rounded-xl border border-[#e3e9ee] bg-[#fafbfc] p-3.5">
+              <div className="text-[11.5px] font-bold uppercase tracking-wider text-[#334656]">
+                Personal &amp; Contact Details
+              </div>
+              <div className="grid gap-3 md:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Birthdate</label>
+                  <input
+                    type="date"
+                    value={dateOfBirth}
+                    onChange={(e) => setDateOfBirth(e.target.value)}
+                    className="field-input text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Contact Number</label>
+                  <input
+                    type="tel"
+                    value={contactNumber}
+                    onChange={(e) => setContactNumber(e.target.value)}
+                    placeholder="e.g., +91 9876543210"
+                    className="field-input text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Emergency Contact No.</label>
+                  <input
+                    type="tel"
+                    value={emergencyContactNumber}
+                    onChange={(e) => setEmergencyContactNumber(e.target.value)}
+                    placeholder="e.g., +91 9876501234"
+                    className="field-input text-xs"
+                  />
+                </div>
               </div>
             </div>
 
@@ -788,7 +858,14 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                       value={salary[k] === 0 ? '' : salary[k]}
                       onChange={(e) => {
                         const clean = e.target.value.replace(/^0+(?=\d)/, '');
-                        setSalary((p) => ({ ...p, [k]: clean === '' ? 0 : Math.max(0, Number(clean) || 0) }));
+                        const val = clean === '' ? 0 : Math.max(0, Number(clean) || 0);
+                        setSalary((p) => ({
+                          ...p,
+                          [k]: val,
+                          ...(k === 'basicSalary' && autoSecurityDeposit
+                            ? { securityDeposit: Math.round(val * 0.1) }
+                            : {}),
+                        }));
                       }}
                       className="field-input py-1.5 text-xs"
                     />
@@ -796,8 +873,24 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                 ))}
               </div>
               <div className="border-t border-[#d8eee1] pt-2.5">
-                <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-[#a93b3b]">
-                  Default Monthly Deductions (Rs.)
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#a93b3b]">
+                    Default Monthly Deductions (Rs.)
+                  </div>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#cde6d8] bg-white px-2.5 py-0.5 text-[10.5px] font-bold text-[#157547]">
+                    <input
+                      type="checkbox"
+                      checked={autoSecurityDeposit}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAutoSecurityDeposit(checked);
+                        if (checked) {
+                          setSalary((p) => ({ ...p, securityDeposit: Math.round(p.basicSalary * 0.1) }));
+                        }
+                      }}
+                    />
+                    <span>Sec. Deposit: Auto 10% of Basic (Rs.{Math.round(salary.basicSalary * 0.1).toLocaleString('en-IN')})</span>
+                  </label>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
                   {(
@@ -808,22 +901,28 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                       ['esic', 'ESIC'],
                       ['securityDeposit', 'Sec. Deposit'],
                     ] as [keyof typeof salary, string][]
-                  ).map(([k, lbl]) => (
-                    <div key={k}>
-                      <label className="mb-0.5 block text-[10.5px] font-semibold text-[#556776]">{lbl}</label>
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="0"
-                        value={salary[k] === 0 ? '' : salary[k]}
-                        onChange={(e) => {
-                          const clean = e.target.value.replace(/^0+(?=\d)/, '');
-                          setSalary((p) => ({ ...p, [k]: clean === '' ? 0 : Math.max(0, Number(clean) || 0) }));
-                        }}
-                        className="field-input py-1.5 text-xs"
-                      />
-                    </div>
-                  ))}
+                  ).map(([k, lbl]) => {
+                    const isAutoSec = k === 'securityDeposit' && autoSecurityDeposit;
+                    return (
+                      <div key={k}>
+                        <label className="mb-0.5 block text-[10.5px] font-semibold text-[#556776]">
+                          {lbl}{isAutoSec ? ' (10%)' : ''}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={isAutoSec}
+                          placeholder="0"
+                          value={salary[k] === 0 ? '' : salary[k]}
+                          onChange={(e) => {
+                            const clean = e.target.value.replace(/^0+(?=\d)/, '');
+                            setSalary((p) => ({ ...p, [k]: clean === '' ? 0 : Math.max(0, Number(clean) || 0) }));
+                          }}
+                          className={`field-input py-1.5 text-xs ${isAutoSec ? 'bg-[#eef6f1] font-bold text-[#157547]' : ''}`}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

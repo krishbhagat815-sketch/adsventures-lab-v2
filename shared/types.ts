@@ -165,6 +165,10 @@ export interface UserProfile {
   isProbation?: boolean;
   /** Optional explicit joining date (YYYY-MM-DD) used for paid leave accrual & payroll slips. */
   dateOfJoining?: string;
+  /** Optional personal & emergency contact details. */
+  dateOfBirth?: string;
+  contactNumber?: string;
+  emergencyContactNumber?: string;
   /** Saved employee payroll/bank details auto-fetched inside Payroll & Salary Slips. */
   employeeCode?: string;
   bankName?: string;
@@ -185,6 +189,8 @@ export interface UserProfile {
     tds: number;
     esic: number;
     securityDeposit: number;
+    /** When true (default), securityDeposit auto-calculates as 10% of basicSalary. */
+    autoSecurityDeposit?: boolean;
   };
   /** Optional HR-assigned notice period details. */
   noticePeriod?: NoticePeriodInfo | null;

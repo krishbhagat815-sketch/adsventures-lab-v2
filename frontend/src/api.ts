@@ -294,6 +294,9 @@ export const api = {
       designation?: string;
       employeeCode?: string;
       dateOfJoining?: string;
+      dateOfBirth?: string;
+      contactNumber?: string;
+      emergencyContactNumber?: string;
       bankName?: string;
       bankAccountNumber?: string;
       ifscCode?: string;
@@ -315,6 +318,9 @@ export const api = {
         designation?: string;
         employeeCode?: string;
         dateOfJoining?: string;
+        dateOfBirth?: string;
+        contactNumber?: string;
+        emergencyContactNumber?: string;
         bankName?: string;
         bankAccountNumber?: string;
         ifscCode?: string;
@@ -525,6 +531,9 @@ export const api = {
       designation?: string;
       employeeCode?: string;
       dateOfJoining?: string;
+      dateOfBirth?: string;
+      contactNumber?: string;
+      emergencyContactNumber?: string;
       bankName?: string;
       bankAccountNumber?: string;
       ifscCode?: string;
@@ -545,6 +554,9 @@ export const api = {
         designation?: string;
         employeeCode?: string;
         dateOfJoining?: string;
+        dateOfBirth?: string;
+        contactNumber?: string;
+        emergencyContactNumber?: string;
         bankName?: string;
         bankAccountNumber?: string;
         ifscCode?: string;
