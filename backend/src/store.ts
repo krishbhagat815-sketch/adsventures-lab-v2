@@ -721,6 +721,24 @@ export const store = {
     return wf;
   },
 
+  async deleteWorkflow(id: string): Promise<boolean> {
+    if (useFirestore && db) {
+      const ref = db.collection('workflows').doc(id);
+      const snap = await ref.get();
+      if (!snap.exists) return false;
+      await ref.delete();
+      return true;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const res = await mdb.collection('workflows').deleteOne({ _id: id as any });
+      return res.deletedCount > 0;
+    }
+    const before = mem.workflows.length;
+    mem.workflows = mem.workflows.filter((w) => w.id !== id);
+    return mem.workflows.length < before;
+  },
+
   async addAudit(entry: Omit<AuditLog, 'id' | 'timestamp'>): Promise<void> {
     const log: AuditLog = {
       ...entry,

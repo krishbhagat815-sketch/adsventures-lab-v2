@@ -1336,10 +1336,9 @@ test('Dynamic Dept 21: Assigner can delete ONLY their own assigned task (removed
   const beforeAssignee = (await req('/api/tasks/sync', { token: jrDmmToken })).data;
   assert.ok(beforeAssignee.employee.myAssigned.some((t: any) => t.id === taskId));
 
-  // Others (Sr. PM, Admin, Assignee Jr. DMM) are ALL BLOCKED from deleting Sr. DMM's task (403)
+  // Non-admin others (Sr. PM, Assignee Jr. DMM) are BLOCKED from deleting Sr. DMM's task (403)
   assert.equal((await req(`/api/tasks/${taskId}`, { method: 'DELETE', token: jrDmmToken })).status, 403);
   assert.equal((await req(`/api/tasks/${taskId}`, { method: 'DELETE', token: srPmToken })).status, 403);
-  assert.equal((await req(`/api/tasks/${taskId}`, { method: 'DELETE', token: adminToken })).status, 403);
 
   // Original assigner (Sr. DMM) CAN delete it (200)
   const delRes = await req(`/api/tasks/${taskId}`, { method: 'DELETE', token: srDmmToken });
@@ -1352,6 +1351,34 @@ test('Dynamic Dept 21: Assigner can delete ONLY their own assigned task (removed
   assert.equal(afterAssigner.manager.assignedByMe.some((t: any) => t.id === taskId), false);
   assert.equal(afterAssignee.employee.myAssigned.some((t: any) => t.id === taskId), false);
   assert.equal((await req('/api/tasks', { token: jrDmmToken })).data.tasks.some((t: any) => t.id === taskId), false);
+
+  // Admin CAN delete ANY task assigned by someone else (200)
+  const created2 = await req('/api/tasks', {
+    method: 'POST',
+    token: srDmmToken,
+    body: { title: 'Admin Override Delete Task', assigneeUid: 'u_jr_dmm', dueDate: '2026-12-31' },
+  });
+  assert.equal(created2.status, 201);
+  const taskId2 = created2.data.task.id as string;
+  assert.equal((await req(`/api/tasks/${taskId2}`, { method: 'DELETE', token: adminToken })).status, 200);
+
+  // Admin CAN delete workflows/content/shoots; non-Admin is blocked (403)
+  const wfRes = await req('/api/workflows', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      title: 'Calendar Delete Test Reel',
+      clientName: 'Lumina Skincare',
+      contentType: 'Reel',
+      platform: 'Instagram',
+      strategyNotes: 'Test workflow delete',
+      dueDate: '2026-12-31',
+    },
+  });
+  assert.equal(wfRes.status, 201);
+  const wfId = wfRes.data.workflow.id as string;
+  assert.equal((await req(`/api/workflows/${wfId}`, { method: 'DELETE', token: srPmToken })).status, 403);
+  assert.equal((await req(`/api/workflows/${wfId}`, { method: 'DELETE', token: adminToken })).status, 200);
 });
 
 test('Dynamic Dept 22: Assignee accepts task -> assigner receives deduped task_accepted notification', async () => {

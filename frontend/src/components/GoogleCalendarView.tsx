@@ -4,13 +4,14 @@ import {
   ChevronRight,
   Clock,
   Plus,
+  Trash2,
   Video,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { A4NoteSheetModal, A4NoteTrigger } from './A4NoteSheetModal';
-import { subscribeTaskSync } from './liveSync';
+import { broadcastTaskSync, subscribeTaskSync } from './liveSync';
 import { RoleBadge } from './RoleBadge';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_META, type Role, type TaskItem, type TaskPriority, type WorkflowItem } from '../types';
@@ -22,6 +23,7 @@ interface CalEvent {
   id: string;
   taskId?: string;
   workflowId?: string;
+  assignedByUid?: string;
   title: string;
   date: string; // YYYY-MM-DD
   category: CalCategory;
@@ -125,6 +127,7 @@ export function GoogleCalendarView() {
   const [toastMsg, setToastMsg] = useState<string>('');
   const [moveDateInput, setMoveDateInput] = useState<string>('');
   const [savingMove, setSavingMove] = useState(false);
+  const [deletingEvent, setDeletingEvent] = useState(false);
 
   const showToast = (text: string) => {
     setToastMsg(text);
@@ -154,6 +157,7 @@ export function GoogleCalendarView() {
       out.push({
         id: `t_${t.id}`,
         taskId: t.id,
+        assignedByUid: t.assignedByUid,
         title: t.title,
         date: t.dueDate,
         category: 'task',
@@ -325,6 +329,38 @@ export function GoogleCalendarView() {
   };
 
   const canReschedule = Boolean(user && user.role !== 'client');
+
+  const canDeleteEvent = (ev: CalEvent): boolean => {
+    if (!user) return false;
+    if (user.role === 'admin') return Boolean(ev.taskId || ev.workflowId);
+    return Boolean(ev.taskId && ev.assignedByUid === user.uid);
+  };
+
+  const handleDeleteEvent = async (ev: CalEvent) => {
+    if (!canDeleteEvent(ev)) return;
+    const label = ev.taskId ? 'task' : ev.category === 'shoot' ? 'shoot item' : 'content/workflow item';
+    const confirmed = window.confirm(
+      `Delete "${ev.title}"?\n\nThis will permanently remove this ${label} from the calendar.`
+    );
+    if (!confirmed) return;
+    setDeletingEvent(true);
+    try {
+      if (ev.taskId) {
+        await api.deleteTask(ev.taskId);
+        setTasks((prev) => prev.filter((t) => t.id !== ev.taskId));
+      } else if (ev.workflowId) {
+        await api.deleteWorkflow(ev.workflowId);
+        setWorkflows((prev) => prev.filter((w) => w.id !== ev.workflowId));
+      }
+      setSelectedEvent(null);
+      broadcastTaskSync();
+      showToast(`Deleted "${ev.title}".`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete item.');
+    } finally {
+      setDeletingEvent(false);
+    }
+  };
 
   const parseDragPayload = (raw: string): DragPayload | null => {
     if (!raw) return draggingItem;
@@ -998,6 +1034,20 @@ export function GoogleCalendarView() {
                       </label>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {canDeleteEvent(selectedEvent) && (
+                <div className="flex justify-end border-t border-[#edf1f4] pt-3">
+                  <button
+                    type="button"
+                    disabled={deletingEvent}
+                    onClick={() => handleDeleteEvent(selectedEvent)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {deletingEvent ? 'Deleting…' : 'Delete from Calendar'}
+                  </button>
                 </div>
               )}
             </div>

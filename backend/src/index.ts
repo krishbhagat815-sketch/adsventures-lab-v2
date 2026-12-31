@@ -2582,7 +2582,7 @@ app.put('/api/me/preferences', async (req, res) => {
   res.json({ ok: true, user: sanitizeUser(updated!) });
 });
 
-// Delete Task — STRICTLY ONLY the user who personally assigned it can delete it!
+// Delete Task — Admin can delete ANY task; non-Admin users can delete ONLY tasks they personally assigned.
 // Removes the task from BOTH the assigner's and the assignee's pages (+ cleans linked notifications).
 app.delete('/api/tasks/:id', async (req, res) => {
   const actor = req.user!;
@@ -2596,9 +2596,9 @@ app.delete('/api/tasks/:id', async (req, res) => {
     res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
     return;
   }
-  if (task.assignedByUid !== actor.uid) {
+  if (actor.role !== 'admin' && task.assignedByUid !== actor.uid) {
     res.status(403).json({
-      error: 'Only the person who assigned this task can delete it. You cannot delete tasks assigned by someone else.',
+      error: 'Only Admin or the person who assigned this task can delete it.',
     });
     return;
   }
@@ -2615,6 +2615,33 @@ app.delete('/api/tasks/:id', async (req, res) => {
     message: `${actor.displayName} deleted task "${task.title}" (removed for assignee ${ROLE_META[task.assigneeRole].short} too).`,
   });
   res.json({ ok: true, deletedId: taskId });
+});
+
+// Delete Workflow / Content / Shoot — strictly Admin only.
+app.delete('/api/workflows/:id', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only Admin can delete content/workflow/shoot items.' });
+    return;
+  }
+  const wfId = String(req.params.id);
+  const wf = await store.getWorkflow(wfId);
+  if (!wf) {
+    res.status(404).json({ error: 'Workflow item not found.' });
+    return;
+  }
+  const deleted = await store.deleteWorkflow(wfId);
+  if (!deleted) {
+    res.status(404).json({ error: 'Workflow item not found.' });
+    return;
+  }
+  await store.addAudit({
+    category: 'workflow',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    message: `Admin ${actor.displayName} deleted workflow "${wf.clientName}: ${wf.title}".`,
+  });
+  res.json({ ok: true, deletedId: wfId });
 });
 
 // Workflows (Diagram 5 exact pipeline)

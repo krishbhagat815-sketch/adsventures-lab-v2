@@ -459,7 +459,7 @@ export function TasksPage({
   };
 
   const handleDeleteTask = async (task: TaskItem) => {
-    if (task.assignedByUid !== user?.uid) return;
+    if (user?.role !== 'admin' && task.assignedByUid !== user?.uid) return;
     const confirmed = window.confirm(
       `Delete "${task.title}"?\n\nThis will permanently remove this task from both your page and the assigned employee's page.`
     );
@@ -776,12 +776,12 @@ export function TasksPage({
                                 Review
                               </button>
                             )}
-                          {task.assignedByUid === user?.uid && (
+                          {(user?.role === 'admin' || task.assignedByUid === user?.uid) && (
                             <button
                               type="button"
                               disabled={actionBusy}
                               onClick={() => handleDeleteTask(task)}
-                              title="Delete task you assigned"
+                              title={user?.role === 'admin' ? 'Delete task (Admin)' : 'Delete task you assigned'}
                               className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                             >
                               <Trash2 className="h-3 w-3" /> Delete
@@ -1498,7 +1498,7 @@ export function TasksPage({
               )}
 
               {/* Activity & Review History Timeline */}
-              {selectedTask.assignedByUid === user?.uid && (
+              {(user?.role === 'admin' || selectedTask.assignedByUid === user?.uid) && (
                 <div className="mt-4 flex justify-end border-t border-[#edf1f4] pt-3">
                   <button
                     type="button"

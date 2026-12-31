@@ -475,6 +475,10 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  deleteWorkflow: (id: string) =>
+    request<{ ok: boolean; deletedId: string }>(`/api/workflows/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   createWorkflow: (body: { title: string; description?: string; clientName: string; contentType: WorkflowItem['contentType']; platform: WorkflowItem['platform']; strategyNotes: string; dueDate: string }) =>
     request<{ workflow: WorkflowItem }>('/api/workflows', { method: 'POST', body: JSON.stringify(body) }),
   workflowAction: (id: string, body: Record<string, unknown>) =>
