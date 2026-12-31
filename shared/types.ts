@@ -400,6 +400,8 @@ export interface TaskItem {
   /** Optional start date (YYYY-MM-DD) for multi-day calendar tasks. */
   startDate?: string | null;
   dueDate: string;
+  /** Optional scheduled time in 24h HH:MM format (e.g. '10:00'). */
+  startTime?: string | null;
   /** Optional custom calendar display hex colour (e.g. '#e11d48'). */
   color?: string | null;
   workflowId?: string | null;
@@ -547,6 +549,8 @@ export interface WorkflowItem {
   assets: AssetVersion[];
   history: WorkflowEvent[];
   dueDate: string;
+  /** Optional scheduled time in 24h HH:MM format (e.g. '14:00'). */
+  startTime?: string | null;
   color?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -864,6 +868,8 @@ export interface PersonalCalendarNote {
   content: string;
   startDate?: string | null;
   date: string; // YYYY-MM-DD (Deadline / main date)
+  /** Optional scheduled time in 24h HH:MM format (e.g. '11:30'). */
+  startTime?: string | null;
   color?: string | null;
   createdAt: string;
   updatedAt: string;

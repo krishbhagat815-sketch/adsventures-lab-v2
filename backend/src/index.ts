@@ -1813,6 +1813,7 @@ app.post('/api/tasks', async (req, res) => {
     priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     dueDate: z.string().min(4),
+    startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
     workflowId: z.string().nullable().optional(),
   });
@@ -1863,6 +1864,7 @@ app.post('/api/tasks', async (req, res) => {
     status: 'assigned',
     startDate: parsed.data.startDate ?? null,
     dueDate: parsed.data.dueDate,
+    startTime: parsed.data.startTime ?? null,
     color: parsed.data.color ?? null,
     workflowId: parsed.data.workflowId ?? null,
     attachments: [],
@@ -2549,11 +2551,12 @@ app.patch('/api/tasks/:id/reschedule', async (req, res) => {
   const schema = z.object({
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid date or colour value.' });
+    res.status(400).json({ error: 'Invalid date, time, or colour value.' });
     return;
   }
   const nextStart = parsed.data.startDate !== undefined ? parsed.data.startDate : task.startDate ?? null;
@@ -2564,13 +2567,20 @@ app.patch('/api/tasks/:id/reschedule', async (req, res) => {
   }
   const prevStart = task.startDate ?? null;
   const prevDate = task.dueDate;
+  const prevTime = task.startTime ?? null;
   if (parsed.data.startDate !== undefined) task.startDate = parsed.data.startDate;
   if (parsed.data.dueDate !== undefined) task.dueDate = parsed.data.dueDate;
+  if (parsed.data.startTime !== undefined) task.startTime = parsed.data.startTime;
   if (parsed.data.color !== undefined) task.color = parsed.data.color;
   task.updatedAt = new Date().toISOString();
-  if ((parsed.data.dueDate && parsed.data.dueDate !== prevDate) || (parsed.data.startDate !== undefined && parsed.data.startDate !== prevStart)) {
+  if (
+    (parsed.data.dueDate && parsed.data.dueDate !== prevDate) ||
+    (parsed.data.startDate !== undefined && parsed.data.startDate !== prevStart) ||
+    (parsed.data.startTime !== undefined && parsed.data.startTime !== prevTime)
+  ) {
     const rangeLabel = task.startDate ? `${task.startDate} → ${task.dueDate}` : task.dueDate;
-    appendTaskHistory(task, actor, `Rescheduled on calendar: ${rangeLabel}`, task.status);
+    const timeSuffix = task.startTime ? ` @ ${task.startTime}` : '';
+    appendTaskHistory(task, actor, `Rescheduled on calendar: ${rangeLabel}${timeSuffix}`, task.status);
   }
   await store.saveTask(task);
   res.json({ ok: true, task });
@@ -2592,6 +2602,7 @@ app.post('/api/calendar/notes', async (req, res) => {
     content: z.string().max(6000).default(''),
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -2611,6 +2622,7 @@ app.post('/api/calendar/notes', async (req, res) => {
     content: parsed.data.content,
     startDate: parsed.data.startDate ?? null,
     date: parsed.data.date,
+    startTime: parsed.data.startTime ?? null,
     color: parsed.data.color ?? '#0f766e',
     createdAt: now,
     updatedAt: now,
@@ -2635,6 +2647,7 @@ app.patch('/api/calendar/notes/:id', async (req, res) => {
     content: z.string().max(6000).optional(),
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -2652,6 +2665,7 @@ app.patch('/api/calendar/notes/:id', async (req, res) => {
   if (parsed.data.content !== undefined) note.content = parsed.data.content;
   if (parsed.data.startDate !== undefined) note.startDate = parsed.data.startDate;
   if (parsed.data.date !== undefined) note.date = parsed.data.date;
+  if (parsed.data.startTime !== undefined) note.startTime = parsed.data.startTime;
   if (parsed.data.color !== undefined) note.color = parsed.data.color;
   note.updatedAt = new Date().toISOString();
   await store.savePersonalNote(note);
@@ -2952,23 +2966,29 @@ app.patch('/api/workflows/:id/reschedule', async (req, res) => {
   }
   const schema = z.object({
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid date or colour value.' });
+    res.status(400).json({ error: 'Invalid date, time, or colour value.' });
     return;
   }
   const prevDate = wf.dueDate;
+  const prevTime = wf.startTime ?? null;
   if (parsed.data.dueDate !== undefined) wf.dueDate = parsed.data.dueDate;
+  if (parsed.data.startTime !== undefined) wf.startTime = parsed.data.startTime;
   if (parsed.data.color !== undefined) wf.color = parsed.data.color;
   const now = new Date().toISOString();
   wf.updatedAt = now;
-  if (parsed.data.dueDate && parsed.data.dueDate !== prevDate) {
+  if (
+    (parsed.data.dueDate && parsed.data.dueDate !== prevDate) ||
+    (parsed.data.startTime !== undefined && parsed.data.startTime !== prevTime)
+  ) {
     wf.history.push({
       id: `we_${crypto.randomBytes(4).toString('hex')}`,
       stage: wf.stage,
-      action: `Rescheduled on calendar: ${prevDate} → ${parsed.data.dueDate}`,
+      action: `Rescheduled on calendar: ${wf.dueDate}${wf.startTime ? ` @ ${wf.startTime}` : ''}`,
       actorUid: actor.uid,
       actorRole: actor.role,
       timestamp: now,
