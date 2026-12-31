@@ -21,6 +21,7 @@ type CalCategory = 'task' | 'workflow' | 'shoot';
 interface CalEvent {
   id: string;
   taskId?: string;
+  workflowId?: string;
   title: string;
   date: string; // YYYY-MM-DD
   category: CalCategory;
@@ -33,6 +34,8 @@ interface CalEvent {
   clientName?: string;
   color?: string | null;
 }
+
+type DragPayload = { kind: 'task' | 'workflow'; id: string };
 
 const COLOR_PRESETS = [
   '#1a73e8', // Blue
@@ -117,7 +120,7 @@ export function GoogleCalendarView() {
   const [createColor, setCreateColor] = useState<string>('#1a73e8');
   const [createError, setCreateError] = useState('');
   const [creating, setCreating] = useState(false);
-  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [draggingItem, setDraggingItem] = useState<DragPayload | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string>('');
   const [moveDateInput, setMoveDateInput] = useState<string>('');
@@ -167,6 +170,7 @@ export function GoogleCalendarView() {
       const isShoot = ['pm_requirements', 'production_coord', 'shooting', 'raw_footage_review'].includes(w.stage);
       out.push({
         id: `w_${w.id}`,
+        workflowId: w.id,
         title: `${w.clientName}: ${w.title}`,
         date: w.dueDate,
         category: isShoot ? 'shoot' : 'workflow',
@@ -176,6 +180,7 @@ export function GoogleCalendarView() {
         done: w.stage === 'published' || w.stage === 'reported',
         description: w.description || w.strategyNotes,
         clientName: w.clientName,
+        color: w.color || null,
       });
     }
     return filter === 'all' ? out : out.filter((e) => e.category === filter);
@@ -319,33 +324,78 @@ export function GoogleCalendarView() {
     }
   };
 
-  const handleRescheduleTask = async (taskId: string, newDate: string) => {
-    const existing = tasks.find((t) => t.id === taskId);
-    if (!existing || existing.dueDate === newDate) return;
-    // Optimistic UI update
-    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, dueDate: newDate } : t)));
+  const canReschedule = Boolean(user && user.role !== 'client');
+
+  const parseDragPayload = (raw: string): DragPayload | null => {
+    if (!raw) return draggingItem;
     try {
-      await api.rescheduleTask(taskId, { dueDate: newDate });
-      showToast(`Moved "${existing.title}" → ${newDate}`);
-      setSelectedEvent((cur) => (cur && cur.taskId === taskId ? { ...cur, date: newDate } : cur));
+      const parsed = JSON.parse(raw) as Partial<DragPayload>;
+      if ((parsed.kind === 'task' || parsed.kind === 'workflow') && typeof parsed.id === 'string' && parsed.id) {
+        return { kind: parsed.kind, id: parsed.id };
+      }
+    } catch {
+      // Fallback for plain string task id
+      return { kind: 'task', id: raw };
+    }
+    return draggingItem;
+  };
+
+  const handleRescheduleItem = async (payload: DragPayload, newDate: string) => {
+    if (payload.kind === 'task') {
+      const existing = tasks.find((t) => t.id === payload.id);
+      if (!existing || existing.dueDate === newDate) return;
+      setTasks((prev) => prev.map((t) => (t.id === payload.id ? { ...t, dueDate: newDate } : t)));
+      try {
+        await api.rescheduleTask(payload.id, { dueDate: newDate });
+        showToast(`Moved "${existing.title}" → ${newDate}`);
+        setSelectedEvent((cur) => (cur && cur.taskId === payload.id ? { ...cur, date: newDate } : cur));
+      } catch (err) {
+        setTasks((prev) => prev.map((t) => (t.id === payload.id ? existing : t)));
+        showToast(err instanceof Error ? err.message : 'Could not move task.');
+      }
+      return;
+    }
+
+    const existingWf = workflows.find((w) => w.id === payload.id);
+    if (!existingWf || existingWf.dueDate === newDate) return;
+    setWorkflows((prev) => prev.map((w) => (w.id === payload.id ? { ...w, dueDate: newDate } : w)));
+    try {
+      await api.rescheduleWorkflow(payload.id, { dueDate: newDate });
+      showToast(`Moved "${existingWf.clientName}: ${existingWf.title}" → ${newDate}`);
+      setSelectedEvent((cur) => (cur && cur.workflowId === payload.id ? { ...cur, date: newDate } : cur));
     } catch (err) {
-      // Revert on error
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? existing : t)));
-      showToast(err instanceof Error ? err.message : 'Could not move task.');
+      setWorkflows((prev) => prev.map((w) => (w.id === payload.id ? existingWf : w)));
+      showToast(err instanceof Error ? err.message : 'Could not move item.');
     }
   };
 
-  const handleUpdateTaskColor = async (taskId: string, color: string | null) => {
-    const existing = tasks.find((t) => t.id === taskId);
-    if (!existing) return;
-    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, color } : t)));
-    setSelectedEvent((cur) => (cur && cur.taskId === taskId ? { ...cur, color } : cur));
-    try {
-      await api.rescheduleTask(taskId, { color });
-      showToast(color ? 'Custom colour updated!' : 'Reset to default colour.');
-    } catch (err) {
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? existing : t)));
-      showToast(err instanceof Error ? err.message : 'Could not update colour.');
+  const handleUpdateEventColor = async (ev: CalEvent, color: string | null) => {
+    if (ev.taskId) {
+      const existing = tasks.find((t) => t.id === ev.taskId);
+      if (!existing) return;
+      setTasks((prev) => prev.map((t) => (t.id === ev.taskId ? { ...t, color } : t)));
+      setSelectedEvent((cur) => (cur && cur.taskId === ev.taskId ? { ...cur, color } : cur));
+      try {
+        await api.rescheduleTask(ev.taskId, { color });
+        showToast(color ? 'Custom colour updated!' : 'Reset to default colour.');
+      } catch (err) {
+        setTasks((prev) => prev.map((t) => (t.id === ev.taskId ? existing : t)));
+        showToast(err instanceof Error ? err.message : 'Could not update colour.');
+      }
+      return;
+    }
+    if (ev.workflowId) {
+      const existingWf = workflows.find((w) => w.id === ev.workflowId);
+      if (!existingWf) return;
+      setWorkflows((prev) => prev.map((w) => (w.id === ev.workflowId ? { ...w, color } : w)));
+      setSelectedEvent((cur) => (cur && cur.workflowId === ev.workflowId ? { ...cur, color } : cur));
+      try {
+        await api.rescheduleWorkflow(ev.workflowId, { color });
+        showToast(color ? 'Custom colour updated!' : 'Reset to default colour.');
+      } catch (err) {
+        setWorkflows((prev) => prev.map((w) => (w.id === ev.workflowId ? existingWf : w)));
+        showToast(err instanceof Error ? err.message : 'Could not update colour.');
+      }
     }
   };
 
@@ -473,7 +523,7 @@ export function GoogleCalendarView() {
                     key={cell.key}
                     onClick={() => setDayModalKey(cell.key)}
                     onDragOver={(e) => {
-                      if (!draggingTaskId) return;
+                      if (!draggingItem) return;
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       if (dragOverDate !== cell.key) setDragOverDate(cell.key);
@@ -483,10 +533,10 @@ export function GoogleCalendarView() {
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      const droppedId = e.dataTransfer.getData('text/plain') || draggingTaskId;
+                      const payload = parseDragPayload(e.dataTransfer.getData('text/plain'));
                       setDragOverDate(null);
-                      setDraggingTaskId(null);
-                      if (droppedId) void handleRescheduleTask(droppedId, cell.key);
+                      setDraggingItem(null);
+                      if (payload) void handleRescheduleItem(payload, cell.key);
                     }}
                     className={`flex min-h-[104px] cursor-pointer flex-col border-b border-r border-[#e8eaed] p-1.5 transition hover:bg-[#f8fbff] ${
                       isDropTarget
@@ -518,20 +568,25 @@ export function GoogleCalendarView() {
                       {visible.map((ev) => {
                         const st = eventPillStyle(ev);
                         const customStyle = customEventInlineStyle(ev.color);
-                        const isDraggable = Boolean(ev.taskId);
+                        const payload: DragPayload | null = ev.taskId
+                          ? { kind: 'task', id: ev.taskId }
+                          : ev.workflowId
+                            ? { kind: 'workflow', id: ev.workflowId }
+                            : null;
+                        const isDraggable = canReschedule && Boolean(payload);
                         return (
                           <button
                             key={ev.id}
                             type="button"
                             draggable={isDraggable}
                             onDragStart={(e) => {
-                              if (!ev.taskId) return;
-                              setDraggingTaskId(ev.taskId);
-                              e.dataTransfer.setData('text/plain', ev.taskId);
+                              if (!payload || !isDraggable) return;
+                              setDraggingItem(payload);
+                              e.dataTransfer.setData('text/plain', JSON.stringify(payload));
                               e.dataTransfer.effectAllowed = 'move';
                             }}
                             onDragEnd={() => {
-                              setDraggingTaskId(null);
+                              setDraggingItem(null);
                               setDragOverDate(null);
                             }}
                             onClick={(e) => {
@@ -614,7 +669,7 @@ export function GoogleCalendarView() {
                   <div
                     key={wd.key}
                     onDragOver={(e) => {
-                      if (!draggingTaskId) return;
+                      if (!draggingItem) return;
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       if (dragOverDate !== wd.key) setDragOverDate(wd.key);
@@ -624,10 +679,10 @@ export function GoogleCalendarView() {
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      const droppedId = e.dataTransfer.getData('text/plain') || draggingTaskId;
+                      const payload = parseDragPayload(e.dataTransfer.getData('text/plain'));
                       setDragOverDate(null);
-                      setDraggingTaskId(null);
-                      if (droppedId) void handleRescheduleTask(droppedId, wd.key);
+                      setDraggingItem(null);
+                      if (payload) void handleRescheduleItem(payload, wd.key);
                     }}
                     className={`min-h-[68px] space-y-1 border-r border-[#e8eaed] p-1.5 last:border-r-0 transition ${
                       isDropTarget ? 'ring-2 ring-inset ring-[#1a73e8] bg-[#e8f0fe]/60' : ''
@@ -636,24 +691,30 @@ export function GoogleCalendarView() {
                     {list.map((ev) => {
                       const st = eventPillStyle(ev);
                       const customStyle = customEventInlineStyle(ev.color);
-                      const isDraggable = Boolean(ev.taskId);
+                      const payload: DragPayload | null = ev.taskId
+                        ? { kind: 'task', id: ev.taskId }
+                        : ev.workflowId
+                          ? { kind: 'workflow', id: ev.workflowId }
+                          : null;
+                      const isDraggable = canReschedule && Boolean(payload);
                       return (
                         <button
                           key={ev.id}
                           type="button"
                           draggable={isDraggable}
                           onDragStart={(e) => {
-                            if (!ev.taskId) return;
-                            setDraggingTaskId(ev.taskId);
-                            e.dataTransfer.setData('text/plain', ev.taskId);
+                            if (!payload || !isDraggable) return;
+                            setDraggingItem(payload);
+                            e.dataTransfer.setData('text/plain', JSON.stringify(payload));
                             e.dataTransfer.effectAllowed = 'move';
                           }}
                           onDragEnd={() => {
-                            setDraggingTaskId(null);
+                            setDraggingItem(null);
                             setDragOverDate(null);
                           }}
                           onClick={() => setSelectedEvent(ev)}
                           style={customStyle}
+                          title={isDraggable ? `${ev.title} — Drag to another date to reschedule` : ev.title}
                           className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-1 text-left text-[11px] font-medium ${
                             isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
                           } ${customStyle ? '' : st.pill}`}
@@ -816,7 +877,7 @@ export function GoogleCalendarView() {
           <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#137333]" /> Completed / Published</span>
         </div>
         <span className="text-[10.5px] font-medium text-[#70757a]">
-          Tip: Drag &amp; drop any task to another date to reschedule it
+          Tip: Drag &amp; drop any task, content, shoot, or completed item to another date
         </span>
       </div>
 
@@ -862,11 +923,11 @@ export function GoogleCalendarView() {
                 </button>
               )}
 
-              {selectedEvent.taskId && (
+              {canReschedule && (selectedEvent.taskId || selectedEvent.workflowId) && (
                 <div className="space-y-3 border-t border-[#edf1f4] pt-3">
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[#556776]">
-                      Move Task to Another Date
+                      Move to Another Date
                     </label>
                     <div className="flex items-center gap-2">
                       <input
@@ -879,9 +940,15 @@ export function GoogleCalendarView() {
                         type="button"
                         disabled={savingMove || !moveDateInput || moveDateInput === selectedEvent.date}
                         onClick={async () => {
-                          if (!selectedEvent.taskId || !moveDateInput) return;
+                          if (!moveDateInput) return;
+                          const payload: DragPayload | null = selectedEvent.taskId
+                            ? { kind: 'task', id: selectedEvent.taskId }
+                            : selectedEvent.workflowId
+                              ? { kind: 'workflow', id: selectedEvent.workflowId }
+                              : null;
+                          if (!payload) return;
                           setSavingMove(true);
-                          await handleRescheduleTask(selectedEvent.taskId, moveDateInput);
+                          await handleRescheduleItem(payload, moveDateInput);
                           setSavingMove(false);
                         }}
                         className="btn-primary py-1.5 text-xs"
@@ -897,7 +964,7 @@ export function GoogleCalendarView() {
                       {selectedEvent.color && (
                         <button
                           type="button"
-                          onClick={() => handleUpdateTaskColor(selectedEvent.taskId!, null)}
+                          onClick={() => handleUpdateEventColor(selectedEvent, null)}
                           className="text-[10.5px] font-semibold text-[#4e6c87] hover:underline"
                         >
                           Reset Default
@@ -909,7 +976,7 @@ export function GoogleCalendarView() {
                         <button
                           key={hex}
                           type="button"
-                          onClick={() => handleUpdateTaskColor(selectedEvent.taskId!, hex)}
+                          onClick={() => handleUpdateEventColor(selectedEvent, hex)}
                           style={{ backgroundColor: hex }}
                           aria-label={`Set colour ${hex}`}
                           className={`h-6 w-6 rounded-full border-2 transition ${
@@ -924,7 +991,7 @@ export function GoogleCalendarView() {
                         <input
                           type="color"
                           value={selectedEvent.color || '#1a73e8'}
-                          onChange={(e) => handleUpdateTaskColor(selectedEvent.taskId!, e.target.value)}
+                          onChange={(e) => handleUpdateEventColor(selectedEvent, e.target.value)}
                           className="h-3.5 w-3.5 cursor-pointer border-0 bg-transparent p-0"
                         />
                         Custom

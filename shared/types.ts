@@ -537,6 +537,7 @@ export interface WorkflowItem {
   assets: AssetVersion[];
   history: WorkflowEvent[];
   dueDate: string;
+  color?: string | null;
   createdAt: string;
   updatedAt: string;
 }

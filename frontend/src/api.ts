@@ -470,6 +470,11 @@ export const api = {
       request<{ ok: boolean; updated: number }>('/api/notifications/read-all', { method: 'POST' }),
   },
   workflows: () => request<{ workflows: WorkflowItem[] }>('/api/workflows'),
+  rescheduleWorkflow: (id: string, body: { dueDate?: string; color?: string | null }) =>
+    request<{ ok: boolean; workflow: WorkflowItem }>(`/api/workflows/${encodeURIComponent(id)}/reschedule`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
   createWorkflow: (body: { title: string; description?: string; clientName: string; contentType: WorkflowItem['contentType']; platform: WorkflowItem['platform']; strategyNotes: string; dueDate: string }) =>
     request<{ workflow: WorkflowItem }>('/api/workflows', { method: 'POST', body: JSON.stringify(body) }),
   workflowAction: (id: string, body: Record<string, unknown>) =>

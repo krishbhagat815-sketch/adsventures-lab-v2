@@ -64,7 +64,6 @@ export function TasksPage({
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [clientFilter, setClientFilter] = useState<string>('all');
   const [memberFilter, setMemberFilter] = useState<string>('all');
-  const [typeFilter, setTypeFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<(typeof TASK_TABS)[number]>('All');
 
@@ -267,7 +266,7 @@ export function TasksPage({
   }, [tasks, wfMap, userMap]);
 
   const filtered = useMemo(() => {
-    return rows.filter(({ task, wf, clientName, contentType }) => {
+    return rows.filter(({ task, wf, clientName }) => {
       if (search.trim()) {
         const q = search.toLowerCase();
         if (!task.title.toLowerCase().includes(q) && !task.description.toLowerCase().includes(q) && !clientName.toLowerCase().includes(q)) {
@@ -277,7 +276,6 @@ export function TasksPage({
       if (deptFilter !== 'all' && task.department !== deptFilter) return false;
       if (clientFilter !== 'all' && clientName !== clientFilter) return false;
       if (memberFilter !== 'all' && task.assigneeUid !== memberFilter) return false;
-      if (typeFilter !== 'all' && contentType !== typeFilter) return false;
       if (priorityFilter !== 'all' && task.priority !== priorityFilter) return false;
 
       if (activeTab === 'Today' && task.dueDate !== today) return false;
@@ -295,14 +293,13 @@ export function TasksPage({
       if (activeTab === 'Extra Tasks' && Boolean(task.workflowId)) return false;
       return true;
     });
-  }, [rows, search, deptFilter, clientFilter, memberFilter, typeFilter, priorityFilter, activeTab, today, tomorrow]);
+  }, [rows, search, deptFilter, clientFilter, memberFilter, priorityFilter, activeTab, today, tomorrow]);
 
   const clearFilters = () => {
     setSearch('');
     setDeptFilter('all');
     setClientFilter('all');
     setMemberFilter('all');
-    setTypeFilter('all');
     setPriorityFilter('all');
     setActiveTab('All');
   };
@@ -552,15 +549,6 @@ export function TasksPage({
         <select value={memberFilter} onChange={(e) => setMemberFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">
           <option value="all">All team members</option>
           {assignableTargets.map((u) => <option key={u.uid} value={u.uid}>{u.displayName}</option>)}
-        </select>
-
-        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">
-          <option value="all">All content types</option>
-          <option value="Reel">Reel</option>
-          <option value="Poster">Poster</option>
-          <option value="Carousel">Carousel</option>
-          <option value="Promo Video">Promo Video</option>
-          <option value="Task">Task</option>
         </select>
 
         <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">

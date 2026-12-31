@@ -2695,6 +2695,46 @@ app.post('/api/workflows', async (req, res) => {
   res.status(201).json({ workflow: wf });
 });
 
+// Reschedule workflow/content/shoot dueDate (drag-and-drop on calendar) and/or update custom calendar colour.
+app.patch('/api/workflows/:id/reschedule', async (req, res) => {
+  const actor = req.user!;
+  if (actor.role === 'client' || actor.role === 'hr_manager') {
+    res.status(403).json({ error: 'You are not allowed to reschedule content workflow items.' });
+    return;
+  }
+  const wf = await store.getWorkflow(String(req.params.id));
+  if (!wf) {
+    res.status(404).json({ error: 'Workflow item not found.' });
+    return;
+  }
+  const schema = z.object({
+    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid date or colour value.' });
+    return;
+  }
+  const prevDate = wf.dueDate;
+  if (parsed.data.dueDate !== undefined) wf.dueDate = parsed.data.dueDate;
+  if (parsed.data.color !== undefined) wf.color = parsed.data.color;
+  const now = new Date().toISOString();
+  wf.updatedAt = now;
+  if (parsed.data.dueDate && parsed.data.dueDate !== prevDate) {
+    wf.history.push({
+      id: `we_${crypto.randomBytes(4).toString('hex')}`,
+      stage: wf.stage,
+      action: `Rescheduled on calendar: ${prevDate} → ${parsed.data.dueDate}`,
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      timestamp: now,
+    });
+  }
+  await store.saveWorkflow(wf);
+  res.json({ ok: true, workflow: wf });
+});
+
 app.post('/api/workflows/:id/action', async (req, res) => {
   const actor = req.user!;
   const wf = await store.getWorkflow(req.params.id);
