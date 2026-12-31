@@ -2674,6 +2674,90 @@ app.delete('/api/calendar/notes/:id', async (req, res) => {
   res.json({ ok: true, deletedId: noteId });
 });
 
+// Opt-in Calendar Sharing & Sync between employees (read-only for viewers; owner retains full control)
+app.get('/api/calendar/sharing', async (req, res) => {
+  const actor = req.user!;
+  const allUsers = await store.listUsers();
+  const current = allUsers.find((u) => u.uid === actor.uid);
+  const sharedWithUids = Array.isArray(current?.sharedCalendarWithUids)
+    ? current!.sharedCalendarWithUids.filter((uid) => uid !== actor.uid)
+    : [];
+  const availableMembers = allUsers
+    .filter((u) => {
+      if (!u.active || u.uid === actor.uid || u.role === 'client') return false;
+      // Keep Admin strictly hidden from non-Admin listings
+      if (actor.role !== 'admin' && u.role === 'admin') return false;
+      return true;
+    })
+    .map((u) => ({
+      uid: u.uid,
+      displayName: u.displayName,
+      role: u.role,
+      departmentSlug: resolveUserDepartmentSlug(u),
+    }));
+  const sharedWithMe = allUsers
+    .filter(
+      (u) =>
+        u.active &&
+        u.uid !== actor.uid &&
+        Array.isArray(u.sharedCalendarWithUids) &&
+        u.sharedCalendarWithUids.includes(actor.uid)
+    )
+    .map((u) => ({
+      uid: u.uid,
+      displayName: u.displayName,
+      role: u.role,
+      departmentSlug: resolveUserDepartmentSlug(u),
+    }));
+  res.json({ sharedWithUids, sharedWithMe, availableMembers });
+});
+
+app.put('/api/calendar/sharing', async (req, res) => {
+  const actor = req.user!;
+  const schema = z.object({
+    sharedWithUids: z.array(z.string().min(1)).max(200),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid calendar sharing list.' });
+    return;
+  }
+  const allUsers = await store.listUsers();
+  const allowedIds = new Set(
+    allUsers
+      .filter((u) => u.active && u.uid !== actor.uid && u.role !== 'client' && (actor.role === 'admin' || u.role !== 'admin'))
+      .map((u) => u.uid)
+  );
+  const cleaned = Array.from(new Set(parsed.data.sharedWithUids.filter((uid) => allowedIds.has(uid))));
+  await store.updateUser(actor.uid, { sharedCalendarWithUids: cleaned });
+  res.json({ ok: true, sharedWithUids: cleaned });
+});
+
+app.get('/api/calendar/shared-notes', async (req, res) => {
+  const actor = req.user!;
+  const allUsers = await store.listUsers();
+  const sharers = allUsers.filter(
+    (u) =>
+      u.active &&
+      u.uid !== actor.uid &&
+      Array.isArray(u.sharedCalendarWithUids) &&
+      u.sharedCalendarWithUids.includes(actor.uid)
+  );
+  const ownerFilter = typeof req.query.ownerUid === 'string' && req.query.ownerUid.trim() ? req.query.ownerUid.trim() : null;
+  const targetSharers = ownerFilter ? sharers.filter((u) => u.uid === ownerFilter) : sharers;
+  const noteBatches = await Promise.all(
+    targetSharers.map(async (owner) => {
+      const notes = await store.listPersonalNotesForUser(owner.uid);
+      return notes.map((n) => ({
+        ...n,
+        ownerName: owner.displayName,
+        ownerRole: owner.role,
+      }));
+    })
+  );
+  res.json({ sharedNotes: noteBatches.flat() });
+});
+
 // Self-service profile preferences (photo, dark/light theme, built-in/custom ringtone)
 app.put('/api/me/preferences', async (req, res) => {
   const actor = req.user!;

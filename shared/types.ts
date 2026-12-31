@@ -202,6 +202,8 @@ export interface UserProfile {
   ringtoneId?: string;
   /** Custom uploaded ringtone metadata & data URL. */
   customRingtoneName?: string | null;
+  /** Optional list of employee UIDs who can view this user's shared calendar notes (read-only). */
+  sharedCalendarWithUids?: string[];
   customRingtoneDataUrl?: string | null;
   /** Optional Admin/HR-created custom role metadata (preserves underlying security `role`). */
   customRoleId?: string | null;
@@ -865,4 +867,25 @@ export interface PersonalCalendarNote {
   color?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SharedCalendarNote extends PersonalCalendarNote {
+  ownerName: string;
+  ownerRole: Role;
+}
+
+export interface CalendarSharingInfo {
+  sharedWithUids: string[];
+  sharedWithMe: {
+    uid: string;
+    displayName: string;
+    role: Role;
+    departmentSlug: string;
+  }[];
+  availableMembers: {
+    uid: string;
+    displayName: string;
+    role: Role;
+    departmentSlug: string;
+  }[];
 }

@@ -2162,3 +2162,61 @@ test('Dynamic Dept 32: Private Personal Calendar Notes (hidden from Department T
   assert.equal(moved.data.note.date, '2026-12-12');
   assert.equal((await req(`/api/calendar/notes/${noteId}`, { method: 'DELETE', token: gdToken })).status, 200);
 });
+
+test('Dynamic Dept 33: Opt-in Calendar Sharing (read-only for shared teammates; hidden from others)', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const pmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Jr. GD creates a calendar note
+  const created = await req('/api/calendar/notes', {
+    method: 'POST',
+    token: gdToken,
+    body: { title: 'GD Sync Note', content: 'Shoot refs ready', date: '2026-12-18', color: '#4f46e5' },
+  });
+  assert.equal(created.status, 201);
+  const noteId = created.data.note.id as string;
+
+  // Before sharing: Jr. VE cannot see it
+  const beforeVe = await req('/api/calendar/shared-notes', { token: veToken });
+  assert.equal(beforeVe.data.sharedNotes.some((n: any) => n.id === noteId), false);
+
+  // Jr. GD shares calendar ONLY with Jr. VE
+  const shareRes = await req('/api/calendar/sharing', {
+    method: 'PUT',
+    token: gdToken,
+    body: { sharedWithUids: ['u_jr_ve'] },
+  });
+  assert.equal(shareRes.status, 200);
+  assert.deepEqual(shareRes.data.sharedWithUids, ['u_jr_ve']);
+
+  // Jr. VE sees the shared note; Sr. PM and Admin do NOT
+  const veShared = await req('/api/calendar/shared-notes', { token: veToken });
+  assert.ok(veShared.data.sharedNotes.some((n: any) => n.id === noteId && n.ownerName));
+  assert.equal((await req('/api/calendar/shared-notes', { token: pmToken })).data.sharedNotes.some((n: any) => n.id === noteId), false);
+  assert.equal((await req('/api/calendar/shared-notes', { token: adminToken })).data.sharedNotes.some((n: any) => n.id === noteId), false);
+
+  // Shared calendar viewer is strictly READ-ONLY (403 on edit & delete)
+  assert.equal((await req(`/api/calendar/notes/${noteId}`, { method: 'PATCH', token: veToken, body: { title: 'Tamper' } })).status, 403);
+  assert.equal((await req(`/api/calendar/notes/${noteId}`, { method: 'DELETE', token: veToken })).status, 403);
+
+  // Revoke sharing -> disappears immediately for Jr. VE
+  await req('/api/calendar/sharing', { method: 'PUT', token: gdToken, body: { sharedWithUids: [] } });
+  assert.equal((await req('/api/calendar/shared-notes', { token: veToken })).data.sharedNotes.some((n: any) => n.id === noteId), false);
+
+  // Clean up test note
+  assert.equal((await req(`/api/calendar/notes/${noteId}`, { method: 'DELETE', token: gdToken })).status, 200);
+});

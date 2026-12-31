@@ -3,6 +3,7 @@ import type {
   AttendanceAction,
   AttendanceRecord,
   AuditLog,
+  CalendarSharingInfo,
   ChatGroup,
   ChatMessage,
   ClientRecord,
@@ -22,6 +23,7 @@ import type {
   PersonalCalendarNote,
   PortalType,
   Role,
+  SharedCalendarNote,
   SystemSettings,
   TaskItem,
   TaskPriority,
@@ -431,6 +433,15 @@ export const api = {
       request<{ ok: boolean; deletedId: string }>(`/api/calendar/notes/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
+  },
+  calendarSharing: {
+    get: () => request<CalendarSharingInfo>('/api/calendar/sharing'),
+    update: (sharedWithUids: string[]) =>
+      request<{ ok: boolean; sharedWithUids: string[] }>('/api/calendar/sharing', {
+        method: 'PUT',
+        body: JSON.stringify({ sharedWithUids }),
+      }),
+    sharedNotes: () => request<{ sharedNotes: SharedCalendarNote[] }>('/api/calendar/shared-notes'),
   },
   updateMyPreferences: (
     body: {

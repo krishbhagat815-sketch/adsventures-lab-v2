@@ -5,6 +5,7 @@ import {
   Clock,
   Lock,
   Plus,
+  Share2,
   Trash2,
   Video,
   X,
@@ -17,21 +18,24 @@ import { RoleBadge } from './RoleBadge';
 import { useAuth } from '../context/AuthContext';
 import {
   ROLE_META,
+  type CalendarSharingInfo,
   type PersonalCalendarNote,
   type Role,
+  type SharedCalendarNote,
   type TaskItem,
   type TaskPriority,
   type WorkflowItem,
 } from '../types';
 
 type CalView = 'month' | 'week' | 'day' | 'agenda';
-type CalCategory = 'task' | 'workflow' | 'shoot' | 'note';
+type CalCategory = 'task' | 'workflow' | 'shoot' | 'note' | 'shared';
 
 interface CalEvent {
   id: string;
   taskId?: string;
   workflowId?: string;
   noteId?: string;
+  sharedFromName?: string;
   assignedByUid?: string;
   title: string;
   startDate?: string | null;
@@ -99,6 +103,9 @@ function addDays(d: Date, n: number): Date {
 }
 
 function eventPillStyle(e: CalEvent): { pill: string; dot: string; label: string } {
+  if (e.category === 'shared') {
+    return { pill: 'bg-[#eef2ff] text-[#3730a3] border-[#c7d2fe]', dot: 'bg-[#4f46e5]', label: 'Shared' };
+  }
   if (e.category === 'note') {
     return { pill: 'bg-[#e6f7f5] text-[#0f766e] border-[#99e0d9]', dot: 'bg-[#0f766e]', label: 'Personal Note' };
   }
@@ -123,6 +130,14 @@ export function GoogleCalendarView() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [personalNotes, setPersonalNotes] = useState<PersonalCalendarNote[]>([]);
+  const [sharedNotes, setSharedNotes] = useState<SharedCalendarNote[]>([]);
+  const [sharingInfo, setSharingInfo] = useState<CalendarSharingInfo | null>(null);
+  const [hiddenSharedOwners, setHiddenSharedOwners] = useState<string[]>([]);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareTab, setShareTab] = useState<'outgoing' | 'incoming'>('outgoing');
+  const [shareDraftUids, setShareDraftUids] = useState<string[]>([]);
+  const [shareSearch, setShareSearch] = useState('');
+  const [savingShare, setSavingShare] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<CalEvent | null>(null);
   const [dayModalKey, setDayModalKey] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -160,10 +175,33 @@ export function GoogleCalendarView() {
   const loadData = useCallback(async () => {
     api.tasks().then((r) => setTasks(r.tasks)).catch(() => {});
     api.personalNotes.list().then((r) => setPersonalNotes(r.notes)).catch(() => {});
+    api.calendarSharing.sharedNotes().then((r) => setSharedNotes(r.sharedNotes)).catch(() => {});
+    api.calendarSharing.get().then((r) => {
+      setSharingInfo(r);
+      setShareDraftUids(r.sharedWithUids);
+    }).catch(() => {});
     if (user?.role !== 'hr_manager') {
       api.workflows().then((r) => setWorkflows(r.workflows)).catch(() => {});
     }
   }, [user?.role]);
+
+  const handleSaveSharing = async () => {
+    setSavingShare(true);
+    try {
+      const res = await api.calendarSharing.update(shareDraftUids);
+      setSharingInfo((prev) => (prev ? { ...prev, sharedWithUids: res.sharedWithUids } : prev));
+      setShowShareModal(false);
+      showToast(
+        res.sharedWithUids.length > 0
+          ? `Calendar shared with ${res.sharedWithUids.length} teammate(s)!`
+          : 'Calendar sharing turned off (private).'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save sharing settings.');
+    } finally {
+      setSavingShare(false);
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -224,8 +262,25 @@ export function GoogleCalendarView() {
         color: n.color || '#0f766e',
       });
     }
+    for (const sn of sharedNotes) {
+      if (hiddenSharedOwners.includes(sn.ownerUid)) continue;
+      out.push({
+        id: `sn_${sn.id}`,
+        sharedFromName: sn.ownerName,
+        title: `${sn.ownerName}: ${sn.title}`,
+        startDate: sn.startDate || null,
+        date: sn.date,
+        category: 'shared',
+        subtitle: `Shared by ${sn.ownerName} (Read-Only)`,
+        ownerRole: sn.ownerRole,
+        statusLabel: 'shared calendar',
+        done: false,
+        description: sn.content,
+        color: sn.color || '#4f46e5',
+      });
+    }
     return filter === 'all' ? out : out.filter((e) => e.category === filter);
-  }, [tasks, workflows, personalNotes, filter, user?.role]);
+  }, [tasks, workflows, personalNotes, sharedNotes, hiddenSharedOwners, filter, user?.role]);
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalEvent[]>();
@@ -663,6 +718,7 @@ export function GoogleCalendarView() {
               ['workflow', 'Content'],
               ['shoot', 'Shoots'],
               ['note', 'Notes'],
+              ['shared', 'Shared'],
             ] as const).map(([key, label]) => (
               <button
                 key={key}
@@ -676,6 +732,24 @@ export function GoogleCalendarView() {
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShareDraftUids(sharingInfo?.sharedWithUids || []);
+              setShareSearch('');
+              setShowShareModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#c7d2fe] bg-[#eef2ff] px-3 py-1.5 text-xs font-bold text-[#3730a3] transition hover:bg-[#e0e7ff]"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            <span>Share</span>
+            {(sharingInfo?.sharedWithUids.length || 0) > 0 && (
+              <span className="rounded-full bg-[#4f46e5] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                {sharingInfo!.sharedWithUids.length}
+              </span>
+            )}
+          </button>
 
           {/* View Switcher */}
           <div className="inline-flex rounded-lg border border-[#dadce0] bg-white p-0.5">
@@ -1077,6 +1151,7 @@ export function GoogleCalendarView() {
           <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#f29900]" /> Shoots &amp; Production</span>
           <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#137333]" /> Completed / Published</span>
           <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#0f766e]" /> Personal Notes (Private)</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#4f46e5]" /> Shared (Read-Only)</span>
         </div>
         <span className="text-[10.5px] font-medium text-[#70757a]">
           Tip: Drag &amp; drop any task, content, shoot, or completed item to another date
@@ -1118,6 +1193,14 @@ export function GoogleCalendarView() {
                   <span className="text-[#70757a]">Visibility</span>
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f7f5] px-2 py-0.5 text-[10px] font-bold text-[#0f766e]">
                     <Lock className="h-3 w-3" /> Private (Only You)
+                  </span>
+                </div>
+              )}
+              {selectedEvent.sharedFromName && (
+                <div className="flex items-center justify-between">
+                  <span className="text-[#70757a]">Shared By</span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#eef2ff] px-2 py-0.5 text-[10px] font-bold text-[#3730a3]">
+                    <Share2 className="h-3 w-3" /> {selectedEvent.sharedFromName} (Read-Only)
                   </span>
                 </div>
               )}
@@ -1553,6 +1636,157 @@ export function GoogleCalendarView() {
             onClose={() => setA4ViewDescOpen(false)}
           />
         )
+      )}
+
+      {/* Share & Sync Calendar Modal */}
+      {showShareModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/45 p-4" onClick={() => setShowShareModal(false)}>
+          <div className="card-surface w-full max-w-md space-y-3 p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
+              <div className="flex items-center gap-2">
+                <Share2 className="h-4 w-4 text-[#4f46e5]" />
+                <h3 className="text-sm font-bold text-[#16232e]">Share &amp; Sync Calendar</h3>
+              </div>
+              <button type="button" onClick={() => setShowShareModal(false)} className="rounded p-1 text-[#70757a] hover:bg-[#f1f3f4]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#f1f3f4] p-1">
+              <button
+                type="button"
+                onClick={() => setShareTab('outgoing')}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                  shareTab === 'outgoing' ? 'bg-white text-[#3730a3] shadow-sm' : 'text-[#5f6368]'
+                }`}
+              >
+                Share My Calendar ({shareDraftUids.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setShareTab('incoming')}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                  shareTab === 'incoming' ? 'bg-white text-[#3730a3] shadow-sm' : 'text-[#5f6368]'
+                }`}
+              >
+                Shared With Me ({sharingInfo?.sharedWithMe.length || 0})
+              </button>
+            </div>
+
+            {shareTab === 'outgoing' ? (
+              <div className="space-y-2.5">
+                <p className="text-[11px] text-[#5f6368]">
+                  Select teammates who can view your calendar notes (<strong>read-only</strong>). Unselected users see nothing, and you can stop sharing anytime.
+                </p>
+                <input
+                  type="text"
+                  value={shareSearch}
+                  onChange={(e) => setShareSearch(e.target.value)}
+                  placeholder="Search teammate…"
+                  className="field-input py-1.5 text-xs"
+                />
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setShareDraftUids((sharingInfo?.availableMembers || []).map((m) => m.uid))}
+                    className="text-[#4f46e5] hover:underline"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShareDraftUids([])}
+                    className="text-[#687a89] hover:underline"
+                  >
+                    Stop Sharing All
+                  </button>
+                </div>
+                <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                  {(sharingInfo?.availableMembers || [])
+                    .filter((m) => {
+                      const q = shareSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return m.displayName.toLowerCase().includes(q) || ROLE_META[m.role].short.toLowerCase().includes(q);
+                    })
+                    .map((m) => {
+                      const checked = shareDraftUids.includes(m.uid);
+                      return (
+                        <label
+                          key={m.uid}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition ${
+                            checked ? 'border-[#4f46e5] bg-[#eef2ff]/60' : 'border-[#e3e9ee] bg-white hover:bg-[#f8fafc]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setShareDraftUids((prev) =>
+                                  prev.includes(m.uid) ? prev.filter((x) => x !== m.uid) : [...prev, m.uid]
+                                )
+                              }
+                              className="h-3.5 w-3.5 accent-[#4f46e5]"
+                            />
+                            <span className="font-semibold text-[#16232e]">{m.displayName}</span>
+                          </div>
+                          <RoleBadge role={m.role} />
+                        </label>
+                      );
+                    })}
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button type="button" onClick={() => setShowShareModal(false)} className="btn-secondary text-xs">
+                    Cancel
+                  </button>
+                  <button type="button" disabled={savingShare} onClick={handleSaveSharing} className="btn-primary text-xs">
+                    {savingShare ? 'Saving…' : 'Save Sharing'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-[11px] text-[#5f6368]">
+                  Teammates who shared their calendar with you. Toggle visibility on your calendar grid below:
+                </p>
+                {(sharingInfo?.sharedWithMe || []).length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#dadce0] bg-[#fafbfc] p-6 text-center text-xs text-[#70757a]">
+                    No teammate has shared their calendar with you yet.
+                  </div>
+                ) : (
+                  <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                    {sharingInfo!.sharedWithMe.map((owner) => {
+                      const shown = !hiddenSharedOwners.includes(owner.uid);
+                      return (
+                        <label
+                          key={owner.uid}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition ${
+                            shown ? 'border-[#c7d2fe] bg-[#eef2ff]/60' : 'border-[#e3e9ee] bg-white opacity-70'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={shown}
+                              onChange={() =>
+                                setHiddenSharedOwners((prev) =>
+                                  prev.includes(owner.uid) ? prev.filter((x) => x !== owner.uid) : [...prev, owner.uid]
+                                )
+                              }
+                              className="h-3.5 w-3.5 accent-[#4f46e5]"
+                            />
+                            <span className="font-semibold text-[#16232e]">{owner.displayName}</span>
+                          </div>
+                          <RoleBadge role={owner.role} />
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
