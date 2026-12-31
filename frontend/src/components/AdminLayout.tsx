@@ -96,7 +96,9 @@ export function AdminLayout({
   const activeItem =
     pathname === '/admin/projects/department-tasks'
       ? { path: pathname, accessKey: 'admin_tasks', label: 'Department Tasks', icon: CheckSquare }
-      : ADMIN_NAV.find((n) => n.path === pathname) || visibleAdminNav[0] || ADMIN_NAV[0];
+      : pathname === '/admin/projects/production-progress'
+        ? { path: pathname, accessKey: 'admin_projects_new', label: 'Production Progress', icon: FolderKanban }
+        : ADMIN_NAV.find((n) => n.path === pathname) || visibleAdminNav[0] || ADMIN_NAV[0];
 
   const sidebar = (
     <div style={{ background: 'var(--avl-sidebar-bg, #1b2936)' }} className="flex h-full flex-col text-[#d6e0e8] transition-all">
@@ -182,21 +184,38 @@ export function AdminLayout({
                         </button>
                       )}
                       {(canSeeAdminKey('admin_tasks') || canSeeAdminKey('admin_projects_new')) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onNavigate('/admin/projects/department-tasks');
-                            setMobileOpen(false);
-                          }}
-                          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
-                            pathname === '/admin/projects/department-tasks'
-                              ? 'border border-[#566e83]/80 border-l-[3px] border-l-[#e07b39] bg-[#314658] text-white'
-                              : 'border border-transparent text-[#c2d0db] hover:bg-[#263848] hover:text-white'
-                          }`}
-                        >
-                          <CheckSquare className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
-                          <span>Department Tasks</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onNavigate('/admin/projects/department-tasks');
+                              setMobileOpen(false);
+                            }}
+                            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
+                              pathname === '/admin/projects/department-tasks'
+                                ? 'border border-[#566e83]/80 border-l-[3px] border-l-[#e07b39] bg-[#314658] text-white'
+                                : 'border border-transparent text-[#c2d0db] hover:bg-[#263848] hover:text-white'
+                            }`}
+                          >
+                            <CheckSquare className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
+                            <span>Department Tasks</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onNavigate('/admin/projects/production-progress');
+                              setMobileOpen(false);
+                            }}
+                            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
+                              pathname === '/admin/projects/production-progress'
+                                ? 'border border-[#566e83]/80 border-l-[3px] border-l-[#e07b39] bg-[#314658] text-white'
+                                : 'border border-transparent text-[#c2d0db] hover:bg-[#263848] hover:text-white'
+                            }`}
+                          >
+                            <FolderKanban className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
+                            <span>Production Progress</span>
+                          </button>
+                        </>
                       )}
                     </div>
                   )}

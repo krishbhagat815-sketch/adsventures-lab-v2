@@ -534,6 +534,7 @@ export function GoogleCalendarView() {
     if (!user) return false;
     if (ev.noteId) return true; // Only the owner ever receives their personal notes
     if (user.role === 'admin') return Boolean(ev.taskId || ev.workflowId);
+    if (ev.workflowId && (user.role === 'sr_pm' || user.role === 'jr_pm')) return true;
     return Boolean(ev.taskId && ev.assignedByUid === user.uid);
   };
 

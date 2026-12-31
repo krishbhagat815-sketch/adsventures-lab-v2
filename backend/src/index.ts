@@ -2871,11 +2871,11 @@ app.delete('/api/tasks/:id', async (req, res) => {
   res.json({ ok: true, deletedId: taskId });
 });
 
-// Delete Workflow / Content / Shoot — strictly Admin only.
+// Delete Workflow / Production Progress / Content / Shoot — Admin, Sr. PM, and Jr. PM only.
 app.delete('/api/workflows/:id', async (req, res) => {
   const actor = req.user!;
-  if (actor.role !== 'admin') {
-    res.status(403).json({ error: 'Only Admin can delete content/workflow/shoot items.' });
+  if (!['admin', 'sr_pm', 'jr_pm'].includes(actor.role)) {
+    res.status(403).json({ error: 'Only Admin, Sr. PM, or Jr. PM can delete production/workflow items.' });
     return;
   }
   const wfId = String(req.params.id);
@@ -2893,7 +2893,7 @@ app.delete('/api/workflows/:id', async (req, res) => {
     category: 'workflow',
     actorUid: actor.uid,
     actorRole: actor.role,
-    message: `Admin ${actor.displayName} deleted workflow "${wf.clientName}: ${wf.title}".`,
+    message: `${ROLE_META[actor.role].short} ${actor.displayName} deleted production workflow "${wf.clientName}: ${wf.title}".`,
   });
   res.json({ ok: true, deletedId: wfId });
 });

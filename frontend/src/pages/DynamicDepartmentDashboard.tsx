@@ -21,6 +21,7 @@ import {
   PlusCircle,
   RefreshCw,
   ShieldAlert,
+  Trash2,
   Upload,
   User,
   Users,
@@ -29,6 +30,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, type DepartmentWorkspaceResponse } from '../api';
+import { broadcastTaskSync } from '../components/liveSync';
 import { NotificationBell, NotificationsPanel } from '../components/NotificationBell';
 import { RefreshPageButton } from '../components/RefreshPageButton';
 import { RoleBadge } from '../components/RoleBadge';
@@ -588,28 +590,62 @@ export function DynamicDepartmentDashboard({
         );
 
       case 'projects':
-      case 'progress':
+      case 'progress': {
+        const canDeleteWf = Boolean(portalUser && ['admin', 'sr_pm', 'jr_pm'].includes(portalUser.role));
         return (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {ws.projects.length === 0 ? (
               <div className="card-surface col-span-full p-8 text-center text-xs text-[#738391]">No active projects in this department.</div>
             ) : (
               ws.projects.map((p) => (
-                <div key={p.id} className="card-surface p-5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#4e6c87]">{p.contentType} · {p.platform}</span>
-                    <RoleBadge role={p.currentOwnerRole} />
+                <div key={p.id} className="card-surface flex flex-col justify-between p-5">
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#4e6c87]">{p.contentType} · {p.platform}</span>
+                      <RoleBadge role={p.currentOwnerRole} />
+                    </div>
+                    <h3 className="mt-2 text-sm font-bold text-[#16232e]">{p.title}</h3>
+                    <p className="mt-0.5 text-xs text-[#738391]">{p.clientName} · Due {p.dueDate}</p>
+                    <div className="mt-3 rounded-lg bg-[#f4f7f9] px-3 py-1.5 text-[11px] font-semibold capitalize text-[#455c70]">
+                      {p.stage.replace(/_/g, ' ')}
+                    </div>
                   </div>
-                  <h3 className="mt-2 text-sm font-bold text-[#16232e]">{p.title}</h3>
-                  <p className="mt-0.5 text-xs text-[#738391]">{p.clientName} · Due {p.dueDate}</p>
-                  <div className="mt-3 rounded-lg bg-[#f4f7f9] px-3 py-1.5 text-[11px] font-semibold capitalize text-[#455c70]">
-                    {p.stage.replace(/_/g, ' ')}
-                  </div>
+                  {canDeleteWf && (
+                    <div className="mt-3 flex justify-end border-t border-[#edf1f4] pt-2.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (
+                            !window.confirm(
+                              `Delete "${p.clientName}: ${p.title}"?\n\nThis will permanently remove this Production Progress item.`
+                            )
+                          ) {
+                            return;
+                          }
+                          try {
+                            await api.deleteWorkflow(p.id);
+                            setWs((prev) =>
+                              prev
+                                ? { ...prev, projects: prev.projects.filter((item) => item.id !== p.id) }
+                                : prev
+                            );
+                            broadcastTaskSync();
+                          } catch (err) {
+                            window.alert(err instanceof Error ? err.message : 'Unable to delete item.');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3 w-3" /> Delete
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))
             )}
           </div>
         );
+      }
 
       case 'uploads':
       case 'raw_footage': {

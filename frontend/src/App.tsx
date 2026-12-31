@@ -4,6 +4,7 @@ import type { PageKey } from './components/Layout';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AccessControlPage } from './pages/AccessControlPage';
 import { AdminDepartmentTasksPage } from './pages/AdminDepartmentTasksPage';
+import { AdminProductionProgressPage } from './pages/AdminProductionProgressPage';
 import { AdminDepartmentsPage, AdminEmployeesPage } from './pages/AdminEmployeesDeptsPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { AdminSettingsPage } from './pages/AdminSettingsPage';
@@ -124,6 +125,8 @@ function AppContent() {
         case '/admin/projects/new': return <StartProjectWizardPage onNavigate={mapPageToAdminRoute} />;
         case '/admin/projects/department-tasks':
           return <AdminDepartmentTasksPage onAssignNewTask={() => navigate('/admin/projects/new')} />;
+        case '/admin/projects/production-progress':
+          return <AdminProductionProgressPage onAssignNewTask={() => navigate('/admin/projects/new')} />;
         case '/admin/calendar': return <CalendarPage />;
         case '/admin/chat': return <TeamChatPage />;
         case '/admin/tasks':

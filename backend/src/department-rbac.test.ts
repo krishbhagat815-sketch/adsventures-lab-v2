@@ -1363,7 +1363,16 @@ test('Dynamic Dept 21: Assigner can delete ONLY their own assigned task (removed
   const taskId2 = created2.data.task.id as string;
   assert.equal((await req(`/api/tasks/${taskId2}`, { method: 'DELETE', token: adminToken })).status, 200);
 
-  // Admin CAN delete workflows/content/shoots; non-Admin is blocked (403)
+  // Admin, Sr. PM, and Jr. PM CAN delete workflows/production items; non-PM (e.g. Jr. GD) is blocked (403)
+  const jrGdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const jrPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
   const wfRes = await req('/api/workflows', {
     method: 'POST',
     token: adminToken,
@@ -1378,8 +1387,24 @@ test('Dynamic Dept 21: Assigner can delete ONLY their own assigned task (removed
   });
   assert.equal(wfRes.status, 201);
   const wfId = wfRes.data.workflow.id as string;
-  assert.equal((await req(`/api/workflows/${wfId}`, { method: 'DELETE', token: srPmToken })).status, 403);
-  assert.equal((await req(`/api/workflows/${wfId}`, { method: 'DELETE', token: adminToken })).status, 200);
+  assert.equal((await req(`/api/workflows/${wfId}`, { method: 'DELETE', token: jrGdToken })).status, 403);
+  assert.equal((await req(`/api/workflows/${wfId}`, { method: 'DELETE', token: srPmToken })).status, 200);
+
+  // Jr. PM can also delete a production workflow item
+  const wfRes2 = await req('/api/workflows', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      title: 'Jr PM Delete Test Reel',
+      clientName: 'Lumina Skincare',
+      contentType: 'Reel',
+      platform: 'Instagram',
+      strategyNotes: 'Test Jr PM delete',
+      dueDate: '2026-12-31',
+    },
+  });
+  assert.equal(wfRes2.status, 201);
+  assert.equal((await req(`/api/workflows/${wfRes2.data.workflow.id}`, { method: 'DELETE', token: jrPmToken })).status, 200);
 });
 
 test('Dynamic Dept 22: Assignee accepts task -> assigner receives deduped task_accepted notification', async () => {
