@@ -884,9 +884,10 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                       onChange={(e) => {
                         const checked = e.target.checked;
                         setAutoSecurityDeposit(checked);
-                        if (checked) {
-                          setSalary((p) => ({ ...p, securityDeposit: Math.round(p.basicSalary * 0.1) }));
-                        }
+                        setSalary((p) => ({
+                          ...p,
+                          securityDeposit: checked ? Math.round(p.basicSalary * 0.1) : 0,
+                        }));
                       }}
                     />
                     <span>Sec. Deposit: Auto 10% of Basic (Rs.{Math.round(salary.basicSalary * 0.1).toLocaleString('en-IN')})</span>

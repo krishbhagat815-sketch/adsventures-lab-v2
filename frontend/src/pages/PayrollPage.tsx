@@ -762,9 +762,10 @@ export function PayrollPage({ mode }: { mode: 'manage' | 'personal' }) {
                 onChange={(e) => {
                   const checked = e.target.checked;
                   setAutoSecurityDeposit(checked);
-                  if (checked) {
-                    setForm((prev) => ({ ...prev, securityDeposit: Math.round(prev.basicSalary * 0.1) }));
-                  }
+                  setForm((prev) => ({
+                    ...prev,
+                    securityDeposit: checked ? Math.round(prev.basicSalary * 0.1) : 0,
+                  }));
                 }}
               />
               <span>Sec. Deposit: Auto 10% (Rs.{Math.round(form.basicSalary * 0.1).toLocaleString('en-IN')})</span>
