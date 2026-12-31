@@ -173,7 +173,7 @@ export function TaskSyncBoard({
   };
 
   const handleDelete = async (task: TaskItem) => {
-    if (!user || task.assignedByUid !== user.uid) return;
+    if (!user || (user.role !== 'admin' && task.assignedByUid !== user.uid)) return;
     const ok = window.confirm(
       `Delete "${task.title}"?\n\nThis will remove it from both your list and the assigned employee's page.`
     );
@@ -555,7 +555,7 @@ export function TaskSyncBoard({
                         </button>
                       </>
                     )}
-                    {t.assignedByUid === user.uid && (
+                    {(user.role === 'admin' || t.assignedByUid === user.uid) && (
                       <button
                         type="button"
                         disabled={busyId === t.id}

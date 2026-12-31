@@ -514,6 +514,7 @@ export function GoogleCalendarView() {
           color: createColor || null,
         });
         setShowCreate(false);
+        broadcastTaskSync();
         await loadData();
         const rangeText = createStartDate && createStartDate !== createDate
           ? `${createStartDate} → ${createDate}`

@@ -1,4 +1,4 @@
-import { AlertCircle, Check, CheckCircle2, Plus } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { A4NoteSheetModal, A4NoteTrigger } from '../components/A4NoteSheetModal';
@@ -604,26 +604,54 @@ export function StartProjectWizardPage({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {visiblePreviewTasks.map((t) => (
-                    <div
-                      key={t.id}
-                      className="rounded-xl border border-[#e3e9ee] bg-white px-3.5 py-2.5 text-xs"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="font-bold text-[#16232e]">{t.title}</div>
-                        <span className="shrink-0 rounded-full bg-[#eef3f7] px-2 py-0.5 text-[10px] font-bold uppercase text-[#334e66]">
-                          {t.priority}
-                        </span>
+                  {visiblePreviewTasks.map((t) => {
+                    const canDelete = Boolean(user && (user.role === 'admin' || t.assignedByUid === user.uid));
+                    return (
+                      <div
+                        key={t.id}
+                        className="rounded-xl border border-[#e3e9ee] bg-white px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-bold text-[#16232e]">{t.title}</div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span className="rounded-full bg-[#eef3f7] px-2 py-0.5 text-[10px] font-bold uppercase text-[#334e66]">
+                              {t.priority}
+                            </span>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                title={user?.role === 'admin' ? 'Delete task (Admin)' : 'Delete task you assigned'}
+                                onClick={async () => {
+                                  const ok = window.confirm(
+                                    `Delete "${t.title}"?\n\nThis will remove it from Department Tasks, Calendar, and the assignee's page.`
+                                  );
+                                  if (!ok) return;
+                                  try {
+                                    await api.deleteTask(t.id);
+                                    setAllTasks((prev) => prev.filter((item) => item.id !== t.id));
+                                    broadcastTaskSync();
+                                    setSuccess(`Deleted "${t.title}".`);
+                                  } catch (err) {
+                                    setError(err instanceof Error ? err.message : 'Unable to delete task.');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-0.5 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                <Trash2 className="h-3 w-3" /> Delete
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-[#6d7f8e]">
+                          <span>To: <strong className="text-[#2c3f4e]">{t.assigneeName || ROLE_META[t.assigneeRole].short}</strong></span>
+                          <span>·</span>
+                          <span>{fmtSlug(taskDeptSlugOf(t))}</span>
+                          <span>·</span>
+                          <span>Due {t.dueDate}</span>
+                        </div>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-[#6d7f8e]">
-                        <span>To: <strong className="text-[#2c3f4e]">{t.assigneeName || ROLE_META[t.assigneeRole].short}</strong></span>
-                        <span>·</span>
-                        <span>{fmtSlug(taskDeptSlugOf(t))}</span>
-                        <span>·</span>
-                        <span>Due {t.dueDate}</span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

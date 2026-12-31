@@ -864,10 +864,23 @@ export function TasksPage({
                   {badge.label}
                 </span>
               </div>
-              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-3.5 text-[10.5px] text-[#6d7f8e]">
-                <span className="font-medium text-[#2c3f4e]">{who}</span>
-                <span>· {deptLbl}</span>
-                <span>· Due {t.dueDate}</span>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 pl-3.5 text-[10.5px] text-[#6d7f8e]">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-medium text-[#2c3f4e]">{who}</span>
+                  <span>· {deptLbl}</span>
+                  <span>· Due {t.dueDate}</span>
+                </div>
+                {(user?.role === 'admin' || t.assignedByUid === user?.uid) && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleDeleteTask(t)}
+                    title={user?.role === 'admin' ? 'Delete task (Admin)' : 'Delete task you assigned'}
+                    className="inline-flex items-center gap-0.5 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" /> Delete
+                  </button>
+                )}
               </div>
             </div>
           );
