@@ -848,3 +848,15 @@ export interface EmployeeReportResponse {
   };
   records: EmployeeReportRow[];
 }
+
+export interface PersonalCalendarNote {
+  id: string;
+  ownerUid: string;
+  title: string;
+  content: string;
+  startDate?: string | null;
+  date: string; // YYYY-MM-DD (Deadline / main date)
+  color?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

@@ -2099,3 +2099,66 @@ test('Dynamic Dept 31: Strictly ONLY Admin can update their own name, email & pa
   });
   assert.equal(restore.status, 200);
 });
+
+test('Dynamic Dept 32: Private Personal Calendar Notes (hidden from Department Tasks & all other users)', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Employee creates a personal calendar note
+  const created = await req('/api/calendar/notes', {
+    method: 'POST',
+    token: gdToken,
+    body: {
+      title: 'Private Study Reminder',
+      content: 'Review colour grading LUT notes before weekend.',
+      startDate: '2026-12-07',
+      date: '2026-12-09',
+      color: '#0f766e',
+    },
+  });
+  assert.equal(created.status, 201);
+  const noteId = created.data.note.id as string;
+
+  // Owner sees it in calendar notes
+  const ownerNotes = await req('/api/calendar/notes', { token: gdToken });
+  assert.equal(ownerNotes.status, 200);
+  assert.ok(ownerNotes.data.notes.some((n: any) => n.id === noteId));
+
+  // Other employee AND Admin MUST NOT see it
+  const veNotes = await req('/api/calendar/notes', { token: veToken });
+  const adminNotes = await req('/api/calendar/notes', { token: adminToken });
+  assert.equal(veNotes.data.notes.some((n: any) => n.id === noteId), false);
+  assert.equal(adminNotes.data.notes.some((n: any) => n.id === noteId), false);
+
+  // MUST NEVER appear in Tasks / Department Tasks / Sync buckets
+  const adminTasks = await req('/api/tasks', { token: adminToken });
+  const gdTasks = await req('/api/tasks', { token: gdToken });
+  const gdSync = await req('/api/tasks/sync', { token: gdToken });
+  assert.equal(adminTasks.data.tasks.some((t: any) => t.title === 'Private Study Reminder'), false);
+  assert.equal(gdTasks.data.tasks.some((t: any) => t.title === 'Private Study Reminder'), false);
+  assert.equal(gdSync.data.employee.myAssigned.some((t: any) => t.title === 'Private Study Reminder'), false);
+
+  // Others blocked from editing or deleting (403)
+  assert.equal((await req(`/api/calendar/notes/${noteId}`, { method: 'PATCH', token: veToken, body: { title: 'Hacked' } })).status, 403);
+  assert.equal((await req(`/api/calendar/notes/${noteId}`, { method: 'DELETE', token: adminToken })).status, 403);
+
+  // Owner CAN reschedule/edit & delete
+  const moved = await req(`/api/calendar/notes/${noteId}`, {
+    method: 'PATCH',
+    token: gdToken,
+    body: { startDate: '2026-12-10', date: '2026-12-12', content: 'Updated private note' },
+  });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.data.note.date, '2026-12-12');
+  assert.equal((await req(`/api/calendar/notes/${noteId}`, { method: 'DELETE', token: gdToken })).status, 200);
+});

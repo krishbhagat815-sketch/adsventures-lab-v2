@@ -19,6 +19,7 @@ import type {
   ModulePermissionMap,
   NotificationRecord,
   PayrollSlipRecord,
+  PersonalCalendarNote,
   PortalType,
   Role,
   SystemSettings,
@@ -405,6 +406,26 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  personalNotes: {
+    list: () => request<{ notes: PersonalCalendarNote[] }>('/api/calendar/notes'),
+    create: (body: { title: string; content: string; startDate?: string | null; date: string; color?: string | null }) =>
+      request<{ note: PersonalCalendarNote }>('/api/calendar/notes', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    update: (
+      id: string,
+      body: { title?: string; content?: string; startDate?: string | null; date?: string; color?: string | null }
+    ) =>
+      request<{ ok: boolean; note: PersonalCalendarNote }>(`/api/calendar/notes/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    remove: (id: string) =>
+      request<{ ok: boolean; deletedId: string }>(`/api/calendar/notes/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+  },
   updateMyPreferences: (
     body: {
       avatarUrl?: string | null;

@@ -28,6 +28,7 @@ import {
   NotificationRecord,
   NotificationType,
   PayrollSlipRecord,
+  PersonalCalendarNote,
   ROLE_META,
   Role,
   TaskHistoryEntry,
@@ -2556,6 +2557,104 @@ app.patch('/api/tasks/:id/reschedule', async (req, res) => {
   }
   await store.saveTask(task);
   res.json({ ok: true, task });
+});
+
+// =========================================================================
+// PRIVATE PERSONAL CALENDAR NOTES (Strictly isolated per owner; NEVER shown in Department Tasks!)
+// =========================================================================
+app.get('/api/calendar/notes', async (req, res) => {
+  const actor = req.user!;
+  const notes = await store.listPersonalNotesForUser(actor.uid);
+  res.json({ notes });
+});
+
+app.post('/api/calendar/notes', async (req, res) => {
+  const actor = req.user!;
+  const schema = z.object({
+    title: z.string().trim().min(1, 'Title is required.').max(160),
+    content: z.string().max(6000).default(''),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid personal note data.' });
+    return;
+  }
+  if (parsed.data.startDate && parsed.data.date < parsed.data.startDate) {
+    res.status(400).json({ error: 'Deadline Date cannot be earlier than Start Date.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const note: PersonalCalendarNote = {
+    id: `pn_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    ownerUid: actor.uid,
+    title: parsed.data.title,
+    content: parsed.data.content,
+    startDate: parsed.data.startDate ?? null,
+    date: parsed.data.date,
+    color: parsed.data.color ?? '#0f766e',
+    createdAt: now,
+    updatedAt: now,
+  };
+  await store.savePersonalNote(note);
+  res.status(201).json({ note });
+});
+
+app.patch('/api/calendar/notes/:id', async (req, res) => {
+  const actor = req.user!;
+  const note = await store.getPersonalNote(String(req.params.id));
+  if (!note) {
+    res.status(404).json({ error: 'Personal note not found.' });
+    return;
+  }
+  if (note.ownerUid !== actor.uid) {
+    res.status(403).json({ error: 'Private note: Only the owner can edit it.' });
+    return;
+  }
+  const schema = z.object({
+    title: z.string().trim().min(1).max(160).optional(),
+    content: z.string().max(6000).optional(),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid personal note update.' });
+    return;
+  }
+  const nextStart = parsed.data.startDate !== undefined ? parsed.data.startDate : note.startDate ?? null;
+  const nextDate = parsed.data.date !== undefined ? parsed.data.date : note.date;
+  if (nextStart && nextDate < nextStart) {
+    res.status(400).json({ error: 'Deadline Date cannot be earlier than Start Date.' });
+    return;
+  }
+  if (parsed.data.title !== undefined) note.title = parsed.data.title;
+  if (parsed.data.content !== undefined) note.content = parsed.data.content;
+  if (parsed.data.startDate !== undefined) note.startDate = parsed.data.startDate;
+  if (parsed.data.date !== undefined) note.date = parsed.data.date;
+  if (parsed.data.color !== undefined) note.color = parsed.data.color;
+  note.updatedAt = new Date().toISOString();
+  await store.savePersonalNote(note);
+  res.json({ ok: true, note });
+});
+
+app.delete('/api/calendar/notes/:id', async (req, res) => {
+  const actor = req.user!;
+  const noteId = String(req.params.id);
+  const note = await store.getPersonalNote(noteId);
+  if (!note) {
+    res.status(404).json({ error: 'Personal note not found.' });
+    return;
+  }
+  if (note.ownerUid !== actor.uid) {
+    res.status(403).json({ error: 'Private note: Only the owner can delete it.' });
+    return;
+  }
+  await store.deletePersonalNote(noteId);
+  res.json({ ok: true, deletedId: noteId });
 });
 
 // Self-service profile preferences (photo, dark/light theme, built-in/custom ringtone)

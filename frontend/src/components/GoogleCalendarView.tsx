@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Lock,
   Plus,
   Trash2,
   Video,
@@ -14,15 +15,23 @@ import { A4NoteSheetModal, A4NoteTrigger } from './A4NoteSheetModal';
 import { broadcastTaskSync, subscribeTaskSync } from './liveSync';
 import { RoleBadge } from './RoleBadge';
 import { useAuth } from '../context/AuthContext';
-import { ROLE_META, type Role, type TaskItem, type TaskPriority, type WorkflowItem } from '../types';
+import {
+  ROLE_META,
+  type PersonalCalendarNote,
+  type Role,
+  type TaskItem,
+  type TaskPriority,
+  type WorkflowItem,
+} from '../types';
 
 type CalView = 'month' | 'week' | 'day' | 'agenda';
-type CalCategory = 'task' | 'workflow' | 'shoot';
+type CalCategory = 'task' | 'workflow' | 'shoot' | 'note';
 
 interface CalEvent {
   id: string;
   taskId?: string;
   workflowId?: string;
+  noteId?: string;
   assignedByUid?: string;
   title: string;
   startDate?: string | null;
@@ -38,7 +47,7 @@ interface CalEvent {
   color?: string | null;
 }
 
-type DragPayload = { kind: 'task' | 'workflow'; id: string };
+type DragPayload = { kind: 'task' | 'workflow' | 'note'; id: string };
 
 const COLOR_PRESETS = [
   '#1a73e8', // Blue
@@ -90,6 +99,9 @@ function addDays(d: Date, n: number): Date {
 }
 
 function eventPillStyle(e: CalEvent): { pill: string; dot: string; label: string } {
+  if (e.category === 'note') {
+    return { pill: 'bg-[#e6f7f5] text-[#0f766e] border-[#99e0d9]', dot: 'bg-[#0f766e]', label: 'Personal Note' };
+  }
   if (e.done) {
     return { pill: 'bg-[#e6f4ea] text-[#137333] border-[#ceead6]', dot: 'bg-[#137333]', label: 'Completed' };
   }
@@ -110,13 +122,16 @@ export function GoogleCalendarView() {
   const [filter, setFilter] = useState<'all' | CalCategory>('all');
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
+  const [personalNotes, setPersonalNotes] = useState<PersonalCalendarNote[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<CalEvent | null>(null);
   const [dayModalKey, setDayModalKey] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [createKind, setCreateKind] = useState<'task' | 'note'>('task');
   const [createTitle, setCreateTitle] = useState('');
   const [createDesc, setCreateDesc] = useState('');
   const [a4CreateDescOpen, setA4CreateDescOpen] = useState(false);
   const [a4ViewDescOpen, setA4ViewDescOpen] = useState(false);
+  const [a4EditNoteContent, setA4EditNoteContent] = useState('');
   const [createStartDate, setCreateStartDate] = useState(todayKey);
   const [createDate, setCreateDate] = useState(todayKey);
   const [createPriority, setCreatePriority] = useState<TaskPriority>('medium');
@@ -144,6 +159,7 @@ export function GoogleCalendarView() {
 
   const loadData = useCallback(async () => {
     api.tasks().then((r) => setTasks(r.tasks)).catch(() => {});
+    api.personalNotes.list().then((r) => setPersonalNotes(r.notes)).catch(() => {});
     if (user?.role !== 'hr_manager') {
       api.workflows().then((r) => setWorkflows(r.workflows)).catch(() => {});
     }
@@ -192,8 +208,24 @@ export function GoogleCalendarView() {
         color: w.color || null,
       });
     }
+    for (const n of personalNotes) {
+      out.push({
+        id: `n_${n.id}`,
+        noteId: n.id,
+        title: n.title,
+        startDate: n.startDate || null,
+        date: n.date,
+        category: 'note',
+        subtitle: 'Private · Only you',
+        ownerRole: user?.role || 'jr_gd',
+        statusLabel: 'personal note',
+        done: false,
+        description: n.content,
+        color: n.color || '#0f766e',
+      });
+    }
     return filter === 'all' ? out : out.filter((e) => e.category === filter);
-  }, [tasks, workflows, filter]);
+  }, [tasks, workflows, personalNotes, filter, user?.role]);
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalEvent[]>();
@@ -315,12 +347,14 @@ export function GoogleCalendarView() {
     }
   }, [assignableUsers, createAssignee]);
 
-  const openQuickCreate = (dateKey?: string) => {
+  const openQuickCreate = (dateKey?: string, kind: 'task' | 'note' = 'task') => {
     const baseDate = dateKey || toDateKey(cursor);
+    setCreateKind(kind === 'task' && !canCreate ? 'note' : kind);
     setCreateStartDate(baseDate);
     setCreateDate(baseDate);
     setCreateTitle('');
     setCreateDesc('');
+    setCreateColor(kind === 'note' ? '#0f766e' : '#1a73e8');
     setCreateError('');
     setShowCreate(true);
   };
@@ -335,23 +369,36 @@ export function GoogleCalendarView() {
     setCreating(true);
     setCreateError('');
     try {
-      await api.createTask({
-        title: createTitle.trim(),
-        description: createDesc.trim() || 'Scheduled via Calendar',
-        assigneeUid: createAssignee || user!.uid,
-        priority: createPriority,
-        startDate: createStartDate || null,
-        dueDate: createDate,
-        color: createColor || null,
-      });
-      setShowCreate(false);
-      await loadData();
-      const rangeText = createStartDate && createStartDate !== createDate
-        ? `${createStartDate} → ${createDate}`
-        : createDate;
-      showToast(`Task added (${rangeText})`);
+      if (createKind === 'note') {
+        const res = await api.personalNotes.create({
+          title: createTitle.trim(),
+          content: createDesc.trim(),
+          startDate: createStartDate || null,
+          date: createDate,
+          color: createColor || '#0f766e',
+        });
+        setPersonalNotes((prev) => [...prev, res.note]);
+        setShowCreate(false);
+        showToast('Private personal note saved!');
+      } else {
+        await api.createTask({
+          title: createTitle.trim(),
+          description: createDesc.trim() || 'Scheduled via Calendar',
+          assigneeUid: createAssignee || user!.uid,
+          priority: createPriority,
+          startDate: createStartDate || null,
+          dueDate: createDate,
+          color: createColor || null,
+        });
+        setShowCreate(false);
+        await loadData();
+        const rangeText = createStartDate && createStartDate !== createDate
+          ? `${createStartDate} → ${createDate}`
+          : createDate;
+        showToast(`Task added (${rangeText})`);
+      }
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : 'Could not schedule event.');
+      setCreateError(err instanceof Error ? err.message : 'Could not save.');
     } finally {
       setCreating(false);
     }
@@ -361,28 +408,39 @@ export function GoogleCalendarView() {
 
   const canDeleteEvent = (ev: CalEvent): boolean => {
     if (!user) return false;
+    if (ev.noteId) return true; // Only the owner ever receives their personal notes
     if (user.role === 'admin') return Boolean(ev.taskId || ev.workflowId);
     return Boolean(ev.taskId && ev.assignedByUid === user.uid);
   };
 
   const handleDeleteEvent = async (ev: CalEvent) => {
     if (!canDeleteEvent(ev)) return;
-    const label = ev.taskId ? 'task' : ev.category === 'shoot' ? 'shoot item' : 'content/workflow item';
+    const label = ev.noteId
+      ? 'personal note'
+      : ev.taskId
+        ? 'task'
+        : ev.category === 'shoot'
+          ? 'shoot item'
+          : 'content/workflow item';
     const confirmed = window.confirm(
-      `Delete "${ev.title}"?\n\nThis will permanently remove this ${label} from the calendar.`
+      `Delete "${ev.title}"?\n\nThis will permanently remove this ${label} from your calendar.`
     );
     if (!confirmed) return;
     setDeletingEvent(true);
     try {
-      if (ev.taskId) {
+      if (ev.noteId) {
+        await api.personalNotes.remove(ev.noteId);
+        setPersonalNotes((prev) => prev.filter((n) => n.id !== ev.noteId));
+      } else if (ev.taskId) {
         await api.deleteTask(ev.taskId);
         setTasks((prev) => prev.filter((t) => t.id !== ev.taskId));
+        broadcastTaskSync();
       } else if (ev.workflowId) {
         await api.deleteWorkflow(ev.workflowId);
         setWorkflows((prev) => prev.filter((w) => w.id !== ev.workflowId));
+        broadcastTaskSync();
       }
       setSelectedEvent(null);
-      broadcastTaskSync();
       showToast(`Deleted "${ev.title}".`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not delete item.');
@@ -395,7 +453,7 @@ export function GoogleCalendarView() {
     if (!raw) return draggingItem;
     try {
       const parsed = JSON.parse(raw) as Partial<DragPayload>;
-      if ((parsed.kind === 'task' || parsed.kind === 'workflow') && typeof parsed.id === 'string' && parsed.id) {
+      if ((parsed.kind === 'task' || parsed.kind === 'workflow' || parsed.kind === 'note') && typeof parsed.id === 'string' && parsed.id) {
         return { kind: parsed.kind, id: parsed.id };
       }
     } catch {
@@ -410,6 +468,41 @@ export function GoogleCalendarView() {
     newDate: string,
     explicitStartDate?: string | null
   ) => {
+    if (payload.kind === 'note') {
+      const existingNote = personalNotes.find((n) => n.id === payload.id);
+      if (!existingNote) return;
+      let nextStart: string | null | undefined = explicitStartDate;
+      if (explicitStartDate === undefined) {
+        if (existingNote.startDate && existingNote.date && existingNote.date !== newDate) {
+          const deltaDays = Math.round(
+            (parseDateKey(newDate).getTime() - parseDateKey(existingNote.date).getTime()) / 86400000
+          );
+          nextStart = toDateKey(addDays(parseDateKey(existingNote.startDate), deltaDays));
+        } else {
+          nextStart = existingNote.startDate ?? null;
+        }
+      }
+      if (nextStart && newDate < nextStart) {
+        showToast('Deadline Date cannot be earlier than Start Date.');
+        return;
+      }
+      if (existingNote.date === newDate && (existingNote.startDate ?? null) === (nextStart ?? null)) return;
+      setPersonalNotes((prev) =>
+        prev.map((n) => (n.id === payload.id ? { ...n, startDate: nextStart ?? null, date: newDate } : n))
+      );
+      try {
+        await api.personalNotes.update(payload.id, { startDate: nextStart ?? null, date: newDate });
+        const label = nextStart && nextStart !== newDate ? `${nextStart} → ${newDate}` : newDate;
+        showToast(`Moved note "${existingNote.title}" → ${label}`);
+        setSelectedEvent((cur) =>
+          cur && cur.noteId === payload.id ? { ...cur, startDate: nextStart ?? null, date: newDate } : cur
+        );
+      } catch (err) {
+        setPersonalNotes((prev) => prev.map((n) => (n.id === payload.id ? existingNote : n)));
+        showToast(err instanceof Error ? err.message : 'Could not move personal note.');
+      }
+      return;
+    }
     if (payload.kind === 'task') {
       const existing = tasks.find((t) => t.id === payload.id);
       if (!existing) return;
@@ -460,6 +553,21 @@ export function GoogleCalendarView() {
   };
 
   const handleUpdateEventColor = async (ev: CalEvent, color: string | null) => {
+    if (ev.noteId) {
+      const existingNote = personalNotes.find((n) => n.id === ev.noteId);
+      if (!existingNote) return;
+      const nextColor = color || '#0f766e';
+      setPersonalNotes((prev) => prev.map((n) => (n.id === ev.noteId ? { ...n, color: nextColor } : n)));
+      setSelectedEvent((cur) => (cur && cur.noteId === ev.noteId ? { ...cur, color: nextColor } : cur));
+      try {
+        await api.personalNotes.update(ev.noteId, { color: nextColor });
+        showToast('Personal note colour updated!');
+      } catch (err) {
+        setPersonalNotes((prev) => prev.map((n) => (n.id === ev.noteId ? existingNote : n)));
+        showToast(err instanceof Error ? err.message : 'Could not update note colour.');
+      }
+      return;
+    }
     if (ev.taskId) {
       const existing = tasks.find((t) => t.id === ev.taskId);
       if (!existing) return;
@@ -509,15 +617,13 @@ export function GoogleCalendarView() {
       {/* Google Calendar Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e0e6ec] bg-white px-4 py-3 sm:px-5">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          {canCreate && (
-            <button
-              type="button"
-              onClick={() => openQuickCreate(todayKey)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#dadce0] bg-white px-4 py-1.5 text-xs font-semibold text-[#1f2937] shadow-sm transition hover:bg-[#f8fafc] hover:shadow"
-            >
-              <Plus className="h-4 w-4 text-[#1a73e8]" /> Create
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => openQuickCreate(todayKey, canCreate ? 'task' : 'note')}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#dadce0] bg-white px-4 py-1.5 text-xs font-semibold text-[#1f2937] shadow-sm transition hover:bg-[#f8fafc] hover:shadow"
+          >
+            <Plus className="h-4 w-4 text-[#1a73e8]" /> Create
+          </button>
           <button
             type="button"
             onClick={() => setCursor(new Date())}
@@ -556,6 +662,7 @@ export function GoogleCalendarView() {
               ['task', 'Tasks'],
               ['workflow', 'Content'],
               ['shoot', 'Shoots'],
+              ['note', 'Notes'],
             ] as const).map(([key, label]) => (
               <button
                 key={key}
@@ -658,12 +765,14 @@ export function GoogleCalendarView() {
                       {visible.map((ev) => {
                         const st = eventPillStyle(ev);
                         const customStyle = customEventInlineStyle(ev.color);
-                        const payload: DragPayload | null = ev.taskId
-                          ? { kind: 'task', id: ev.taskId }
-                          : ev.workflowId
-                            ? { kind: 'workflow', id: ev.workflowId }
-                            : null;
-                        const isDraggable = canReschedule && Boolean(payload);
+                        const payload: DragPayload | null = ev.noteId
+                          ? { kind: 'note', id: ev.noteId }
+                          : ev.taskId
+                            ? { kind: 'task', id: ev.taskId }
+                            : ev.workflowId
+                              ? { kind: 'workflow', id: ev.workflowId }
+                              : null;
+                        const isDraggable = Boolean(ev.noteId) || (canReschedule && Boolean(payload));
                         return (
                           <button
                             key={ev.id}
@@ -781,12 +890,14 @@ export function GoogleCalendarView() {
                     {list.map((ev) => {
                       const st = eventPillStyle(ev);
                       const customStyle = customEventInlineStyle(ev.color);
-                      const payload: DragPayload | null = ev.taskId
-                        ? { kind: 'task', id: ev.taskId }
-                        : ev.workflowId
-                          ? { kind: 'workflow', id: ev.workflowId }
-                          : null;
-                      const isDraggable = canReschedule && Boolean(payload);
+                      const payload: DragPayload | null = ev.noteId
+                        ? { kind: 'note', id: ev.noteId }
+                        : ev.taskId
+                          ? { kind: 'task', id: ev.taskId }
+                          : ev.workflowId
+                            ? { kind: 'workflow', id: ev.workflowId }
+                            : null;
+                      const isDraggable = Boolean(ev.noteId) || (canReschedule && Boolean(payload));
                       return (
                         <button
                           key={ev.id}
@@ -965,6 +1076,7 @@ export function GoogleCalendarView() {
           <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#8430ce]" /> Content / Workflows</span>
           <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#f29900]" /> Shoots &amp; Production</span>
           <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#137333]" /> Completed / Published</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#0f766e]" /> Personal Notes (Private)</span>
         </div>
         <span className="text-[10.5px] font-medium text-[#70757a]">
           Tip: Drag &amp; drop any task, content, shoot, or completed item to another date
@@ -1001,31 +1113,48 @@ export function GoogleCalendarView() {
                 <strong>{selectedEvent.date}</strong>
               </div>
               <div className="flex items-center justify-between"><span className="text-[#70757a]">Status</span><strong className="capitalize">{selectedEvent.statusLabel}</strong></div>
+              {selectedEvent.noteId && (
+                <div className="flex items-center justify-between">
+                  <span className="text-[#70757a]">Visibility</span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f7f5] px-2 py-0.5 text-[10px] font-bold text-[#0f766e]">
+                    <Lock className="h-3 w-3" /> Private (Only You)
+                  </span>
+                </div>
+              )}
               {selectedEvent.priority && (
                 <div className="flex items-center justify-between"><span className="text-[#70757a]">Priority</span><strong className="uppercase">{selectedEvent.priority}</strong></div>
               )}
-              <div className="flex items-center justify-between"><span className="text-[#70757a]">Owner</span><RoleBadge role={selectedEvent.ownerRole} /></div>
-              {selectedEvent.description && (
+              {!selectedEvent.noteId && (
+                <div className="flex items-center justify-between"><span className="text-[#70757a]">Owner</span><RoleBadge role={selectedEvent.ownerRole} /></div>
+              )}
+              {(selectedEvent.description || selectedEvent.noteId) && (
                 <button
                   type="button"
-                  onClick={() => setA4ViewDescOpen(true)}
+                  onClick={() => {
+                    if (selectedEvent.noteId) setA4EditNoteContent(selectedEvent.description || '');
+                    setA4ViewDescOpen(true);
+                  }}
                   className="block w-full rounded-xl bg-[#f8f9fa] p-3 text-left text-xs leading-relaxed text-[#3c4043] transition hover:ring-1 hover:ring-[#4e6c87]"
                 >
                   <div className="mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#70757a]">
-                    <span>Note / Description</span>
-                    <span className="font-semibold normal-case text-[#4e6c87] dark:text-[#9ec5ea]">Open A4 Note</span>
+                    <span>{selectedEvent.noteId ? 'Personal Note (A4)' : 'Note / Description'}</span>
+                    <span className="font-semibold normal-case text-[#4e6c87] dark:text-[#9ec5ea]">
+                      {selectedEvent.noteId ? 'Open & Edit A4 Note' : 'Open A4 Note'}
+                    </span>
                   </div>
-                  <span className="line-clamp-4 whitespace-pre-wrap break-words">{selectedEvent.description}</span>
+                  <span className="line-clamp-4 whitespace-pre-wrap break-words">
+                    {selectedEvent.description || 'Click to write your private note…'}
+                  </span>
                 </button>
               )}
 
-              {canReschedule && (selectedEvent.taskId || selectedEvent.workflowId) && (
+              {(Boolean(selectedEvent.noteId) || (canReschedule && (selectedEvent.taskId || selectedEvent.workflowId))) && (
                 <div className="space-y-3 border-t border-[#edf1f4] pt-3">
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[#556776]">
-                      {selectedEvent.taskId ? 'Start & Deadline Dates' : 'Move to Another Date'}
+                      {selectedEvent.taskId || selectedEvent.noteId ? 'Start & Deadline Dates' : 'Move to Another Date'}
                     </label>
-                    {selectedEvent.taskId ? (
+                    {selectedEvent.taskId || selectedEvent.noteId ? (
                       <div className="space-y-2">
                         <div className="grid grid-cols-2 gap-2">
                           <div>
@@ -1060,13 +1189,15 @@ export function GoogleCalendarView() {
                             (moveDateInput === selectedEvent.date && (moveStartInput || '') === (selectedEvent.startDate || ''))
                           }
                           onClick={async () => {
-                            if (!selectedEvent.taskId || !moveDateInput) return;
+                            if (!moveDateInput) return;
+                            const payload: DragPayload | null = selectedEvent.noteId
+                              ? { kind: 'note', id: selectedEvent.noteId }
+                              : selectedEvent.taskId
+                                ? { kind: 'task', id: selectedEvent.taskId }
+                                : null;
+                            if (!payload) return;
                             setSavingMove(true);
-                            await handleRescheduleItem(
-                              { kind: 'task', id: selectedEvent.taskId },
-                              moveDateInput,
-                              moveStartInput || null
-                            );
+                            await handleRescheduleItem(payload, moveDateInput, moveStartInput || null);
                             setSavingMove(false);
                           }}
                           className="btn-primary w-full justify-center py-1.5 text-xs"
@@ -1198,19 +1329,34 @@ export function GoogleCalendarView() {
                 })
               )}
             </div>
-            {canCreate && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const dk = dayModalKey;
+                    setDayModalKey(null);
+                    openQuickCreate(dk, 'task');
+                  }}
+                  className="btn-primary w-full justify-center py-2 text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Task
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   const dk = dayModalKey;
                   setDayModalKey(null);
-                  openQuickCreate(dk);
+                  openQuickCreate(dk, 'note');
                 }}
-                className="btn-primary w-full justify-center py-2 text-xs"
+                className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#99e0d9] bg-[#e6f7f5] px-3.5 py-2 text-xs font-bold text-[#0f766e] transition hover:bg-[#ccf0eb] ${
+                  canCreate ? '' : 'sm:col-span-2'
+                }`}
               >
-                <Plus className="h-3.5 w-3.5" /> Add Task on {dayModalKey}
+                <Lock className="h-3.5 w-3.5" /> Add Personal Note
               </button>
-            )}
+            </div>
           </div>
         </div>
       )}
@@ -1220,17 +1366,61 @@ export function GoogleCalendarView() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/45 p-4" onClick={() => setShowCreate(false)}>
           <form onSubmit={handleCreateTask} className="card-surface w-full max-w-md space-y-3 p-5" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
-              <h3 className="text-sm font-bold text-[#16232e]">Add to Calendar</h3>
+              <h3 className="text-sm font-bold text-[#16232e]">
+                {createKind === 'note' ? 'Add Personal Note (Private)' : 'Add to Calendar'}
+              </h3>
               <button type="button" onClick={() => setShowCreate(false)} className="rounded p-1 text-[#70757a] hover:bg-[#f1f3f4]">
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {canCreate && (
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#f1f3f4] p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateKind('task');
+                    setCreateColor('#1a73e8');
+                    setCreateError('');
+                  }}
+                  className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                    createKind === 'task' ? 'bg-white text-[#1a73e8] shadow-sm' : 'text-[#5f6368]'
+                  }`}
+                >
+                  Task
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateKind('note');
+                    setCreateColor('#0f766e');
+                    setCreateError('');
+                  }}
+                  className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-bold transition ${
+                    createKind === 'note' ? 'bg-white text-[#0f766e] shadow-sm' : 'text-[#5f6368]'
+                  }`}
+                >
+                  <Lock className="h-3 w-3" /> Personal Note
+                </button>
+              </div>
+            )}
+            {createKind === 'note' && (
+              <div className="flex items-center gap-2 rounded-lg border border-[#99e0d9] bg-[#e6f7f5] px-3 py-2 text-[11px] font-medium text-[#0f766e]">
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+                <span>Private to you — NOT shown in Department Tasks or to other employees.</span>
+              </div>
+            )}
             {createError && (
               <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{createError}</div>
             )}
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#556776]">Title *</label>
-              <input required value={createTitle} onChange={(e) => setCreateTitle(e.target.value)} placeholder="e.g., Shoot planning call" className="field-input text-xs" />
+              <input
+                required
+                value={createTitle}
+                onChange={(e) => setCreateTitle(e.target.value)}
+                placeholder={createKind === 'note' ? 'e.g., My personal reminder' : 'e.g., Shoot planning call'}
+                className="field-input text-xs"
+              />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -1259,23 +1449,27 @@ export function GoogleCalendarView() {
                 />
               </div>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#556776]">Priority</label>
-              <select value={createPriority} onChange={(e) => setCreatePriority(e.target.value as TaskPriority)} className="field-input text-xs">
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#556776]">Assign To</label>
-              <select value={createAssignee} onChange={(e) => setCreateAssignee(e.target.value)} className="field-input text-xs">
-                {assignableUsers.map((u) => (
-                  <option key={u.uid} value={u.uid}>{u.displayName} ({ROLE_META[u.role].short})</option>
-                ))}
-              </select>
-            </div>
+            {createKind === 'task' && (
+              <>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Priority</label>
+                  <select value={createPriority} onChange={(e) => setCreatePriority(e.target.value as TaskPriority)} className="field-input text-xs">
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                    <option value="urgent">Urgent</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Assign To</label>
+                  <select value={createAssignee} onChange={(e) => setCreateAssignee(e.target.value)} className="field-input text-xs">
+                    {assignableUsers.map((u) => (
+                      <option key={u.uid} value={u.uid}>{u.displayName} ({ROLE_META[u.role].short})</option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-[#556776]">Event Colour</label>
               <div className="flex flex-wrap items-center gap-2">
@@ -1310,7 +1504,9 @@ export function GoogleCalendarView() {
             />
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
-              <button type="submit" disabled={creating} className="btn-primary">{creating ? 'Saving…' : 'Save Event'}</button>
+              <button type="submit" disabled={creating} className="btn-primary">
+                {creating ? 'Saving…' : createKind === 'note' ? 'Save Personal Note' : 'Save Event'}
+              </button>
             </div>
           </form>
         </div>
@@ -1324,15 +1520,39 @@ export function GoogleCalendarView() {
         onClose={() => setA4CreateDescOpen(false)}
       />
 
-      {selectedEvent && (
+      {selectedEvent && selectedEvent.noteId ? (
         <A4NoteSheetModal
           open={a4ViewDescOpen}
           title={selectedEvent.title}
-          subtitle={`Date: ${selectedEvent.date} · A4 Read View`}
-          value={selectedEvent.description || ''}
-          readOnly
-          onClose={() => setA4ViewDescOpen(false)}
+          subtitle={`Private Note · ${selectedEvent.startDate && selectedEvent.startDate !== selectedEvent.date ? `${selectedEvent.startDate} → ${selectedEvent.date}` : selectedEvent.date}`}
+          value={a4EditNoteContent}
+          onChange={setA4EditNoteContent}
+          onClose={async () => {
+            setA4ViewDescOpen(false);
+            if (a4EditNoteContent !== (selectedEvent.description || '')) {
+              const nid = selectedEvent.noteId!;
+              setPersonalNotes((prev) => prev.map((n) => (n.id === nid ? { ...n, content: a4EditNoteContent } : n)));
+              setSelectedEvent((cur) => (cur && cur.noteId === nid ? { ...cur, description: a4EditNoteContent } : cur));
+              try {
+                await api.personalNotes.update(nid, { content: a4EditNoteContent });
+                showToast('Personal note updated!');
+              } catch {
+                showToast('Could not save note changes.');
+              }
+            }
+          }}
         />
+      ) : (
+        selectedEvent && (
+          <A4NoteSheetModal
+            open={a4ViewDescOpen}
+            title={selectedEvent.title}
+            subtitle={`Date: ${selectedEvent.date} · A4 Read View`}
+            value={selectedEvent.description || ''}
+            readOnly
+            onClose={() => setA4ViewDescOpen(false)}
+          />
+        )
       )}
     </div>
   );

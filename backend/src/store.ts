@@ -9,6 +9,7 @@ import {
   HrRequestRecord,
   NotificationRecord,
   PayrollSlipRecord,
+  PersonalCalendarNote,
   ROLE_META,
   SystemSettings,
   TaskItem,
@@ -404,6 +405,7 @@ class LocalStore {
     },
   ];
   attendance: AttendanceRecord[] = [];
+  personalNotes: PersonalCalendarNote[] = [];
   clients: ClientRecord[] = [
     {
       id: 'c_lumina',
@@ -1365,5 +1367,66 @@ export const store = {
     const before = mem.customRoles.length;
     mem.customRoles = mem.customRoles.filter((r) => r.id !== id);
     return mem.customRoles.length < before;
+  },
+
+  async listPersonalNotesForUser(ownerUid: string): Promise<PersonalCalendarNote[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('personalNotes').where('ownerUid', '==', ownerUid).get();
+      return snap.docs.map((d) => d.data() as PersonalCalendarNote).sort((a, b) => a.date.localeCompare(b.date));
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const docs = await mdb.collection('personalNotes').find({ ownerUid }).sort({ date: 1 }).toArray();
+      return stripIds<PersonalCalendarNote>(docs as any);
+    }
+    return mem.personalNotes.filter((n) => n.ownerUid === ownerUid).sort((a, b) => a.date.localeCompare(b.date));
+  },
+
+  async getPersonalNote(id: string): Promise<PersonalCalendarNote | null> {
+    if (useFirestore && db) {
+      const doc = await db.collection('personalNotes').doc(id).get();
+      return doc.exists ? (doc.data() as PersonalCalendarNote) : null;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const doc = await mdb.collection('personalNotes').findOne({ _id: id as any });
+      return stripId<PersonalCalendarNote>(doc as any);
+    }
+    return mem.personalNotes.find((n) => n.id === id) || null;
+  },
+
+  async savePersonalNote(note: PersonalCalendarNote): Promise<PersonalCalendarNote> {
+    if (useFirestore && db) {
+      await db.collection('personalNotes').doc(note.id).set(note, { merge: true });
+    } else if (isMongoReady() && getMongoDb()) {
+      await getMongoDb()!.collection('personalNotes').replaceOne(
+        { _id: note.id as any },
+        { ...note, _id: note.id as any },
+        { upsert: true }
+      );
+    } else {
+      const idx = mem.personalNotes.findIndex((n) => n.id === note.id);
+      if (idx >= 0) mem.personalNotes[idx] = note;
+      else mem.personalNotes.unshift(note);
+    }
+    return note;
+  },
+
+  async deletePersonalNote(id: string): Promise<boolean> {
+    if (useFirestore && db) {
+      const ref = db.collection('personalNotes').doc(id);
+      const snap = await ref.get();
+      if (!snap.exists) return false;
+      await ref.delete();
+      return true;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const res = await mdb.collection('personalNotes').deleteOne({ _id: id as any });
+      return res.deletedCount > 0;
+    }
+    const before = mem.personalNotes.length;
+    mem.personalNotes = mem.personalNotes.filter((n) => n.id !== id);
+    return mem.personalNotes.length < before;
   },
 };
