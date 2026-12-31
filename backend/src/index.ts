@@ -10,6 +10,10 @@ import {
   calcAttendanceBreakMinutes,
   calcAttendanceDayStatus,
   calcAttendanceLoggedMinutes,
+  evaluateEmployeeMonthLateRules,
+  getIstDateTimeParts,
+  LateArrivalMonthSummary,
+  todayIstDateKey,
   ChatGroup,
   ChatMessage,
   ClientRecord,
@@ -212,8 +216,8 @@ app.post('/api/auth/admin/login', async (req, res) => {
     return;
   }
 
-  const ONE_HOUR_MS = 60 * 60 * 1000;
-  const session = issuePortalToken(user, 'admin', ONE_HOUR_MS);
+  const TEN_HOURS_MS = 10 * 60 * 60 * 1000;
+  const session = issuePortalToken(user, 'admin', TEN_HOURS_MS);
   const attendance = await getTodayAttendanceSnapshot(user);
 
   await store.addAudit({
@@ -264,8 +268,8 @@ app.post('/api/auth/user/login', async (req, res) => {
     return;
   }
 
-  const ONE_HOUR_MS = 60 * 60 * 1000;
-  const session = issuePortalToken(user, 'user', ONE_HOUR_MS);
+  const TEN_HOURS_MS = 10 * 60 * 60 * 1000;
+  const session = issuePortalToken(user, 'user', TEN_HOURS_MS);
   const deptSlug = resolveUserDepartmentSlug(user);
   const departmentRecord = await store.getDepartment(deptSlug);
   const redirectPath = `/user/dept/${deptSlug}`;
@@ -3432,7 +3436,8 @@ app.get('/api/reports/employees', async (req, res) => {
 });
 
 // Attendance Endpoints (matching live AdsVentures Lab IN / BREAK / BREAK END / OUT bar)
-const todayDateKey = () => new Date().toISOString().slice(0, 10);
+// All attendance dates & late-arrival rules strictly use IST (Asia/Kolkata).
+const todayDateKey = () => todayIstDateKey();
 
 function enrichAttendance(rec: AttendanceRecord): AttendanceRecord {
   const nowMs = Date.now();
@@ -3460,14 +3465,36 @@ function enrichAttendance(rec: AttendanceRecord): AttendanceRecord {
   };
 }
 
+function enrichRecordsWithLateRules(
+  records: AttendanceRecord[],
+  targetMonth: string
+): {
+  enrichedByDate: Map<string, AttendanceRecord>;
+  summary: LateArrivalMonthSummary;
+} {
+  const baseEnriched = records.map((r) => enrichAttendance(r));
+  return evaluateEmployeeMonthLateRules(baseEnriched, targetMonth);
+}
+
 app.get('/api/attendance/me', async (req, res) => {
   const actor = req.user!;
   const today = todayDateKey();
+  const currentMonth = today.slice(0, 7);
   const [todayRec, history] = await Promise.all([
     store.getAttendance(actor.uid, today),
     store.listAttendanceForUser(actor.uid),
   ]);
-  const current: AttendanceRecord = enrichAttendance(
+
+  const months = Array.from(new Set([currentMonth, ...history.map((h) => h.date.slice(0, 7))]));
+  const lateByDate = new Map<string, AttendanceRecord>();
+  let currentLateSummary: LateArrivalMonthSummary = evaluateEmployeeMonthLateRules([], currentMonth).summary;
+  for (const m of months) {
+    const evalRes = enrichRecordsWithLateRules(history, m);
+    if (m === currentMonth) currentLateSummary = evalRes.summary;
+    evalRes.enrichedByDate.forEach((val, key) => lateByDate.set(key, val));
+  }
+
+  const currentBase: AttendanceRecord = enrichAttendance(
     todayRec || {
       id: `${actor.uid}_${today}`,
       uid: actor.uid,
@@ -3485,7 +3512,12 @@ app.get('/api/attendance/me', async (req, res) => {
       updatedAt: new Date().toISOString(),
     }
   );
-  res.json({ today: current, history: history.map((h) => enrichAttendance(h)) });
+  const current = lateByDate.get(today) || currentBase;
+  const enrichedHistory = history
+    .map((h) => lateByDate.get(h.date) || enrichAttendance(h))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  res.json({ today: current, history: enrichedHistory, lateSummary: currentLateSummary });
 });
 
 app.post('/api/attendance/punch', async (req, res) => {
@@ -3498,8 +3530,12 @@ app.post('/api/attendance/punch', async (req, res) => {
   }
   const action = parsed.data.action as AttendanceAction;
   const today = todayDateKey();
+  const currentMonth = today.slice(0, 7);
   const now = new Date().toISOString();
-  const existing = await store.getAttendance(actor.uid, today);
+  const [existing, userHistory] = await Promise.all([
+    store.getAttendance(actor.uid, today),
+    store.listAttendanceForUser(actor.uid),
+  ]);
   const rec: AttendanceRecord = existing || {
     id: `${actor.uid}_${today}`,
     uid: actor.uid,
@@ -3519,6 +3555,7 @@ app.post('/api/attendance/punch', async (req, res) => {
 
   if (action === 'in') {
     rec.status = 'in';
+    // Keep the FIRST IN timestamp of the day (prevents duplicate late-grace consumption)
     if (!rec.inTime) rec.inTime = now;
     rec.outTime = null;
   } else if (action === 'break') {
@@ -3545,9 +3582,13 @@ app.post('/api/attendance/punch', async (req, res) => {
   rec.manualLoggedOverride = false;
   rec.punches.push({ action, timestamp: now });
   rec.updatedAt = now;
-  const enriched = enrichAttendance(rec);
+
+  // Apply backend IST late-arrival & monthly 3-day grace rule before saving
+  const merged = userHistory.filter((h) => h.date !== today).concat(rec);
+  const { enrichedByDate, summary: lateSummary } = enrichRecordsWithLateRules(merged, currentMonth);
+  const enriched = enrichedByDate.get(today) || enrichAttendance(rec);
   await store.saveAttendance(enriched);
-  res.json({ today: enriched });
+  res.json({ today: enriched, lateSummary });
 });
 
 app.get('/api/attendance/overview', async (req, res) => {
@@ -3563,51 +3604,54 @@ app.get('/api/attendance/overview', async (req, res) => {
       ? req.query.date
       : todayDateKey();
 
-  const [users, existingRecords] = await Promise.all([
-    store.listUsers(),
-    store.listAllAttendance(date),
-  ]);
-  const byUid = new Map(existingRecords.map((r) => [r.uid, r]));
-
-  // Include ALL internal employees (hide Admin from non-Admin HR views!)
-  const sheet: AttendanceRecord[] = users
-    .filter((u) => u.role !== 'client' && (actor.role === 'admin' || u.role !== 'admin'))
-    .map((u) => {
-      const rec = byUid.get(u.uid);
-      if (rec) return enrichAttendance(rec);
-      return enrichAttendance({
-        id: `${u.uid}_${date}`,
-        uid: u.uid,
-        displayName: u.displayName,
-        role: u.role,
-        department: u.department,
-        date,
-        status: 'not_marked',
-        inTime: null,
-        outTime: null,
-        breakMinutes: 0,
-        loggedMinutes: 0,
-        dayStatus: 'absent',
-        punches: [],
-        note: null,
-        editedByName: null,
-        updatedAt: new Date().toISOString(),
-      });
-    });
-
   const targetYm = date.slice(0, 7);
-  const [allHrRequests, allAttendance] = await Promise.all([
+  const [users, allHrRequests, allAttendance] = await Promise.all([
+    store.listUsers(),
     store.listHrRequests(),
     store.listAllAttendance(),
   ]);
+
   const leaveSummaries: Record<string, EmployeeLeaveMonthSummary> = {};
+  const lateSummaries: Record<string, LateArrivalMonthSummary> = {};
+  const sheet: AttendanceRecord[] = [];
+
   for (const u of users) {
     if (u.role === 'client') continue;
     if (actor.role !== 'admin' && u.role === 'admin') continue;
-    leaveSummaries[u.uid] = computeEmployeeLeaveMonth(u, targetYm, allHrRequests, allAttendance).summary;
+    const empAll = allAttendance.filter((a) => a.uid === u.uid);
+    const { enrichedByDate, summary: lateSum } = enrichRecordsWithLateRules(empAll, targetYm);
+    lateSummaries[u.uid] = lateSum;
+    const leaveSum = computeEmployeeLeaveMonth(u, targetYm, allHrRequests, allAttendance).summary;
+    leaveSummaries[u.uid] = { ...leaveSum, lateSummary: lateSum };
+
+    const rec = enrichedByDate.get(date);
+    if (rec) {
+      sheet.push(rec);
+    } else {
+      sheet.push(
+        enrichAttendance({
+          id: `${u.uid}_${date}`,
+          uid: u.uid,
+          displayName: u.displayName,
+          role: u.role,
+          department: u.department,
+          date,
+          status: 'not_marked',
+          inTime: null,
+          outTime: null,
+          breakMinutes: 0,
+          loggedMinutes: 0,
+          dayStatus: 'absent',
+          punches: [],
+          note: null,
+          editedByName: null,
+          updatedAt: new Date().toISOString(),
+        })
+      );
+    }
   }
 
-  res.json({ date, month: targetYm, records: sheet, leaveSummaries });
+  res.json({ date, month: targetYm, records: sheet, leaveSummaries, lateSummaries });
 });
 
 // =========================================================================
@@ -3792,7 +3836,12 @@ app.get('/api/attendance/monthly', async (req, res) => {
 
   const summaries = users
     .filter((u) => u.role !== 'client' && (actor.role === 'admin' || u.role !== 'admin'))
-    .map((u) => computeEmployeeLeaveMonth(u, month, allHrRequests, allAttendance).summary);
+    .map((u) => {
+      const leaveSum = computeEmployeeLeaveMonth(u, month, allHrRequests, allAttendance).summary;
+      const empAll = allAttendance.filter((a) => a.uid === u.uid);
+      const { summary: lateSummary } = enrichRecordsWithLateRules(empAll, month);
+      return { ...leaveSum, lateSummary };
+    });
 
   res.json({ month, summaries });
 });
@@ -3856,12 +3905,9 @@ app.get('/api/attendance/employee/:uid', async (req, res) => {
     allHrRequests,
     allAttendance
   );
-
-  const byDate = new Map(
-    allAttendance
-      .filter((a) => a.uid === uid && a.date.startsWith(`${month}-`))
-      .map((a) => [a.date, enrichAttendance(a)])
-  );
+  const empAll = allAttendance.filter((a) => a.uid === uid);
+  const { enrichedByDate: byDate, summary: lateSummary } = enrichRecordsWithLateRules(empAll, month);
+  summary.lateSummary = lateSummary;
 
   const totalDays = daysInMonth(month);
   const days: EmployeeMonthlyRecordResponse['days'] = [];

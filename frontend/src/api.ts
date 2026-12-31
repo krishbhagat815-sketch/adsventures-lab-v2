@@ -17,6 +17,7 @@ import type {
   HrRequestRecord,
   HrRequestStatus,
   HrRequestType,
+  LateArrivalMonthSummary,
   ModulePermissionMap,
   NotificationRecord,
   PayrollSlipRecord,
@@ -594,15 +595,22 @@ export const api = {
         { method: 'DELETE' }
       ),
   },
-  attendanceMe: () => request<{ today: AttendanceRecord; history: AttendanceRecord[] }>('/api/attendance/me'),
+  attendanceMe: () =>
+    request<{ today: AttendanceRecord; history: AttendanceRecord[]; lateSummary?: LateArrivalMonthSummary }>(
+      '/api/attendance/me'
+    ),
   attendancePunch: (action: AttendanceAction) =>
-    request<{ today: AttendanceRecord }>('/api/attendance/punch', { method: 'POST', body: JSON.stringify({ action }) }),
+    request<{ today: AttendanceRecord; lateSummary?: LateArrivalMonthSummary }>('/api/attendance/punch', {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
   attendanceOverview: (date?: string) =>
     request<{
       date: string;
       month?: string;
       records: AttendanceRecord[];
       leaveSummaries?: Record<string, EmployeeLeaveMonthSummary>;
+      lateSummaries?: Record<string, LateArrivalMonthSummary>;
     }>(
       date ? `/api/attendance/overview?date=${encodeURIComponent(date)}` : '/api/attendance/overview'
     ),

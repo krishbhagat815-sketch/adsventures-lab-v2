@@ -280,6 +280,22 @@ export interface EmployeeLeaveMonthSummary {
   paidLeaveUsed: number;
   unpaidLeaveDays: number;
   paidLeaveRemaining: number;
+  lateSummary?: LateArrivalMonthSummary;
+}
+
+export type ArrivalStatus = 'none' | 'on_time' | 'grace_late' | 'after_cutoff';
+
+export interface LateArrivalMonthSummary {
+  month: string; // YYYY-MM (IST)
+  officeStartTime: '09:30';
+  graceCutoffTime: '09:50';
+  graceLimit: number; // 3
+  lateArrivalCount: number; // total arrivals after 9:30 AM IST
+  graceDaysUsed: number; // 0..3 (ONLY 9:31–9:50 AM arrivals)
+  graceDaysRemaining: number; // 3 - graceDaysUsed (0..3)
+  halfDaysDueToLate: number; // 4th+ grace-window arrivals + all >= 9:51 AM arrivals
+  afterCutoffCount: number; // arrivals >= 9:51 AM IST
+  resetDate: string; // 1st day of next calendar month (YYYY-MM-01)
 }
 
 export interface EmployeeMonthlyRecordResponse {
@@ -600,6 +616,13 @@ export interface AttendanceRecord {
   loggedMinutes: number;
   dayStatus?: AttendanceDayStatus;
   manualLoggedOverride?: boolean;
+  arrivalStatus?: ArrivalStatus;
+  isLate?: boolean;
+  inTimeIst?: string | null; // e.g. "09:31 AM IST"
+  graceDayUsed?: boolean;
+  graceDayNumber?: number | null; // 1, 2, or 3 when grace was consumed
+  lateHalfDay?: boolean;
+  lateReason?: string | null;
   punches: AttendancePunch[];
   note?: string | null;
   editedByName?: string | null;
@@ -716,6 +739,204 @@ export function calcAttendanceDayStatus(loggedMinutes: number, status: Attendanc
   if (status === 'in' || status === 'on_break') return 'in_progress';
   if (loggedMinutes > 0) return 'short_day';
   return 'absent';
+}
+
+// =========================================================================
+// IST (Asia/Kolkata) LATE ARRIVAL & MONTHLY 3-DAY GRACE RULES
+//   - Office start time: 9:30 AM IST (<= 9:30 AM -> Full Day, no grace used)
+//   - Grace window: 9:31 AM – 9:50 AM IST (1st..3rd -> Full Day; 4th+ -> Half Day)
+//   - Strict cutoff: >= 9:51 AM IST -> Immediate Half Day, NO grace consumed
+//   - Auto-resets on the 1st of every calendar month at 12:00 AM IST
+// =========================================================================
+export const OFFICE_START_MINUTES = 9 * 60 + 30; // 570 (09:30 AM IST)
+export const GRACE_CUTOFF_MINUTES = 9 * 60 + 50; // 590 (09:50 AM IST)
+export const MONTHLY_GRACE_LIMIT = 3;
+
+const istFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+export function getIstDateTimeParts(input: string | Date = new Date()): {
+  dateKey: string;
+  monthKey: string;
+  hour: number;
+  minute: number;
+  minutesOfDay: number;
+  label12: string;
+} {
+  const dt = typeof input === 'string' ? new Date(input) : input;
+  const safe = Number.isNaN(dt.getTime()) ? new Date() : dt;
+  const parts = istFormatter.formatToParts(safe);
+  const pick = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+  const y = pick('year');
+  const m = pick('month');
+  const d = pick('day');
+  let hour = Number(pick('hour'));
+  if (hour === 24) hour = 0;
+  const minute = Number(pick('minute'));
+  const ampm = hour >= 12 ? 'PM' : 'AM';
+  const h12 = hour === 0 ? 12 : hour > 12 ? hour - 12 : hour;
+  return {
+    dateKey: `${y}-${m}-${d}`,
+    monthKey: `${y}-${m}`,
+    hour,
+    minute,
+    minutesOfDay: hour * 60 + minute,
+    label12: `${String(h12).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${ampm} IST`,
+  };
+}
+
+export function todayIstDateKey(): string {
+  return getIstDateTimeParts(new Date()).dateKey;
+}
+
+export function nextMonthStartKey(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) return `${ym}-01`;
+  const nextY = m === 12 ? y + 1 : y;
+  const nextM = m === 12 ? 1 : m + 1;
+  return `${nextY}-${String(nextM).padStart(2, '0')}-01`;
+}
+
+export function evaluateEmployeeMonthLateRules(
+  records: AttendanceRecord[],
+  month: string
+): {
+  enrichedByDate: Map<string, AttendanceRecord>;
+  summary: LateArrivalMonthSummary;
+} {
+  // Deduplicate by date (one record per employee per date) & sort chronologically
+  const uniqueByDate = new Map<string, AttendanceRecord>();
+  for (const r of records) {
+    if (!r.date.startsWith(`${month}-`)) continue;
+    uniqueByDate.set(r.date, r);
+  }
+  const sorted = Array.from(uniqueByDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+  let graceDaysUsed = 0;
+  let lateArrivalCount = 0;
+  let halfDaysDueToLate = 0;
+  let afterCutoffCount = 0;
+  const enrichedByDate = new Map<string, AttendanceRecord>();
+
+  for (const rec of sorted) {
+    if (!rec.inTime || rec.status === 'not_marked') {
+      enrichedByDate.set(rec.date, {
+        ...rec,
+        arrivalStatus: 'none',
+        isLate: false,
+        inTimeIst: null,
+        graceDayUsed: false,
+        graceDayNumber: null,
+        lateHalfDay: false,
+        lateReason: null,
+      });
+      continue;
+    }
+
+    // Preserve explicit HR/Admin manual corrections cleanly
+    if (rec.editedByName) {
+      const istParts = getIstDateTimeParts(rec.inTime);
+      enrichedByDate.set(rec.date, {
+        ...rec,
+        inTimeIst: istParts.label12,
+        arrivalStatus: rec.arrivalStatus ?? 'none',
+        isLate: rec.isLate ?? false,
+        graceDayUsed: rec.graceDayUsed ?? false,
+        graceDayNumber: rec.graceDayNumber ?? null,
+        lateHalfDay: rec.lateHalfDay ?? false,
+      });
+      continue;
+    }
+
+    const ist = getIstDateTimeParts(rec.inTime);
+    const mins = ist.minutesOfDay;
+    let arrivalStatus: ArrivalStatus = 'on_time';
+    let isLate = false;
+    let graceDayUsed = false;
+    let graceDayNumber: number | null = null;
+    let lateHalfDay = false;
+    let lateReason: string | null = null;
+    let dayStatus: AttendanceDayStatus = rec.dayStatus ?? calcAttendanceDayStatus(rec.loggedMinutes, rec.status);
+
+    if (mins <= OFFICE_START_MINUTES) {
+      arrivalStatus = 'on_time';
+      isLate = false;
+      lateReason = 'On time (≤ 9:30 AM IST)';
+      if (rec.status === 'in' || rec.status === 'on_break') {
+        dayStatus = 'full_day';
+      }
+    } else if (mins <= GRACE_CUTOFF_MINUTES) {
+      // Grace window: 9:31 AM – 9:50 AM IST
+      isLate = true;
+      lateArrivalCount += 1;
+      arrivalStatus = 'grace_late';
+      if (graceDaysUsed < MONTHLY_GRACE_LIMIT) {
+        graceDaysUsed += 1;
+        graceDayUsed = true;
+        graceDayNumber = graceDaysUsed;
+        lateHalfDay = false;
+        lateReason = `Late arrival — Grace Day ${graceDaysUsed}/${MONTHLY_GRACE_LIMIT} (Full Day)`;
+        if (rec.status === 'in' || rec.status === 'on_break') {
+          dayStatus = 'full_day';
+        }
+      } else {
+        graceDayUsed = false;
+        graceDayNumber = null;
+        lateHalfDay = true;
+        halfDaysDueToLate += 1;
+        lateReason = 'Late arrival — Monthly 3/3 grace exhausted (Auto Half Day)';
+        dayStatus = dayStatus === 'short_day' ? 'short_day' : 'half_day';
+      }
+    } else {
+      // Strict rule: >= 9:51 AM IST -> Immediate Half Day, NO grace consumed!
+      isLate = true;
+      lateArrivalCount += 1;
+      afterCutoffCount += 1;
+      arrivalStatus = 'after_cutoff';
+      graceDayUsed = false;
+      graceDayNumber = null;
+      lateHalfDay = true;
+      halfDaysDueToLate += 1;
+      lateReason = 'Late after 9:50 AM IST — Auto Half Day (No grace used)';
+      dayStatus = dayStatus === 'short_day' ? 'short_day' : 'half_day';
+    }
+
+    enrichedByDate.set(rec.date, {
+      ...rec,
+      dayStatus,
+      inTimeIst: ist.label12,
+      arrivalStatus,
+      isLate,
+      graceDayUsed,
+      graceDayNumber,
+      lateHalfDay,
+      lateReason,
+    });
+  }
+
+  return {
+    enrichedByDate,
+    summary: {
+      month,
+      officeStartTime: '09:30',
+      graceCutoffTime: '09:50',
+      graceLimit: MONTHLY_GRACE_LIMIT,
+      lateArrivalCount,
+      graceDaysUsed,
+      graceDaysRemaining: Math.max(0, MONTHLY_GRACE_LIMIT - graceDaysUsed),
+      halfDaysDueToLate,
+      afterCutoffCount,
+      resetDate: nextMonthStartKey(month),
+    },
+  };
 }
 
 export interface ClientRecord {

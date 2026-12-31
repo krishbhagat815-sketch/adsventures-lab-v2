@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, test } from 'node:test';
+import { evaluateEmployeeMonthLateRules, type AttendanceRecord } from '../../shared/types.js';
 import { app } from './index.js';
 import { setTestMailSender } from './mailer.js';
 
@@ -942,7 +943,7 @@ test('Dynamic Dept 15: Any internal employee can directly submit or self-approve
   assert.equal(approveRes.data.workflow.currentOwnerRole, 'sr_pm');
 });
 
-test('Dynamic Dept 16: Admin and User sessions expire strictly in 1 hour', async () => {
+test('Dynamic Dept 16: Admin and User sessions expire strictly in 10 hours', async () => {
   const before = Date.now();
   const adminLogin = await req('/api/auth/admin/login', {
     method: 'POST',
@@ -953,7 +954,7 @@ test('Dynamic Dept 16: Admin and User sessions expire strictly in 1 hour', async
     body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
   });
   const after = Date.now();
-  const ONE_HOUR_MS = 60 * 60 * 1000;
+  const TEN_HOURS_MS = 10 * 60 * 60 * 1000;
 
   assert.equal(adminLogin.status, 200);
   assert.equal(userLogin.status, 200);
@@ -961,8 +962,8 @@ test('Dynamic Dept 16: Admin and User sessions expire strictly in 1 hour', async
   const adminExp = new Date(adminLogin.data.expiresAt).getTime();
   const userExp = new Date(userLogin.data.expiresAt).getTime();
 
-  assert.ok(adminExp - before >= ONE_HOUR_MS - 5000 && adminExp - after <= ONE_HOUR_MS + 5000);
-  assert.ok(userExp - before >= ONE_HOUR_MS - 5000 && userExp - after <= ONE_HOUR_MS + 5000);
+  assert.ok(adminExp - before >= TEN_HOURS_MS - 5000 && adminExp - after <= TEN_HOURS_MS + 5000);
+  assert.ok(userExp - before >= TEN_HOURS_MS - 5000 && userExp - after <= TEN_HOURS_MS + 5000);
 });
 
 test('Dynamic Dept 17: Task Completion Notification System, dedupe & PM Review workflow', async () => {
@@ -2219,4 +2220,75 @@ test('Dynamic Dept 33: Opt-in Calendar Sharing (read-only for shared teammates; 
 
   // Clean up test note
   assert.equal((await req(`/api/calendar/notes/${noteId}`, { method: 'DELETE', token: gdToken })).status, 200);
+});
+
+test('Dynamic Dept 34: IST late-arrival 3-day grace, 9:51 cutoff & automatic monthly reset (all 8 scenarios)', async () => {
+  const mkRec = (uid: string, date: string, istTime: string): AttendanceRecord => ({
+    id: `${uid}_${date}`,
+    uid,
+    displayName: 'Test Employee',
+    role: 'jr_gd',
+    department: 'creative_production',
+    date,
+    status: 'in',
+    inTime: new Date(`${date}T${istTime}:00+05:30`).toISOString(),
+    outTime: null,
+    loggedMinutes: 0,
+    punches: [{ action: 'in', timestamp: new Date(`${date}T${istTime}:00+05:30`).toISOString() }],
+    updatedAt: new Date(`${date}T${istTime}:00+05:30`).toISOString(),
+  });
+
+  // Scenarios 1–6: Employee A in March 2027
+  const empARecords: AttendanceRecord[] = [
+    mkRec('u_a', '2027-03-01', '09:30'), // On time -> Full Day, 0 grace
+    mkRec('u_a', '2027-03-02', '09:31'), // 1st late -> Full Day (1/3 grace)
+    mkRec('u_a', '2027-03-03', '09:31'), // 2nd late -> Full Day (2/3 grace)
+    mkRec('u_a', '2027-03-04', '09:31'), // 3rd late -> Full Day (3/3 grace)
+    mkRec('u_a', '2027-03-05', '09:31'), // 4th late -> Half Day
+    mkRec('u_a', '2027-03-06', '09:31'), // 5th late -> Half Day
+    mkRec('u_a', '2027-03-07', '09:51'), // Strict cutoff -> Half Day, no grace
+    // Scenario 8: 1st day of next month (April 2027) -> auto reset 0/3 used, 3 remaining
+    mkRec('u_a', '2027-04-01', '09:30'),
+  ];
+
+  const mar = evaluateEmployeeMonthLateRules(empARecords, '2027-03');
+  assert.equal(mar.enrichedByDate.get('2027-03-01')?.dayStatus, 'full_day');
+  assert.equal(mar.enrichedByDate.get('2027-03-01')?.graceDayUsed, false);
+  // 1st, 2nd, 3rd late at 9:31 AM -> Full Day (grace 1/3, 2/3, 3/3)
+  assert.equal(mar.enrichedByDate.get('2027-03-02')?.dayStatus, 'full_day');
+  assert.equal(mar.enrichedByDate.get('2027-03-02')?.graceDayNumber, 1);
+  assert.equal(mar.enrichedByDate.get('2027-03-03')?.dayStatus, 'full_day');
+  assert.equal(mar.enrichedByDate.get('2027-03-03')?.graceDayNumber, 2);
+  assert.equal(mar.enrichedByDate.get('2027-03-04')?.dayStatus, 'full_day');
+  assert.equal(mar.enrichedByDate.get('2027-03-04')?.graceDayNumber, 3);
+  // 4th & 5th late at 9:31 AM -> Half Day
+  assert.equal(mar.enrichedByDate.get('2027-03-05')?.dayStatus, 'half_day');
+  assert.equal(mar.enrichedByDate.get('2027-03-05')?.lateHalfDay, true);
+  assert.equal(mar.enrichedByDate.get('2027-03-06')?.dayStatus, 'half_day');
+  assert.equal(mar.enrichedByDate.get('2027-03-06')?.lateHalfDay, true);
+  // 9:51 AM -> Immediate Half Day, NO grace consumed
+  assert.equal(mar.enrichedByDate.get('2027-03-07')?.dayStatus, 'half_day');
+  assert.equal(mar.enrichedByDate.get('2027-03-07')?.graceDayUsed, false);
+  assert.equal(mar.enrichedByDate.get('2027-03-07')?.arrivalStatus, 'after_cutoff');
+  assert.equal(mar.summary.graceDaysUsed, 3);
+  assert.equal(mar.summary.graceDaysRemaining, 0);
+  assert.equal(mar.summary.halfDaysDueToLate, 3);
+  assert.equal(mar.summary.afterCutoffCount, 1);
+  assert.equal(mar.summary.resetDate, '2027-04-01');
+
+  // Scenario 7: Fresh employee IN at 9:51 AM with ALL 3 grace days unused -> Half Day, 3 remaining!
+  const empB = evaluateEmployeeMonthLateRules([mkRec('u_b', '2027-03-10', '09:51')], '2027-03');
+  assert.equal(empB.enrichedByDate.get('2027-03-10')?.dayStatus, 'half_day');
+  assert.equal(empB.enrichedByDate.get('2027-03-10')?.graceDayUsed, false);
+  assert.equal(empB.summary.graceDaysUsed, 0);
+  assert.equal(empB.summary.graceDaysRemaining, 3);
+  assert.equal(empB.summary.halfDaysDueToLate, 1);
+
+  // Scenario 8: Next month automatically resets to 0/3 used, 3 remaining while March history preserved
+  const apr = evaluateEmployeeMonthLateRules(empARecords, '2027-04');
+  assert.equal(apr.summary.graceDaysUsed, 0);
+  assert.equal(apr.summary.graceDaysRemaining, 3);
+  assert.equal(apr.summary.lateArrivalCount, 0);
+  assert.equal(apr.summary.halfDaysDueToLate, 0);
+  assert.equal(apr.enrichedByDate.get('2027-04-01')?.dayStatus, 'full_day');
 });

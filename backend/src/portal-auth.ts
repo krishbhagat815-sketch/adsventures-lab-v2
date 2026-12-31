@@ -5,7 +5,7 @@ const SESSION_SECRET =
   process.env.PORTAL_SESSION_SECRET ||
   crypto.createHash('sha256').update(`adsventures-lab-v2:${process.env.FIREBASE_PROJECT_ID || 'local-dev'}`).digest('hex');
 
-const DEFAULT_TTL_MS = 1 * 60 * 60 * 1000; // 1 hour (strict maximum)
+const DEFAULT_TTL_MS = 10 * 60 * 60 * 1000; // 10 hours
 
 // Server-side revocation store (logout & session invalidation)
 const revokedJtis = new Set<string>();

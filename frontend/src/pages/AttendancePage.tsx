@@ -15,6 +15,7 @@ import {
   type AttendanceStatus,
   type EmployeeLeaveMonthSummary,
   type EmployeeMonthlyRecordResponse,
+  type LateArrivalMonthSummary,
 } from '../types';
 
 function fmtTime(iso?: string | null) {
@@ -57,6 +58,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
   const { user } = useAuth();
   const [today, setToday] = useState<AttendanceRecord | null>(null);
   const [history, setHistory] = useState<AttendanceRecord[]>([]);
+  const [myLateSummary, setMyLateSummary] = useState<LateArrivalMonthSummary | null>(null);
   const [sheetDate, setSheetDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [sheetView, setSheetView] = useState<'daily' | 'monthly' | 'employee'>('daily');
   const [sheetMonth, setSheetMonth] = useState(() => new Date().toISOString().slice(0, 7));
@@ -65,6 +67,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
     month?: string;
     records: AttendanceRecord[];
     leaveSummaries?: Record<string, EmployeeLeaveMonthSummary>;
+    lateSummaries?: Record<string, LateArrivalMonthSummary>;
   } | null>(null);
   const [monthlySummaries, setMonthlySummaries] = useState<EmployeeLeaveMonthSummary[]>([]);
   const [selectedEmpUid, setSelectedEmpUid] = useState('');
@@ -94,6 +97,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
         const res = await api.attendanceMe();
         setToday(res.today);
         setHistory(res.history);
+        setMyLateSummary(res.lateSummary || null);
       } else {
         const [res, mRes] = await Promise.all([
           api.attendanceOverview(sheetDate),
@@ -331,13 +335,13 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
             </p>
             <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-[#e3eaf0] bg-[#f7f9fb] px-2.5 py-1 text-[11px] font-semibold text-[#4e6c87]">
               <Calculator className="h-3.5 w-3.5" />
-              <span>Full Day: &ge; {FULL_DAY_MINUTES / 60}h</span>
+              <span>Full Day: &le; 9:30 AM IST</span>
               <span>·</span>
-              <span>Half Day: {HALF_DAY_MINUTES / 60}h – &lt; {FULL_DAY_MINUTES / 60}h</span>
+              <span>Grace (3/mo): 9:31–9:50 AM IST</span>
               <span>·</span>
-              <span>Short / Absent: &lt; {HALF_DAY_MINUTES / 60}h</span>
+              <span className="text-[#a93b3b]">&ge; 9:51 AM IST: Auto Half Day (No Grace)</span>
               <span>·</span>
-              <span className="text-[#157547]">Paid Leave: +1/month (Carry-forward) · Probation: 0</span>
+              <span className="text-[#157547]">Paid Leave: +1/mo (Carry-forward) · Probation: 0</span>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -439,6 +443,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                   <th className="px-3 py-3">OUT Time</th>
                   <th className="px-3 py-3">Logged Time</th>
                   <th className="px-3 py-3">Day Type (Auto)</th>
+                  <th className="px-3 py-3">Late / Grace (Month)</th>
                   <th className="px-3 py-3">Paid Leave Left</th>
                   <th className="px-3 py-3">Extra / Unpaid</th>
                   <th className="px-3 py-3">Note / Edited By</th>
@@ -450,6 +455,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                   const st = STATUS_BADGE[r.status] || STATUS_BADGE.not_marked;
                   const dayMeta = DAY_STATUS_META[getDayStatus(r)];
                   const ls = overview?.leaveSummaries?.[r.uid];
+                  const late = overview?.lateSummaries?.[r.uid] || ls?.lateSummary;
                   return (
                     <tr key={r.id} className="hover:bg-[#f8fafb]">
                       <td className="px-5 py-3">
@@ -480,6 +486,27 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                         <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${dayMeta.cls}`}>
                           {dayMeta.label}
                         </span>
+                        {r.lateReason && (
+                          <div className={`mt-1 text-[10px] font-semibold ${r.lateHalfDay ? 'text-[#a93b3b]' : r.graceDayUsed ? 'text-[#946200]' : 'text-[#157547]'}`}>
+                            {r.lateReason}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        {late ? (
+                          <div className="space-y-0.5 text-[10.5px]">
+                            <div className="font-bold text-[#16232e]">
+                              Grace: <span className={late.graceDaysUsed >= late.graceLimit ? 'text-[#a93b3b]' : 'text-[#157547]'}>{late.graceDaysUsed}/{late.graceLimit}</span>
+                              <span className="ml-1 font-medium text-[#738391]">({late.graceDaysRemaining} left)</span>
+                            </div>
+                            <div className="text-[#5e707f]">
+                              Late: <strong>{late.lateArrivalCount}</strong>
+                              {late.halfDaysDueToLate > 0 && (
+                                <span className="ml-1.5 font-bold text-[#a93b3b]">· {late.halfDaysDueToLate} HD</span>
+                              )}
+                            </div>
+                          </div>
+                        ) : '—'}
                       </td>
                       <td className="px-3 py-3">
                         {ls ? (
@@ -558,6 +585,10 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                     <th className="px-2.5 py-3 text-center">Probation</th>
                     <th className="px-2.5 py-3 text-center">Total Days</th>
                     <th className="px-2.5 py-3 text-center">Attended</th>
+                    <th className="px-2.5 py-3 text-center">Late</th>
+                    <th className="px-2.5 py-3 text-center">Grace Used</th>
+                    <th className="px-2.5 py-3 text-center">Grace Left</th>
+                    <th className="px-2.5 py-3 text-center">Late Half-Days</th>
                     <th className="px-2.5 py-3 text-center">Carry In</th>
                     <th className="px-2.5 py-3 text-center">Earned</th>
                     <th className="px-2.5 py-3 text-center">Total Leave</th>
@@ -593,6 +624,22 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                       </td>
                       <td className="px-2.5 py-3 text-center font-medium text-[#334656]">{s.totalWorkingDays}</td>
                       <td className="px-2.5 py-3 text-center font-bold text-[#16232e]">{s.attendedWorkingDays}</td>
+                      <td className="px-2.5 py-3 text-center font-bold text-[#16232e]">{s.lateSummary?.lateArrivalCount ?? 0}</td>
+                      <td className="px-2.5 py-3 text-center">
+                        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-bold ${(s.lateSummary?.graceDaysUsed ?? 0) >= 3 ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800'}`}>
+                          {s.lateSummary?.graceDaysUsed ?? 0}/{s.lateSummary?.graceLimit ?? 3}
+                        </span>
+                      </td>
+                      <td className="px-2.5 py-3 text-center">
+                        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-extrabold ${(s.lateSummary?.graceDaysRemaining ?? 3) > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+                          {s.lateSummary?.graceDaysRemaining ?? 3}
+                        </span>
+                      </td>
+                      <td className="px-2.5 py-3 text-center">
+                        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-bold ${(s.lateSummary?.halfDaysDueToLate ?? 0) > 0 ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-500'}`}>
+                          {s.lateSummary?.halfDaysDueToLate ?? 0}
+                        </span>
+                      </td>
                       <td className="px-2.5 py-3 text-center text-[#3b5973] font-semibold">{s.carryForwardIn}</td>
                       <td className="px-2.5 py-3 text-center text-[#157547] font-semibold">+{s.earnedThisMonth}</td>
                       <td className="px-2.5 py-3 text-center font-bold text-[#16232e]">{s.leavesTakenThisMonth}</td>
@@ -923,8 +970,13 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
               {(today?.breakMinutes || 0) > 0 && (
                 <> · Break: <strong className="text-[#16232e]">{fmtMins(today?.breakMinutes || 0)}</strong></>
               )}
-              <span className="ml-2 text-[11px]">(Full Day &ge; 8h · Half Day &ge; 4h)</span>
+              <span className="ml-2 text-[11px]">(Office: 9:30 AM IST · Grace 9:31–9:50 · &ge; 9:51 Half Day)</span>
             </p>
+            {today?.lateReason && (
+              <p className={`mt-1 text-[11px] font-bold ${today.lateHalfDay ? 'text-[#a93b3b]' : today.graceDayUsed ? 'text-[#946200]' : 'text-[#157547]'}`}>
+                {today.lateReason}
+              </p>
+            )}
           </div>
         </div>
 
@@ -963,6 +1015,42 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
           </button>
         </div>
       </div>
+
+      {/* Employee Monthly Late-Arrival & 3-Day Grace Status (IST) */}
+      {myLateSummary && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="card-surface p-4">
+            <div className="text-[11px] font-semibold text-[#687a89]">Grace Days Used ({myLateSummary.month})</div>
+            <div className={`mt-1 text-2xl font-bold ${myLateSummary.graceDaysUsed >= myLateSummary.graceLimit ? 'text-[#a93b3b]' : 'text-[#946200]'}`}>
+              {myLateSummary.graceDaysUsed}/{myLateSummary.graceLimit}
+            </div>
+            <div className="mt-0.5 text-[10.5px] text-[#738391]">9:31–9:50 AM IST window</div>
+          </div>
+          <div className="card-surface p-4">
+            <div className="text-[11px] font-semibold text-[#687a89]">Grace Days Remaining</div>
+            <div className={`mt-1 text-2xl font-bold ${myLateSummary.graceDaysRemaining > 0 ? 'text-[#157547]' : 'text-[#a93b3b]'}`}>
+              {myLateSummary.graceDaysRemaining}
+            </div>
+            <div className="mt-0.5 text-[10.5px] text-[#738391]">Resets {myLateSummary.resetDate}</div>
+          </div>
+          <div className="card-surface p-4">
+            <div className="text-[11px] font-semibold text-[#687a89]">Current Status</div>
+            <div className="mt-1.5">
+              <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${todayDayMeta.cls}`}>
+                {todayDayMeta.label}
+              </span>
+            </div>
+            <div className="mt-1 text-[10.5px] text-[#738391]">{today?.inTimeIst || 'Not punched IN yet'}</div>
+          </div>
+          <div className="card-surface p-4">
+            <div className="text-[11px] font-semibold text-[#687a89]">Half Days (Late)</div>
+            <div className={`mt-1 text-2xl font-bold ${myLateSummary.halfDaysDueToLate > 0 ? 'text-[#a93b3b]' : 'text-[#16232e]'}`}>
+              {myLateSummary.halfDaysDueToLate}
+            </div>
+            <div className="mt-0.5 text-[10.5px] text-[#738391]">Late count: {myLateSummary.lateArrivalCount}</div>
+          </div>
+        </div>
+      )}
 
       <div className="card-surface overflow-hidden">
         <div className="border-b border-[#e8edf1] px-5 py-3.5 text-[13.5px] font-bold text-[#16232e]">

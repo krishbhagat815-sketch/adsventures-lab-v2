@@ -768,31 +768,40 @@ export function GoogleCalendarView() {
   const dayKey = toDateKey(cursor);
   const dayEvents = eventsByDate.get(dayKey) || [];
 
+  const todayCount = (eventsByDate.get(todayKey) || []).length;
+  const monthPrefix = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`;
+  const monthEventCount = events.filter((e) => e.date.startsWith(monthPrefix)).length;
+  const privateNotesCount = personalNotes.length;
+  const sharedEventsCount = sharedNotes.filter((sn) => !hiddenSharedOwners.includes(sn.ownerUid)).length;
+
   return (
-    <div className="flex min-h-[calc(100vh-110px)] flex-col overflow-hidden rounded-2xl border border-[#dadce0] bg-white shadow-sm">
-      {/* Google Calendar Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e0e6ec] bg-white px-4 py-3 sm:px-5">
+    <div className="flex min-h-[calc(100vh-110px)] flex-col overflow-hidden rounded-[20px] border border-[#e3e8ef] bg-white shadow-[0_12px_36px_rgba(15,23,42,0.06)]">
+      {/* Subtle Top Studio Accent Strip */}
+      <div className="h-[3px] w-full bg-gradient-to-r from-[#1b2936] via-[#1a73e8] to-[#0f766e]" />
+
+      {/* Aesthetic Top Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8edf3] bg-white px-4 py-3.5 sm:px-6">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={() => openQuickCreate(todayKey, canCreate ? 'task' : 'note')}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#dadce0] bg-white px-4 py-1.5 text-xs font-semibold text-[#1f2937] shadow-sm transition hover:bg-[#f8fafc] hover:shadow"
+            className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#1a73e8] to-[#2563eb] px-4 py-2 text-xs font-bold text-white shadow-sm shadow-blue-500/25 transition hover:brightness-105 active:scale-[0.98]"
           >
-            <Plus className="h-4 w-4 text-[#1a73e8]" /> Create
+            <Plus className="h-4 w-4" /> Create
           </button>
           <button
             type="button"
             onClick={() => setCursor(new Date())}
-            className="rounded-lg border border-[#dadce0] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3c4043] hover:bg-[#f1f3f4]"
+            className="rounded-full border border-[#dce3ec] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#334656] transition hover:bg-[#f4f7fb]"
           >
             Today
           </button>
-          <div className="flex items-center gap-0.5">
+          <div className="flex items-center gap-0.5 rounded-full border border-[#e8edf3] bg-[#f8fafc] p-0.5">
             <button
               type="button"
               aria-label="Previous"
               onClick={() => stepPeriod(-1)}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[#5f6368] hover:bg-[#f1f3f4]"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[#4c5e6d] transition hover:bg-white hover:text-[#16232e] hover:shadow-sm"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -800,40 +809,17 @@ export function GoogleCalendarView() {
               type="button"
               aria-label="Next"
               onClick={() => stepPeriod(1)}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[#5f6368] hover:bg-[#f1f3f4]"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[#4c5e6d] transition hover:bg-white hover:text-[#16232e] hover:shadow-sm"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
-          <h2 className="text-[17px] font-semibold tracking-tight text-[#3c4043] sm:text-[20px]">
+          <h2 className="text-[18px] font-extrabold tracking-tight text-[#16232e] sm:text-[21px]">
             {headerTitle}
           </h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Category Filter Chips */}
-          <div className="hidden items-center gap-1 rounded-lg bg-[#f1f3f4] p-0.5 sm:inline-flex">
-            {([
-              ['all', 'All'],
-              ['task', 'Tasks'],
-              ['workflow', 'Content'],
-              ['shoot', 'Shoots'],
-              ['note', 'Notes'],
-              ['shared', 'Shared'],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setFilter(key)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                  filter === key ? 'bg-white text-[#1a73e8] shadow-sm' : 'text-[#5f6368] hover:text-[#202124]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
           <button
             type="button"
             onClick={() => {
@@ -842,7 +828,7 @@ export function GoogleCalendarView() {
               setShowShareModal(true);
               void fetchSharingFresh();
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#c7d2fe] bg-[#eef2ff] px-3 py-1.5 text-xs font-bold text-[#3730a3] transition hover:bg-[#e0e7ff]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#c7d2fe] bg-[#eef2ff] px-3.5 py-1.5 text-xs font-bold text-[#3730a3] transition hover:bg-[#e0e7ff]"
           >
             <Share2 className="h-3.5 w-3.5" />
             <span>Share</span>
@@ -853,15 +839,17 @@ export function GoogleCalendarView() {
             )}
           </button>
 
-          {/* View Switcher */}
-          <div className="inline-flex rounded-lg border border-[#dadce0] bg-white p-0.5">
+          {/* Sleek View Switcher */}
+          <div className="inline-flex rounded-full border border-[#dce3ec] bg-[#f4f7fb] p-0.5">
             {(['month', 'week', 'day', 'agenda'] as CalView[]).map((v) => (
               <button
                 key={v}
                 type="button"
                 onClick={() => setView(v)}
-                className={`rounded-md px-3 py-1 text-xs font-semibold capitalize transition ${
-                  view === v ? 'bg-[#1a73e8] text-white' : 'text-[#3c4043] hover:bg-[#f1f3f4]'
+                className={`rounded-full px-3.5 py-1 text-xs font-bold capitalize transition ${
+                  view === v
+                    ? 'bg-[#1b2936] text-white shadow-sm'
+                    : 'text-[#4c5e6d] hover:text-[#16232e]'
                 }`}
               >
                 {v}
@@ -871,15 +859,66 @@ export function GoogleCalendarView() {
         </div>
       </div>
 
+      {/* Compact Aesthetic Filter + Live Stats Ribbon */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#edf1f5] bg-[#fafbfd] px-4 py-2.5 sm:px-6">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {([
+            ['all', 'All', 'bg-[#334656]'],
+            ['task', 'Tasks', 'bg-[#1a73e8]'],
+            ['workflow', 'Content', 'bg-[#8430ce]'],
+            ['shoot', 'Shoots', 'bg-[#f29900]'],
+            ['note', 'Notes', 'bg-[#0f766e]'],
+            ['shared', 'Shared', 'bg-[#4f46e5]'],
+          ] as const).map(([key, label, dotCls]) => {
+            const active = filter === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilter(key)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition ${
+                  active
+                    ? 'border-[#1b2936] bg-[#1b2936] text-white shadow-sm'
+                    : 'border-[#e2e8f0] bg-white text-[#4c5e6d] hover:border-[#cbd5e1] hover:text-[#16232e]'
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-white' : dotCls}`} />
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="hidden items-center gap-2 text-[11px] font-semibold text-[#5e707f] md:flex">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e3e9ef] bg-white px-2.5 py-0.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#1a73e8]" />
+            Today: <strong className="text-[#16232e]">{todayCount}</strong>
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e3e9ef] bg-white px-2.5 py-0.5">
+            This Month: <strong className="text-[#16232e]">{monthEventCount}</strong>
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#cceee9] bg-[#f0fdfa] px-2.5 py-0.5 text-[#0f766e]">
+            Notes: <strong>{privateNotesCount}</strong>
+          </span>
+          {sharedEventsCount > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d6dcfe] bg-[#eef2ff] px-2.5 py-0.5 text-[#3730a3]">
+              Shared: <strong>{sharedEventsCount}</strong>
+            </span>
+          )}
+        </div>
+      </div>
+
       {/* MONTH VIEW (Full-Screen 7x6 Google Calendar Grid) */}
       {view === 'month' && (
         <div className="flex flex-1 flex-col overflow-x-auto">
           <div className="min-w-[760px] flex-1 flex flex-col">
-            <div className="grid grid-cols-7 border-b border-[#dadce0] bg-white">
-              {WEEKDAYS.map((wd) => (
+            <div className="grid grid-cols-7 border-b border-[#e8edf3] bg-white">
+              {WEEKDAYS.map((wd, idx) => (
                 <div
                   key={wd}
-                  className="border-r border-[#e8eaed] py-2 text-center text-[11px] font-semibold tracking-wider text-[#70757a] last:border-r-0"
+                  className={`border-r border-[#eef2f6] py-2.5 text-center text-[10.5px] font-extrabold tracking-[0.14em] last:border-r-0 ${
+                    idx === 0 || idx === 6 ? 'bg-[#fafbfd] text-[#94a3b8]' : 'text-[#64748b]'
+                  }`}
                 >
                   {wd}
                 </div>
@@ -891,6 +930,7 @@ export function GoogleCalendarView() {
                 const visible = list.slice(0, 3);
                 const extra = list.length - visible.length;
                 const isDropTarget = dragOverDate === cell.key;
+                const isWeekend = cell.date.getDay() === 0 || cell.date.getDay() === 6;
                 return (
                   <div
                     key={cell.key}
@@ -911,22 +951,26 @@ export function GoogleCalendarView() {
                       setDraggingItem(null);
                       if (payload) void handleRescheduleItem(payload, cell.key);
                     }}
-                    className={`flex min-h-[104px] cursor-pointer flex-col border-b border-r border-[#e8eaed] p-1.5 transition hover:bg-[#f8fbff] ${
+                    className={`flex min-h-[112px] cursor-pointer flex-col border-b border-r border-[#eef2f6] p-2 transition hover:bg-[#f4f8ff] ${
                       isDropTarget
-                        ? 'ring-2 ring-inset ring-[#1a73e8] bg-[#e8f0fe]/60'
-                        : cell.inMonth
-                          ? 'bg-white'
-                          : 'bg-[#f8f9fa]'
+                        ? 'ring-2 ring-inset ring-[#1a73e8] bg-[#e8f0fe]/70'
+                        : cell.isToday
+                          ? 'bg-[#f4f8ff]/45'
+                          : cell.inMonth
+                            ? isWeekend
+                              ? 'bg-[#fafbfd]'
+                              : 'bg-white'
+                            : 'bg-[#f8fafc]'
                     }`}
                   >
-                    <div className="mb-1 flex items-center justify-between">
+                    <div className="mb-1.5 flex items-center justify-between">
                       <span
-                        className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded-full px-1.5 text-[11.5px] font-semibold ${
+                        className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded-full px-1.5 text-[11.5px] font-bold transition ${
                           cell.isToday
-                            ? 'bg-[#1a73e8] text-white'
+                            ? 'bg-gradient-to-br from-[#1a73e8] to-[#2563eb] text-white shadow-sm shadow-blue-500/30'
                             : cell.inMonth
-                              ? 'text-[#3c4043]'
-                              : 'text-[#9aa0a6]'
+                              ? 'text-[#334155]'
+                              : 'text-[#cbd5e1]'
                         }`}
                       >
                         {cell.date.getDate() === 1
@@ -934,7 +978,9 @@ export function GoogleCalendarView() {
                           : cell.date.getDate()}
                       </span>
                       {list.length > 0 && (
-                        <span className="text-[10px] font-semibold text-[#70757a]">{list.length}</span>
+                        <span className="rounded-full bg-[#eef2f6] px-1.5 py-0.5 text-[9.5px] font-bold text-[#64748b]">
+                          {list.length}
+                        </span>
                       )}
                     </div>
                     <div className="space-y-1">
@@ -968,9 +1014,17 @@ export function GoogleCalendarView() {
                               e.stopPropagation();
                               setSelectedEvent(ev);
                             }}
-                            style={customStyle}
-                            title={isDraggable ? `${ev.title} — Drag to another date to reschedule` : ev.title}
-                            className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-0.5 text-left text-[11px] font-medium transition hover:opacity-90 ${
+                            style={
+                              customStyle
+                                ? { ...customStyle, borderLeftWidth: '3px', borderLeftColor: ev.color || undefined }
+                                : undefined
+                            }
+                            title={
+                              isDraggable
+                                ? `${ev.startTime ? `${formatTime12(ev.startTime)} · ` : ''}${ev.title} — Drag to reschedule`
+                                : ev.title
+                            }
+                            className={`flex w-full items-center gap-1.5 truncate rounded-lg border border-l-[3px] px-2 py-1 text-left text-[11px] font-semibold transition hover:-translate-y-[0.5px] hover:shadow-sm ${
                               isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
                             } ${customStyle ? '' : st.pill}`}
                           >
@@ -978,6 +1032,11 @@ export function GoogleCalendarView() {
                               style={ev.color ? { backgroundColor: ev.color } : undefined}
                               className={`h-1.5 w-1.5 shrink-0 rounded-full ${ev.color ? '' : st.dot}`}
                             />
+                            {ev.startTime && (
+                              <span className="shrink-0 text-[9.5px] font-bold opacity-75">
+                                {formatTime12(ev.startTime).replace(':00 ', '')}
+                              </span>
+                            )}
                             <span className="truncate">{ev.title}</span>
                           </button>
                         );
@@ -989,7 +1048,7 @@ export function GoogleCalendarView() {
                             e.stopPropagation();
                             setDayModalKey(cell.key);
                           }}
-                          className="w-full px-1 text-left text-[10.5px] font-bold text-[#1a73e8] hover:underline"
+                          className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold text-[#1a73e8] hover:bg-[#e8f0fe]"
                         >
                           +{extra} more
                         </button>
@@ -1022,8 +1081,10 @@ export function GoogleCalendarView() {
                     {WEEKDAYS[wd.date.getDay()]}
                   </div>
                   <div
-                    className={`mx-auto mt-1 flex h-9 w-9 items-center justify-center rounded-full text-lg font-medium ${
-                      wd.isToday ? 'bg-[#1a73e8] text-white' : 'text-[#3c4043]'
+                    className={`mx-auto mt-1 flex h-9 w-9 items-center justify-center rounded-full text-[17px] font-bold transition ${
+                      wd.isToday
+                        ? 'bg-gradient-to-br from-[#1a73e8] to-[#2563eb] text-white shadow-sm shadow-blue-500/30'
+                        : 'text-[#334155]'
                     }`}
                   >
                     {wd.date.getDate()}
@@ -1153,10 +1214,15 @@ export function GoogleCalendarView() {
                           setDraggingItem(null);
                           if (payload) void handleRescheduleItem(payload, wd.key, undefined, hrStr);
                         }}
-                        className={`min-h-[52px] cursor-pointer space-y-1 border-r border-[#f1f3f4] p-1 transition last:border-r-0 hover:bg-[#f8fbff] ${
-                          isSlotTarget ? 'ring-2 ring-inset ring-[#1a73e8] bg-[#e8f0fe]/70' : ''
+                        className={`group relative min-h-[54px] cursor-pointer space-y-1 border-r border-[#eef2f6] p-1.5 transition last:border-r-0 hover:bg-[#f4f8ff] ${
+                          isSlotTarget ? 'ring-2 ring-inset ring-[#1a73e8] bg-[#e8f0fe]/70' : wd.isToday ? 'bg-[#f4f8ff]/35' : ''
                         }`}
                       >
+                        {slotEvents.length === 0 && (
+                          <span className="pointer-events-none hidden text-[10px] font-bold text-[#94a3b8] group-hover:block">
+                            + {formatTime12(hrStr)}
+                          </span>
+                        )}
                         {slotEvents.map((ev) => {
                           const st = eventPillStyle(ev);
                           const customStyle = customEventInlineStyle(ev.color);
@@ -1312,8 +1378,13 @@ export function GoogleCalendarView() {
                             onClick={() => setSelectedEvent(ev)}
                             className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs transition hover:shadow-sm ${st.pill}`}
                           >
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2.5">
                               <span className={`h-2 w-2 rounded-full ${st.dot}`} />
+                              {ev.startTime && (
+                                <span className="rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-bold text-[#334155]">
+                                  {formatTime12(ev.startTime)}
+                                </span>
+                              )}
                               <span className="font-bold text-[#16232e]">{ev.title}</span>
                               <span className="opacity-80">{ev.subtitle}</span>
                             </div>
@@ -1330,23 +1401,23 @@ export function GoogleCalendarView() {
         </div>
       )}
 
-      {/* Legend Bar + Drag Tip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e8eaed] bg-[#fafbfc] px-5 py-2 text-[11px] font-semibold text-[#5f6368]">
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#1a73e8]" /> Tasks</span>
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#8430ce]" /> Content / Workflows</span>
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#f29900]" /> Shoots &amp; Production</span>
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#137333]" /> Completed / Published</span>
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#0f766e]" /> Personal Notes (Private)</span>
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#4f46e5]" /> Shared (Read-Only)</span>
+      {/* Aesthetic Legend Bar + Drag Tip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e8edf3] bg-[#fafbfd] px-5 py-2.5 text-[11px] font-semibold text-[#5e707f]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e3e9ef] bg-white px-2.5 py-0.5"><span className="h-2 w-2 rounded-full bg-[#1a73e8]" /> Tasks</span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e3e9ef] bg-white px-2.5 py-0.5"><span className="h-2 w-2 rounded-full bg-[#8430ce]" /> Content</span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e3e9ef] bg-white px-2.5 py-0.5"><span className="h-2 w-2 rounded-full bg-[#f29900]" /> Shoots</span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e3e9ef] bg-white px-2.5 py-0.5"><span className="h-2 w-2 rounded-full bg-[#137333]" /> Completed</span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#cceee9] bg-[#f0fdfa] px-2.5 py-0.5 text-[#0f766e]"><span className="h-2 w-2 rounded-full bg-[#0f766e]" /> Personal Notes</span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d6dcfe] bg-[#eef2ff] px-2.5 py-0.5 text-[#3730a3]"><span className="h-2 w-2 rounded-full bg-[#4f46e5]" /> Shared</span>
         </div>
         <span className="text-[10.5px] font-medium text-[#70757a]">
-          Tip: Drag &amp; drop any task, content, shoot, or completed item to another date
+          Drag &amp; drop across dates or hourly slots to reschedule
         </span>
       </div>
 
       {toastMsg && (
-        <div className="fixed bottom-5 right-5 z-[60] rounded-xl bg-[#16232e] px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
+        <div className="fixed bottom-5 right-5 z-[60] rounded-full bg-[#16232e] px-5 py-2.5 text-xs font-bold text-white shadow-2xl">
           {toastMsg}
         </div>
       )}
