@@ -2305,3 +2305,47 @@ test('Dynamic Dept 34: IST late-arrival 3-day grace, 9:51 cutoff & automatic mon
   assert.equal(apr.summary.halfDaysDueToLate, 0);
   assert.equal(apr.enrichedByDate.get('2027-04-01')?.dayStatus, 'full_day');
 });
+
+test('Dynamic Dept 35: Strictly ONLY Admin can change an employee email address', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // HR trying to change employee email MUST be blocked (403)
+  const hrAttempt = await req('/api/hr/employees/u_jr_gd', {
+    method: 'PUT',
+    token: hrToken,
+    body: { email: 'blocked.hr@adsventureslab.local' },
+  });
+  assert.equal(hrAttempt.status, 403);
+
+  // Admin trying to set a duplicate email MUST fail (409)
+  const dupAttempt = await req('/api/admin/employees/u_jr_gd', {
+    method: 'PUT',
+    token: adminToken,
+    body: { email: 'hr@adsventureslab.local' },
+  });
+  assert.equal(dupAttempt.status, 409);
+
+  // Admin CAN change employee email (200)
+  const okChange = await req('/api/admin/employees/u_jr_gd', {
+    method: 'PUT',
+    token: adminToken,
+    body: { email: 'jr.gd.updated@adsventureslab.local' },
+  });
+  assert.equal(okChange.status, 200);
+  assert.equal(okChange.data.employee.email, 'jr.gd.updated@adsventureslab.local');
+
+  // Restore original seed email cleanly
+  const restore = await req('/api/admin/employees/u_jr_gd', {
+    method: 'PUT',
+    token: adminToken,
+    body: { email: 'jr.gd@adsventureslab.local' },
+  });
+  assert.equal(restore.status, 200);
+});

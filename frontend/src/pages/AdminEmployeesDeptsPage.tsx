@@ -2,6 +2,7 @@ import { AlertCircle, CheckCircle2, Clock, History, Pencil, Plus, ShieldCheck, T
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, type DynamicDepartmentSummary } from '../api';
 import { RoleBadge } from '../components/RoleBadge';
+import { useAuth } from '../context/AuthContext';
 import { ROLE_META, type CustomRoleRecord, type Role, type UserProfile } from '../types';
 
 const ALL_ROLES: Role[] = [
@@ -53,7 +54,9 @@ function allowedBaseRolesForDept(deptSlug: string, isHrMode: boolean): Role[] {
 }
 
 export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }) {
+  const { user, adminUser } = useAuth();
   const isHrMode = mode === 'hr';
+  const isRealAdmin = !isHrMode && (adminUser?.role === 'admin' || user?.role === 'admin');
   const empApi = isHrMode ? api.hr : api.admin;
   const rolePortal = isHrMode ? 'user' : 'admin';
   const availableRoles = isHrMode ? ALL_ROLES.filter((r) => r !== 'admin') : ALL_ROLES;
@@ -235,7 +238,8 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     setMsg('');
     try {
       if (editing) {
-        await empApi.updateEmployee(editing.uid, {
+        const nextEmailTrim = email.trim().toLowerCase();
+        const basePatch = {
           displayName: displayName.trim(),
           departmentSlug,
           designation: designation.trim(),
@@ -260,7 +264,12 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
           seniorUid: seniorUid || null,
           allowedDepartments: Array.from(new Set([departmentSlug, ...allowedDepts])),
           active,
-        });
+        };
+        if (!isHrMode && isRealAdmin && nextEmailTrim && nextEmailTrim !== editing.email.toLowerCase()) {
+          await api.admin.updateEmployee(editing.uid, { ...basePatch, email: nextEmailTrim });
+        } else {
+          await empApi.updateEmployee(editing.uid, basePatch);
+        }
         setMsg(`Updated "${displayName}". If department changed, old department access is revoked and history is preserved.`);
       } else {
         await empApi.createEmployee({
@@ -666,8 +675,18 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                 <input required value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="field-input" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#556776]">Email Address</label>
-                <input required type="email" autoComplete="off" disabled={Boolean(editing)} value={email} onChange={(e) => setEmail(e.target.value)} className="field-input disabled:bg-[#f4f7f9]" />
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">
+                  Email Address {editing && !isRealAdmin && <span className="text-[10px] font-medium text-[#7c8c99]">(Admin only)</span>}
+                </label>
+                <input
+                  required
+                  type="email"
+                  autoComplete="off"
+                  disabled={Boolean(editing) && !isRealAdmin}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="field-input disabled:bg-[#f4f7f9]"
+                />
               </div>
               {!editing && (
                 <div className="md:col-span-2">

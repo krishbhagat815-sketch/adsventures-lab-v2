@@ -868,6 +868,7 @@ adminRouter.put('/employees/:uid', async (req, res) => {
   }
   const schema = z.object({
     displayName: z.string().min(2).max(120).optional(),
+    email: z.string().email().optional(),
     departmentSlug: z.string().min(2).max(80).optional(),
     designation: z.string().min(2).max(120).optional(),
     employeeCode: z.string().max(60).optional(),
@@ -972,6 +973,21 @@ adminRouter.put('/employees/:uid', async (req, res) => {
     seniorUid: parsed.data.seniorUid !== undefined ? parsed.data.seniorUid : target.seniorUid,
     active: parsed.data.active !== undefined ? parsed.data.active : target.active,
   };
+  if (parsed.data.email !== undefined) {
+    const nextEmail = parsed.data.email.trim().toLowerCase();
+    if (nextEmail !== target.email.toLowerCase()) {
+      if (req.user!.role !== 'admin') {
+        res.status(403).json({ error: 'Only Admin can change an employee\'s email address.' });
+        return;
+      }
+      const allUsers = await store.listUsers();
+      if (allUsers.some((u) => u.uid !== target.uid && u.email.toLowerCase() === nextEmail)) {
+        res.status(409).json({ error: 'Another account already uses this email address.' });
+        return;
+      }
+      patch.email = nextEmail;
+    }
+  }
   if (parsed.data.role && parsed.data.role !== target.role) {
     patch.permissions = defaultPermissionsForRole(nextRole);
   }
@@ -5196,6 +5212,14 @@ app.put('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
   }
   if ((target.role === 'admin' || req.body.role === 'admin') && actor.role !== 'admin') {
     res.status(403).json({ error: 'Only Admin can modify or assign Admin accounts.' });
+    return;
+  }
+  if (
+    typeof req.body?.email === 'string' &&
+    req.body.email.trim().toLowerCase() !== target.email.toLowerCase() &&
+    actor.role !== 'admin'
+  ) {
+    res.status(403).json({ error: 'Only Admin can change an employee\'s email address.' });
     return;
   }
   const schema = z.object({

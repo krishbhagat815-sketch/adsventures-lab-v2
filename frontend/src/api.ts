@@ -318,6 +318,7 @@ export const api = {
       uid: string,
       body: {
         displayName?: string;
+        email?: string;
         departmentSlug?: string;
         designation?: string;
         employeeCode?: string;
