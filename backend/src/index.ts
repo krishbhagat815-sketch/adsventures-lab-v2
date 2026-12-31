@@ -121,15 +121,13 @@ app.get('/api/demo/users', async (_req, res) => {
   });
 });
 
-// Helper: Automatically mark employee attendance IN on successful login!
-async function autoMarkAttendanceIn(user: UserProfile): Promise<AttendanceRecord> {
+// Helper: Read today's attendance status on login WITHOUT auto-marking IN (attendance IN must be manual).
+async function getTodayAttendanceSnapshot(user: UserProfile): Promise<AttendanceRecord> {
   const today = new Date().toISOString().slice(0, 10);
   const now = new Date().toISOString();
   const existing = await store.getAttendance(user.uid, today);
-  if (existing && (existing.status === 'in' || existing.status === 'on_break')) {
-    return existing;
-  }
-  const rec: AttendanceRecord = existing || {
+  if (existing) return enrichAttendance(existing);
+  return {
     id: `${user.uid}_${today}`,
     uid: user.uid,
     displayName: user.displayName,
@@ -143,15 +141,6 @@ async function autoMarkAttendanceIn(user: UserProfile): Promise<AttendanceRecord
     punches: [],
     updatedAt: now,
   };
-  rec.status = 'in';
-  if (!rec.inTime) rec.inTime = now;
-  rec.outTime = null;
-  rec.manualLoggedOverride = false;
-  rec.punches.push({ action: 'in', timestamp: now });
-  rec.updatedAt = now;
-  const enriched = enrichAttendance(rec);
-  await store.saveAttendance(enriched);
-  return enriched;
 }
 
 // Helper: Resolve login user via Firebase ID token (prod) OR strictly verified Email + Password (DEMO_MODE)
@@ -224,13 +213,13 @@ app.post('/api/auth/admin/login', async (req, res) => {
 
   const ONE_HOUR_MS = 60 * 60 * 1000;
   const session = issuePortalToken(user, 'admin', ONE_HOUR_MS);
-  const attendance = await autoMarkAttendanceIn(user);
+  const attendance = await getTodayAttendanceSnapshot(user);
 
   await store.addAudit({
     category: 'security',
     actorUid: user.uid,
     actorRole: user.role,
-    message: `ADMIN LOGIN OK: ${user.displayName} signed in and was automatically marked IN.`,
+    message: `ADMIN LOGIN OK: ${user.displayName} signed in (attendance IN is manual).`,
   });
 
   res.json({
@@ -279,13 +268,13 @@ app.post('/api/auth/user/login', async (req, res) => {
   const deptSlug = resolveUserDepartmentSlug(user);
   const departmentRecord = await store.getDepartment(deptSlug);
   const redirectPath = `/user/dept/${deptSlug}`;
-  const attendance = await autoMarkAttendanceIn(user);
+  const attendance = await getTodayAttendanceSnapshot(user);
 
   await store.addAudit({
     category: 'security',
     actorUid: user.uid,
     actorRole: user.role,
-    message: `USER LOGIN OK: ${user.displayName} (${ROLE_META[user.role].short}) auto-marked IN & redirected to ${redirectPath}.`,
+    message: `USER LOGIN OK: ${user.displayName} (${ROLE_META[user.role].short}) signed in (attendance IN is manual) & redirected to ${redirectPath}.`,
   });
 
   res.json({

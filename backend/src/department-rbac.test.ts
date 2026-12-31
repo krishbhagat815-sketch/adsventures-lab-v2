@@ -470,6 +470,15 @@ test('Dynamic Dept 10: Live IN/OUT reflects on Attendance Sheet & HR/Admin can e
 
   const today = new Date().toISOString().slice(0, 10);
 
+  // Login does NOT auto-mark IN — employee manually punches IN
+  const inRes = await req('/api/attendance/punch', {
+    method: 'POST',
+    token: gdToken,
+    body: { action: 'in' },
+  });
+  assert.equal(inRes.status, 200);
+  assert.equal(inRes.data.today.status, 'in');
+
   // Employee IN reflects immediately on HR Attendance Sheet
   const sheet1 = await req(`/api/attendance/overview?date=${today}`, { token: hrToken });
   assert.equal(sheet1.status, 200);

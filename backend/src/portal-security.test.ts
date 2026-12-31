@@ -33,7 +33,7 @@ after(async () => {
   await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
 });
 
-test('1. Admin credentials on Admin Login -> Allow (200) & auto-IN', async () => {
+test('1. Admin credentials on Admin Login -> Allow (200) & manual IN only', async () => {
   // Missing password must be blocked (401)
   const noPw = await req('/api/auth/admin/login', {
     method: 'POST',
@@ -54,7 +54,7 @@ test('1. Admin credentials on Admin Login -> Allow (200) & auto-IN', async () =>
   });
   assert.equal(res.status, 200);
   assert.equal(res.data.portal, 'admin');
-  assert.equal(res.data.attendance.status, 'in');
+  assert.equal(res.data.attendance.status, 'not_marked');
   assert.ok(res.data.token);
 });
 
@@ -82,20 +82,28 @@ test('4. Senior Project Manager credentials on Admin Login -> Block (403)', asyn
   assert.equal(res.status, 403);
 });
 
-test('5. Employee credentials on User Login -> Allow (200) & auto-IN', async () => {
+test('5. Employee credentials on User Login -> Allow (200) & manual IN only', async () => {
   const res = await req('/api/auth/user/login', {
     method: 'POST',
     body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
   });
   assert.equal(res.status, 200);
   assert.equal(res.data.portal, 'user');
-  assert.equal(res.data.attendance.status, 'in');
+  assert.equal(res.data.attendance.status, 'not_marked');
   assert.ok(res.data.token);
 
-  // Confirm live attendance API also shows marked IN immediately!
-  const att = await req('/api/attendance/me', { token: res.data.token as string });
-  assert.equal(att.status, 200);
-  assert.equal(att.data.today.status, 'in');
+  // Confirm live attendance API stays not_marked until employee manually punches IN
+  const attBefore = await req('/api/attendance/me', { token: res.data.token as string });
+  assert.equal(attBefore.status, 200);
+  assert.equal(attBefore.data.today.status, 'not_marked');
+
+  const punchIn = await req('/api/attendance/punch', {
+    method: 'POST',
+    token: res.data.token as string,
+    body: { action: 'in' },
+  });
+  assert.equal(punchIn.status, 200);
+  assert.equal(punchIn.data.today.status, 'in');
 });
 
 test('6. Admin-only credentials on User Login -> Block (403)', async () => {
