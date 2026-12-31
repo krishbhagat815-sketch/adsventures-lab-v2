@@ -169,6 +169,7 @@ export interface UserProfile {
   dateOfBirth?: string;
   contactNumber?: string;
   emergencyContactNumber?: string;
+  address?: string;
   /** Saved employee payroll/bank details auto-fetched inside Payroll & Salary Slips. */
   employeeCode?: string;
   bankName?: string;

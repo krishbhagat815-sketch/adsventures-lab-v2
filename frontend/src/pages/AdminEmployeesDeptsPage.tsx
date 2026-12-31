@@ -91,6 +91,7 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
   const [dateOfBirth, setDateOfBirth] = useState('');
   const [contactNumber, setContactNumber] = useState('');
   const [emergencyContactNumber, setEmergencyContactNumber] = useState('');
+  const [address, setAddress] = useState('');
   const [bankName, setBankName] = useState('');
   const [bankAccountNumber, setBankAccountNumber] = useState('');
   const [ifscCode, setIfscCode] = useState('');
@@ -147,6 +148,7 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     setDateOfBirth('');
     setContactNumber('');
     setEmergencyContactNumber('');
+    setAddress('');
     setBankName('');
     setBankAccountNumber('');
     setIfscCode('');
@@ -189,6 +191,7 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
     setDateOfBirth(emp.dateOfBirth || '');
     setContactNumber(emp.contactNumber || '');
     setEmergencyContactNumber(emp.emergencyContactNumber || '');
+    setAddress(emp.address || '');
     setBankName(emp.bankName || '');
     setBankAccountNumber(emp.bankAccountNumber || '');
     setIfscCode(emp.ifscCode || '');
@@ -241,6 +244,7 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
           dateOfBirth: dateOfBirth.trim(),
           contactNumber: contactNumber.trim(),
           emergencyContactNumber: emergencyContactNumber.trim(),
+          address: address.trim(),
           bankName: bankName.trim(),
           bankAccountNumber: bankAccountNumber.trim(),
           ifscCode: ifscCode.trim().toUpperCase(),
@@ -270,6 +274,7 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
           dateOfBirth: dateOfBirth.trim() || undefined,
           contactNumber: contactNumber.trim() || undefined,
           emergencyContactNumber: emergencyContactNumber.trim() || undefined,
+          address: address.trim() || undefined,
           bankName: bankName.trim() || undefined,
           bankAccountNumber: bankAccountNumber.trim() || undefined,
           ifscCode: ifscCode.trim().toUpperCase() || undefined,
@@ -566,6 +571,41 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                               <button
                                 type="button"
                                 onClick={async () => {
+                                  const nextActive = !emp.active;
+                                  if (
+                                    !nextActive &&
+                                    !window.confirm(
+                                      `Deactivate "${emp.displayName}"?\n\nThey will not be able to log in until reactivated. All history and data stay safe.`
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  setErr('');
+                                  setMsg('');
+                                  try {
+                                    await empApi.updateEmployee(emp.uid, { active: nextActive });
+                                    setMsg(
+                                      nextActive
+                                        ? `"${emp.displayName}" is now ACTIVE and can log in.`
+                                        : `"${emp.displayName}" is now INACTIVE (login blocked, data preserved).`
+                                    );
+                                    load();
+                                  } catch (error) {
+                                    setErr(error instanceof Error ? error.message : 'Could not update status.');
+                                  }
+                                }}
+                                title={emp.active ? 'Click to deactivate login' : 'Click to reactivate login'}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                  emp.active
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                    : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                }`}
+                              >
+                                {emp.active ? 'Active' : 'Inactive'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
                                   if (!window.confirm(`Delete employee "${emp.displayName}"? Historical tasks and audit records will be preserved.`)) return;
                                   setErr('');
                                   setMsg('');
@@ -748,6 +788,16 @@ export function AdminEmployeesPage({ mode = 'admin' }: { mode?: 'admin' | 'hr' }
                     onChange={(e) => setEmergencyContactNumber(e.target.value)}
                     placeholder="e.g., +91 9876501234"
                     className="field-input text-xs"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Address</label>
+                  <textarea
+                    rows={3}
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="Enter full residential address (House/Flat No., Street, Area, City, State, PIN Code)…"
+                    className="field-input text-xs leading-relaxed"
                   />
                 </div>
               </div>

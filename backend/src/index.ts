@@ -760,6 +760,7 @@ adminRouter.post('/employees', async (req, res) => {
     dateOfBirth: z.string().max(40).optional(),
     contactNumber: z.string().max(40).optional(),
     emergencyContactNumber: z.string().max(40).optional(),
+    address: z.string().max(600).optional(),
     bankName: z.string().max(100).optional(),
     bankAccountNumber: z.string().max(60).optional(),
     ifscCode: z.string().max(30).optional(),
@@ -825,6 +826,7 @@ adminRouter.post('/employees', async (req, res) => {
     dateOfBirth: parsed.data.dateOfBirth?.trim() || undefined,
     contactNumber: parsed.data.contactNumber?.trim() || undefined,
     emergencyContactNumber: parsed.data.emergencyContactNumber?.trim() || undefined,
+    address: parsed.data.address?.trim() || undefined,
     bankName: parsed.data.bankName?.trim() || undefined,
     bankAccountNumber: parsed.data.bankAccountNumber?.trim() || undefined,
     ifscCode: parsed.data.ifscCode?.trim().toUpperCase() || undefined,
@@ -873,6 +875,7 @@ adminRouter.put('/employees/:uid', async (req, res) => {
     dateOfBirth: z.string().max(40).optional(),
     contactNumber: z.string().max(40).optional(),
     emergencyContactNumber: z.string().max(40).optional(),
+    address: z.string().max(600).optional(),
     bankName: z.string().max(100).optional(),
     bankAccountNumber: z.string().max(60).optional(),
     ifscCode: z.string().max(30).optional(),
@@ -954,6 +957,7 @@ adminRouter.put('/employees/:uid', async (req, res) => {
       parsed.data.emergencyContactNumber !== undefined
         ? parsed.data.emergencyContactNumber.trim()
         : target.emergencyContactNumber,
+    address: parsed.data.address !== undefined ? parsed.data.address.trim() : target.address,
     bankName: parsed.data.bankName !== undefined ? parsed.data.bankName.trim() : target.bankName,
     bankAccountNumber:
       parsed.data.bankAccountNumber !== undefined ? parsed.data.bankAccountNumber.trim() : target.bankAccountNumber,
@@ -5085,6 +5089,7 @@ app.post('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
     dateOfBirth: z.string().max(40).optional(),
     contactNumber: z.string().max(40).optional(),
     emergencyContactNumber: z.string().max(40).optional(),
+    address: z.string().max(600).optional(),
     bankName: z.string().max(100).optional(),
     bankAccountNumber: z.string().max(60).optional(),
     ifscCode: z.string().max(30).optional(),
@@ -5148,6 +5153,7 @@ app.post('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
     dateOfBirth: parsed.data.dateOfBirth?.trim() || undefined,
     contactNumber: parsed.data.contactNumber?.trim() || undefined,
     emergencyContactNumber: parsed.data.emergencyContactNumber?.trim() || undefined,
+    address: parsed.data.address?.trim() || undefined,
     bankName: parsed.data.bankName?.trim() || undefined,
     bankAccountNumber: parsed.data.bankAccountNumber?.trim() || undefined,
     ifscCode: parsed.data.ifscCode?.trim().toUpperCase() || undefined,
@@ -5201,6 +5207,7 @@ app.put('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
     dateOfBirth: z.string().max(40).optional(),
     contactNumber: z.string().max(40).optional(),
     emergencyContactNumber: z.string().max(40).optional(),
+    address: z.string().max(600).optional(),
     bankName: z.string().max(100).optional(),
     bankAccountNumber: z.string().max(60).optional(),
     ifscCode: z.string().max(30).optional(),
@@ -5267,6 +5274,7 @@ app.put('/api/hr/employees/:uid', requireHrOrAdmin, async (req, res) => {
       parsed.data.emergencyContactNumber !== undefined
         ? parsed.data.emergencyContactNumber.trim()
         : target.emergencyContactNumber,
+    address: parsed.data.address !== undefined ? parsed.data.address.trim() : target.address,
     bankName: parsed.data.bankName !== undefined ? parsed.data.bankName.trim() : target.bankName,
     bankAccountNumber:
       parsed.data.bankAccountNumber !== undefined ? parsed.data.bankAccountNumber.trim() : target.bankAccountNumber,

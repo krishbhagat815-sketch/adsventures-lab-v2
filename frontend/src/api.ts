@@ -300,6 +300,7 @@ export const api = {
       dateOfBirth?: string;
       contactNumber?: string;
       emergencyContactNumber?: string;
+      address?: string;
       bankName?: string;
       bankAccountNumber?: string;
       ifscCode?: string;
@@ -324,6 +325,7 @@ export const api = {
         dateOfBirth?: string;
         contactNumber?: string;
         emergencyContactNumber?: string;
+        address?: string;
         bankName?: string;
         bankAccountNumber?: string;
         ifscCode?: string;
@@ -546,6 +548,7 @@ export const api = {
       dateOfBirth?: string;
       contactNumber?: string;
       emergencyContactNumber?: string;
+      address?: string;
       bankName?: string;
       bankAccountNumber?: string;
       ifscCode?: string;
@@ -569,6 +572,7 @@ export const api = {
         dateOfBirth?: string;
         contactNumber?: string;
         emergencyContactNumber?: string;
+        address?: string;
         bankName?: string;
         bankAccountNumber?: string;
         ifscCode?: string;
