@@ -10,6 +10,9 @@ import {
   NotificationRecord,
   PayrollSlipRecord,
   PersonalCalendarNote,
+  ProjectActivityLog,
+  ProjectRecord,
+  ProjectReelItem,
   ROLE_META,
   SystemSettings,
   TaskItem,
@@ -192,6 +195,9 @@ class LocalStore {
   ];
   attendance: AttendanceRecord[] = [];
   personalNotes: PersonalCalendarNote[] = [];
+  projects: ProjectRecord[] = [];
+  projectReels: ProjectReelItem[] = [];
+  projectActivities: ProjectActivityLog[] = [];
   clients: ClientRecord[] = [
     {
       id: 'c_lumina',
@@ -1214,5 +1220,127 @@ export const store = {
     const before = mem.personalNotes.length;
     mem.personalNotes = mem.personalNotes.filter((n) => n.id !== id);
     return mem.personalNotes.length < before;
+  },
+
+  // ==================== PROJECTS, REELS & ACTIVITY LOGS ====================
+  async listProjects(): Promise<ProjectRecord[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('projects').orderBy('createdAt', 'desc').get();
+      return snap.docs.map((d) => d.data() as ProjectRecord);
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const docs = await mdb.collection('projects').find({}).sort({ createdAt: -1 }).toArray();
+      return stripIds<ProjectRecord>(docs as any);
+    }
+    return mem.projects.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  },
+
+  async getProject(id: string): Promise<ProjectRecord | null> {
+    if (useFirestore && db) {
+      const doc = await db.collection('projects').doc(id).get();
+      return doc.exists ? (doc.data() as ProjectRecord) : null;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const doc = await mdb.collection('projects').findOne({ _id: id as any });
+      return stripId<ProjectRecord>(doc as any);
+    }
+    return mem.projects.find((p) => p.id === id) || null;
+  },
+
+  async saveProject(project: ProjectRecord): Promise<ProjectRecord> {
+    if (useFirestore && db) {
+      await db.collection('projects').doc(project.id).set(project, { merge: true });
+    } else if (isMongoReady() && getMongoDb()) {
+      await getMongoDb()!.collection('projects').replaceOne(
+        { _id: project.id as any },
+        { ...project, _id: project.id as any },
+        { upsert: true }
+      );
+    } else {
+      const idx = mem.projects.findIndex((p) => p.id === project.id);
+      if (idx >= 0) mem.projects[idx] = project;
+      else mem.projects.unshift(project);
+    }
+    return project;
+  },
+
+  async listProjectReels(projectId?: string): Promise<ProjectReelItem[]> {
+    if (useFirestore && db) {
+      const col = db.collection('projectReels');
+      const snap = projectId ? await col.where('projectId', '==', projectId).get() : await col.get();
+      return snap.docs.map((d) => d.data() as ProjectReelItem).sort((a, b) => a.reelNumber - b.reelNumber);
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const q = projectId ? { projectId } : {};
+      const docs = await mdb.collection('projectReels').find(q).sort({ reelNumber: 1 }).toArray();
+      return stripIds<ProjectReelItem>(docs as any);
+    }
+    const list = projectId ? mem.projectReels.filter((r) => r.projectId === projectId) : mem.projectReels;
+    return list.slice().sort((a, b) => a.reelNumber - b.reelNumber);
+  },
+
+  async getProjectReel(id: string): Promise<ProjectReelItem | null> {
+    if (useFirestore && db) {
+      const doc = await db.collection('projectReels').doc(id).get();
+      return doc.exists ? (doc.data() as ProjectReelItem) : null;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const doc = await mdb.collection('projectReels').findOne({ _id: id as any });
+      return stripId<ProjectReelItem>(doc as any);
+    }
+    return mem.projectReels.find((r) => r.id === id) || null;
+  },
+
+  async saveProjectReel(reel: ProjectReelItem): Promise<ProjectReelItem> {
+    if (useFirestore && db) {
+      await db.collection('projectReels').doc(reel.id).set(reel, { merge: true });
+    } else if (isMongoReady() && getMongoDb()) {
+      await getMongoDb()!.collection('projectReels').replaceOne(
+        { _id: reel.id as any },
+        { ...reel, _id: reel.id as any },
+        { upsert: true }
+      );
+    } else {
+      const idx = mem.projectReels.findIndex((r) => r.id === reel.id);
+      if (idx >= 0) mem.projectReels[idx] = reel;
+      else mem.projectReels.push(reel);
+    }
+    return reel;
+  },
+
+  async addProjectActivity(entry: Omit<ProjectActivityLog, 'id' | 'timestamp'>): Promise<ProjectActivityLog> {
+    const log: ProjectActivityLog = {
+      ...entry,
+      id: `pact_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: nowIso(),
+    };
+    if (useFirestore && db) {
+      await db.collection('projectActivities').doc(log.id).set(log);
+    } else if (isMongoReady() && getMongoDb()) {
+      await getMongoDb()!.collection('projectActivities').insertOne({ ...log, _id: log.id as any });
+    } else {
+      mem.projectActivities.unshift(log);
+    }
+    return log;
+  },
+
+  async listProjectActivities(projectId: string): Promise<ProjectActivityLog[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('projectActivities').where('projectId', '==', projectId).get();
+      return snap.docs.map((d) => d.data() as ProjectActivityLog).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const docs = await mdb.collection('projectActivities').find({ projectId }).sort({ timestamp: -1 }).toArray();
+      return stripIds<ProjectActivityLog>(docs as any);
+    }
+    return mem.projectActivities
+      .filter((a) => a.projectId === projectId)
+      .slice()
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   },
 };

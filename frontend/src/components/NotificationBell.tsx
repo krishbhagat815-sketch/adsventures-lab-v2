@@ -161,6 +161,18 @@ function typeMeta(type: NotificationType): { icon: React.ComponentType<{ classNa
       return { icon: XCircle, cls: 'bg-[#fbeaea] text-[#b43c3c]' };
     case 'deadline_approaching':
       return { icon: AlertTriangle, cls: 'bg-[#fdf1e8] text-[#a05a2c]' };
+    case 'reel_delay_alert':
+      return { icon: AlertTriangle, cls: 'bg-rose-50 text-rose-700' };
+    case 'project_completed_auto':
+    case 'reel_uploaded_done':
+    case 'reel_completed':
+      return { icon: CheckCircle2, cls: 'bg-emerald-50 text-emerald-700' };
+    case 'project_completed_manual':
+      return { icon: ClipboardCheck, cls: 'bg-amber-50 text-amber-800' };
+    case 'project_production_ready':
+    case 'project_created':
+    case 'project_assigned':
+      return { icon: CheckCircle2, cls: 'bg-[#eef4ff] text-[#1967d2]' };
     case 'task_assigned':
     default:
       return { icon: Clock, cls: 'bg-[#e8f0f8] text-[#2e5a88]' };

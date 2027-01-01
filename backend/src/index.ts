@@ -70,6 +70,7 @@ import {
   hasModuleAccess,
   validatePermissionUpdate,
 } from './rbac.js';
+import { createProjectsRouter } from './projects-routes.js';
 import { store } from './store.js';
 import { applyWorkflowAction, WORKFLOW_STAGE_LABELS, WorkflowActionType } from './workflow.js';
 
@@ -1567,6 +1568,9 @@ app.use('/api/user', userRouter);
 // Authenticated shared operational routes (valid bearer token required; NO silent admin fallback)
 app.use('/api', requireAuth);
 
+// Complete Project Management & 15-Day Production Tracking System
+app.use('/api/projects', createProjectsRouter());
+
 // Current user + directory
 app.get('/api/auth/me', (req, res) => {
   res.json({ user: req.user, meta: ROLE_META[req.user!.role] });
@@ -1929,6 +1933,12 @@ app.post('/api/tasks', async (req, res) => {
     startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
     workflowId: z.string().nullable().optional(),
+    projectId: z.string().nullable().optional(),
+    reelId: z.string().nullable().optional(),
+    reelNumber: z.number().int().min(1).max(200).nullable().optional(),
+    taskCategory: z.string().max(80).nullable().optional(),
+    referenceFiles: z.array(z.string().max(500)).max(20).optional(),
+    additionalInstructions: z.string().max(2000).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -1959,6 +1969,16 @@ app.post('/api/tasks', async (req, res) => {
     return;
   }
 
+  const linkedProject = parsed.data.projectId ? await store.getProject(parsed.data.projectId) : null;
+  if (parsed.data.projectId && !linkedProject) {
+    res.status(404).json({ error: 'Selected project not found.' });
+    return;
+  }
+  const linkedReel =
+    linkedProject && parsed.data.reelId
+      ? await store.getProjectReel(parsed.data.reelId)
+      : null;
+
   const now = new Date().toISOString();
   const targetDeptSlug = resolveUserDepartmentSlug(target);
   const task: TaskItem = {
@@ -1980,6 +2000,13 @@ app.post('/api/tasks', async (req, res) => {
     startTime: parsed.data.startTime ?? null,
     color: parsed.data.color ?? null,
     workflowId: parsed.data.workflowId ?? null,
+    projectId: linkedProject?.id ?? null,
+    projectName: linkedProject?.name ?? null,
+    reelId: linkedReel?.id ?? parsed.data.reelId ?? null,
+    reelNumber: linkedReel?.reelNumber ?? parsed.data.reelNumber ?? null,
+    taskCategory: parsed.data.taskCategory ?? null,
+    referenceFiles: parsed.data.referenceFiles ?? [],
+    additionalInstructions: parsed.data.additionalInstructions ?? null,
     attachments: [],
     revisionCount: 0,
     submissionCount: 0,
@@ -1999,6 +2026,21 @@ app.post('/api/tasks', async (req, res) => {
   };
 
   await store.saveTask(task);
+
+  if (linkedProject) {
+    await store.addProjectActivity({
+      projectId: linkedProject.id,
+      category: 'task',
+      action: `Task assigned: "${task.title}"`,
+      details: `To: ${target.displayName} (${ROLE_META[target.role].short}) · Due: ${task.dueDate}${task.reelNumber ? ` · Reel ${String(task.reelNumber).padStart(2, '0')}` : ''}`,
+      actorUid: actor.uid,
+      actorName: actor.displayName,
+      actorRole: actor.role,
+      taskId: task.id,
+      reelId: task.reelId ?? null,
+      reelNumber: task.reelNumber ?? null,
+    });
+  }
 
   // Automatic real notification to the assigned employee
   if (target.uid !== actor.uid) {
@@ -2581,6 +2623,21 @@ app.post('/api/tasks/:id/complete', async (req, res) => {
   appendTaskHistory(task, actor, 'Submitted for PM review.', 'completed_pending_review', !hadRunningTimer ? note : undefined);
 
   await store.saveTask(task);
+
+  if (task.projectId) {
+    await store.addProjectActivity({
+      projectId: task.projectId,
+      category: 'task',
+      action: `Task submitted for review: "${task.title}"`,
+      details: note || `Submitted by ${actor.displayName}`,
+      actorUid: actor.uid,
+      actorName: actor.displayName,
+      actorRole: actor.role,
+      taskId: task.id,
+      reelId: task.reelId ?? null,
+      reelNumber: task.reelNumber ?? null,
+    });
+  }
 
   // Notify BOTH Sr. PM and Jr. PM (plus the original assigning manager if different) — HR firewall preserved!
   const assigner = await store.getUser(task.assignedByUid);

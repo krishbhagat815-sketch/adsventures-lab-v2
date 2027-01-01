@@ -23,6 +23,14 @@ import type {
   PayrollSlipRecord,
   PersonalCalendarNote,
   PortalType,
+  ProjectDetailsBundle,
+  ProjectManualCompletionAudit,
+  ProjectDelayRecord,
+  ProjectReelItem,
+  ProjectsDashboardCounts,
+  ProjectStatus,
+  ProjectSummaryView,
+  ReelStage,
   Role,
   SharedCalendarNote,
   SystemSettings,
@@ -413,7 +421,23 @@ export const api = {
     }),
   tasks: () => request<{ tasks: TaskItem[] }>('/api/tasks'),
   tasksSync: () => request<TaskSyncResponse>('/api/tasks/sync'),
-  createTask: (body: { title: string; description: string; assigneeUid: string; priority: TaskPriority; startDate?: string | null; dueDate: string; startTime?: string | null; color?: string | null; workflowId?: string | null }) =>
+  createTask: (body: {
+    title: string;
+    description: string;
+    assigneeUid: string;
+    priority: TaskPriority;
+    startDate?: string | null;
+    dueDate: string;
+    startTime?: string | null;
+    color?: string | null;
+    workflowId?: string | null;
+    projectId?: string | null;
+    reelId?: string | null;
+    reelNumber?: number | null;
+    taskCategory?: string | null;
+    referenceFiles?: string[];
+    additionalInstructions?: string | null;
+  }) =>
     request<{ task: TaskItem }>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
   rescheduleTask: (id: string, body: { startDate?: string | null; dueDate?: string; startTime?: string | null; color?: string | null }) =>
     request<{ ok: boolean; task: TaskItem }>(`/api/tasks/${encodeURIComponent(id)}/reschedule`, {
@@ -792,5 +816,106 @@ export const api = {
       request<{ ok: boolean; deletedId: string }>(`/api/payroll/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
+  },
+  projects: {
+    options: () =>
+      request<{
+        projects: {
+          id: string;
+          name: string;
+          clientName: string;
+          startDate: string;
+          productionDeadline: string;
+          firstPublishingDate: string;
+          totalReels: number;
+          status: ProjectStatus;
+          reels: { id: string; reelNumber: number; title: string; stage: ReelStage; deadline: string }[];
+        }[];
+      }>('/api/projects/options'),
+    list: () =>
+      request<{ projects: ProjectSummaryView[]; counts: ProjectsDashboardCounts; today: string }>('/api/projects'),
+    get: (id: string) =>
+      request<ProjectDetailsBundle>(`/api/projects/${encodeURIComponent(id)}`),
+    create: (body: {
+      name: string;
+      clientName: string;
+      description: string;
+      startDate: string;
+      productionDurationDays: number;
+      totalReels: number;
+      assignedSrPmUid?: string | null;
+      assignedJrPmUid?: string | null;
+      assignedDmmUid?: string | null;
+      assignedVeUid?: string | null;
+      assignedGdUid?: string | null;
+      assignedVgUid?: string | null;
+      priority: TaskPriority;
+      status: ProjectStatus;
+    }) =>
+      request<{ project: ProjectSummaryView; reels: ProjectReelItem[] }>('/api/projects', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    update: (
+      id: string,
+      body: Partial<{
+        name: string;
+        clientName: string;
+        description: string;
+        startDate: string;
+        productionDurationDays: number;
+        totalReels: number;
+        assignedSrPmUid: string | null;
+        assignedJrPmUid: string | null;
+        assignedDmmUid: string | null;
+        assignedVeUid: string | null;
+        assignedGdUid: string | null;
+        assignedVgUid: string | null;
+        priority: TaskPriority;
+        status: ProjectStatus;
+      }>
+    ) =>
+      request<{ project: ProjectSummaryView }>(`/api/projects/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    updateReel: (
+      projectId: string,
+      reelId: string,
+      body: Partial<{
+        title: string;
+        stage: ReelStage;
+        assignedEmployeeUid: string | null;
+        startDate: string;
+        deadline: string;
+        note: string;
+      }>
+    ) =>
+      request<{ reel: ProjectReelItem }>(
+        `/api/projects/${encodeURIComponent(projectId)}/reels/${encodeURIComponent(reelId)}`,
+        { method: 'PATCH', body: JSON.stringify(body) }
+      ),
+    reportDelay: (
+      projectId: string,
+      reelId: string,
+      body: { expectedCompletionDate: string; reasonCategory: string; reasonDetail?: string }
+    ) =>
+      request<{ reel: ProjectReelItem; delay: ProjectDelayRecord }>(
+        `/api/projects/${encodeURIComponent(projectId)}/reels/${encodeURIComponent(reelId)}/report-delay`,
+        { method: 'POST', body: JSON.stringify(body) }
+      ),
+    uploadDone: (projectId: string, reelId: string) =>
+      request<{ ok: boolean; duplicate?: boolean; autoCompleted: boolean; reel: ProjectReelItem; project: ProjectSummaryView }>(
+        `/api/projects/${encodeURIComponent(projectId)}/reels/${encodeURIComponent(reelId)}/upload-done`,
+        { method: 'POST' }
+      ),
+    manualComplete: (
+      projectId: string,
+      body: { reasonCategory: string; reasonDetail?: string; confirmed: boolean }
+    ) =>
+      request<{ ok: boolean; project: ProjectSummaryView; audit: ProjectManualCompletionAudit }>(
+        `/api/projects/${encodeURIComponent(projectId)}/manual-complete`,
+        { method: 'POST', body: JSON.stringify(body) }
+      ),
   },
 };

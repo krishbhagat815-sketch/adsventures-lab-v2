@@ -47,6 +47,7 @@ import { EmployeeReportsPage } from './EmployeeReportsPage';
 import { EnhancedProfilePage } from './EnhancedProfilePage';
 import { PayrollPage } from './PayrollPage';
 import { HrApprovalsPage, HrRequestFormPage } from './PersonalHrSection';
+import { ProjectsPage } from './ProjectsPage';
 import { StartProjectWizardPage } from './StartProjectWizardPage';
 import { TasksPage } from './TasksPage';
 import { TeamChatPage } from './TeamChatPage';
@@ -87,6 +88,7 @@ export function DynamicDepartmentDashboard({
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [punchingBanner, setPunchingBanner] = useState(false);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [selectedProjectIdForTask, setSelectedProjectIdForTask] = useState<string | null>(null);
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -274,12 +276,12 @@ export function DynamicDepartmentDashboard({
             item.section !== 'tasks' &&
             canSeeDeptItem(item)
         );
-        const showProjectsGroup =
-          visibleDeptTaskItems.length > 0 || canSee('projects_new');
         const isHrStaff =
           portalUser?.role === 'hr_manager' ||
           portalUser?.department === 'hr' ||
           portalUser?.departmentSlug === 'hr';
+        const showProjectsGroup =
+          !isHrStaff || visibleDeptTaskItems.length > 0 || canSee('projects_new');
         const isPmManager = Boolean(portalUser && ['sr_pm', 'jr_pm'].includes(portalUser.role));
         const showHrGroup =
           canSee('hr_approvals') ||
@@ -342,6 +344,19 @@ export function DynamicDepartmentDashboard({
             </button>
             {projectsExpanded && (
               <div className="ml-4 mt-0.5 space-y-0.5 border-l border-[#3a4f62] pl-2">
+                {!isHrStaff && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveKey('projects_tracker');
+                      setMobileOpen(false);
+                    }}
+                    className={sideBtnCls(activeKey === 'projects_tracker')}
+                  >
+                    <FolderKanban className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
+                    <span>All Projects</span>
+                  </button>
+                )}
                 {canSee('projects_new') && (
                   <button
                     type="button"
@@ -595,6 +610,16 @@ export function DynamicDepartmentDashboard({
     if (activeKey === 'dept_calendar') return <CalendarPage />;
     if (activeKey === 'dept_chat') return <TeamChatPage />;
     if (activeKey === 'dept_access') return <AccessControlPage />;
+    if (activeKey === 'projects_tracker') {
+      return (
+        <ProjectsPage
+          onAssignTaskForProject={(projId) => {
+            setSelectedProjectIdForTask(projId);
+            setActiveKey('projects_new');
+          }}
+        />
+      );
+    }
     if (activeKey === 'projects_new') {
       const isHr =
         portalUser?.role === 'hr_manager' ||
@@ -604,7 +629,13 @@ export function DynamicDepartmentDashboard({
         const tasksMenu = ws.department.menuItems.find((i) => i.section === 'tasks');
         if (tasksMenu) setActiveKey(tasksMenu.key);
       };
-      return <StartProjectWizardPage onNavigate={goTasks} hrMode={isHr} />;
+      return (
+        <StartProjectWizardPage
+          initialProjectId={selectedProjectIdForTask}
+          onNavigate={goTasks}
+          hrMode={isHr}
+        />
+      );
     }
     if (activeKey === 'hr_approvals') return <HrApprovalsPage />;
     if (activeKey === 'hr_employees') return <AdminEmployeesPage mode="hr" />;

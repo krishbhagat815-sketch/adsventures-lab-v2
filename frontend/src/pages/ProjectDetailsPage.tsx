@@ -1,0 +1,978 @@
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  Bell,
+  Calendar,
+  CheckCircle2,
+  CheckSquare,
+  Clock,
+  FileBarChart2,
+  Film,
+  Lock,
+  Plus,
+  ShieldAlert,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { api } from '../api';
+import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
+import { RoleBadge } from '../components/RoleBadge';
+import { UserAvatar } from '../components/UserAvatar';
+import { useAuth } from '../context/AuthContext';
+import {
+  DELAY_REASON_OPTIONS,
+  MANUAL_COMPLETION_REASON_OPTIONS,
+  REEL_PRODUCTION_STAGES,
+  ROLE_META,
+  type ProjectDetailsBundle,
+  type ProjectReelItem,
+  type ProjectStatus,
+  type ReelStage,
+} from '../types';
+
+export type ProjectDetailTab =
+  | 'overview'
+  | 'team'
+  | 'tasks'
+  | 'reels'
+  | 'timeline'
+  | 'delays'
+  | 'uploads'
+  | 'notifications'
+  | 'activity'
+  | 'reports';
+
+const TABS: { key: ProjectDetailTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
+  { key: 'overview', label: 'Overview', Icon: FileBarChart2 },
+  { key: 'team', label: 'Team Members', Icon: Users },
+  { key: 'tasks', label: 'Tasks', Icon: CheckSquare },
+  { key: 'reels', label: 'Reel Production', Icon: Film },
+  { key: 'timeline', label: 'Production Timeline', Icon: Calendar },
+  { key: 'delays', label: 'Delayed Tasks', Icon: AlertTriangle },
+  { key: 'uploads', label: 'Upload Tracking', Icon: Upload },
+  { key: 'notifications', label: 'Notifications', Icon: Bell },
+  { key: 'activity', label: 'Activity History', Icon: Activity },
+  { key: 'reports', label: 'Reports', Icon: FileBarChart2 },
+];
+
+export const PROJECT_STATUS_META: Record<ProjectStatus, { label: string; cls: string }> = {
+  planning: { label: 'Planning', cls: 'bg-[#f1f4f7] text-[#556776]' },
+  active: { label: 'Active', cls: 'bg-[#e8f0f8] text-[#2e5a88]' },
+  in_production: { label: 'In Production', cls: 'bg-[#eef4ff] text-[#1967d2]' },
+  production_ready: { label: 'Production Ready', cls: 'bg-[#e6f7f5] text-[#0f766e]' },
+  publishing: { label: 'Publishing', cls: 'bg-[#f3e8fd] text-[#7627bb]' },
+  delayed: { label: 'Delayed', cls: 'bg-rose-50 text-rose-700 border border-rose-200' },
+  completed: { label: 'Completed (Auto)', cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200' },
+  manually_completed: { label: 'Manually Completed', cls: 'bg-amber-50 text-amber-800 border border-amber-200' },
+};
+
+function reelStageBadge(stage: ReelStage) {
+  if (stage === 'completed') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (stage === 'delayed') return 'bg-rose-50 text-rose-700 border-rose-200';
+  if (stage === 'revision_required') return 'bg-amber-50 text-amber-800 border-amber-200';
+  if (['approved', 'ready_for_publishing', 'uploaded'].includes(stage)) return 'bg-[#e6f7f5] text-[#0f766e] border-[#cceee9]';
+  if (['editing_in_progress', 'editing_completed', 'script_in_progress'].includes(stage)) return 'bg-[#eef4ff] text-[#1967d2] border-[#d2e3fc]';
+  return 'bg-[#f1f4f7] text-[#556776] border-[#dce3e9]';
+}
+
+export function ProjectDetailsPage({
+  projectId,
+  initialTab = 'overview',
+  onBack,
+  onAssignTaskForProject,
+}: {
+  projectId: string;
+  initialTab?: ProjectDetailTab;
+  onBack: () => void;
+  onAssignTaskForProject: (projectId: string) => void;
+}) {
+  const { user, users } = useAuth();
+  const [bundle, setBundle] = useState<ProjectDetailsBundle | null>(null);
+  const [tab, setTab] = useState<ProjectDetailTab>(initialTab);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Report Delay Modal State (Mandatory validation!)
+  const [delayReel, setDelayReel] = useState<ProjectReelItem | null>(null);
+  const [delayDate, setDelayDate] = useState('');
+  const [delayCategory, setDelayCategory] = useState('');
+  const [delayDetail, setDelayDetail] = useState('');
+  const [delayError, setDelayError] = useState('');
+  const [submittingDelay, setSubmittingDelay] = useState(false);
+
+  // Manual Complete Modal State (Admin & Sr. PM ONLY — Mandatory validation!)
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [manualCategory, setManualCategory] = useState('');
+  const [manualDetail, setManualDetail] = useState('');
+  const [manualConfirmed, setManualConfirmed] = useState(false);
+  const [manualError, setManualError] = useState('');
+  const [submittingManual, setSubmittingManual] = useState(false);
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const data = await api.projects.get(projectId);
+      setBundle(data);
+      setError('');
+    } catch (e) {
+      if (!silent) setError(e instanceof Error ? e.message : 'Unable to load project details.');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void load(false);
+    const unsub = subscribeTaskSync(() => void load(true));
+    const onRefresh = () => void load(true);
+    window.addEventListener('avl:manual-refresh', onRefresh);
+    return () => {
+      unsub();
+      window.removeEventListener('avl:manual-refresh', onRefresh);
+    };
+  }, [load]);
+
+  const canManage = user?.role === 'admin' || user?.role === 'sr_pm';
+  const canDmmDone = user?.role === 'admin' || user?.role === 'sr_dmm' || user?.role === 'jr_dmm';
+
+  const canEditReelStage = (nextStage: ReelStage): boolean => {
+    if (!user) return false;
+    if (user.role === 'admin' || user.role === 'sr_pm') return true;
+    if (user.role === 'jr_pm') {
+      return ['review_pending', 'revision_required', 'approved', 'ready_for_publishing', 'delayed'].includes(nextStage);
+    }
+    if (user.role === 'sr_dmm' || user.role === 'jr_dmm') {
+      return ['script_pending', 'script_in_progress', 'script_completed', 'uploaded', 'completed', 'delayed'].includes(nextStage);
+    }
+    if (user.role === 'sr_vg' || user.role === 'jr_vg') {
+      return ['shooting_pending', 'shooting_completed', 'delayed'].includes(nextStage);
+    }
+    if (['sr_ve', 'jr_ve', 'sr_gd', 'jr_gd'].includes(user.role)) {
+      return ['editing_in_progress', 'editing_completed', 'review_pending', 'delayed'].includes(nextStage);
+    }
+    return false;
+  };
+
+  const flash = (kind: 'ok' | 'err', text: string) => {
+    setFeedback({ kind, text });
+    window.setTimeout(() => setFeedback((cur) => (cur?.text === text ? null : cur)), 4500);
+  };
+
+  const handleStageChange = async (reel: ProjectReelItem, nextStage: ReelStage) => {
+    if (nextStage === 'delayed') {
+      openDelayModal(reel);
+      return;
+    }
+    setBusyId(reel.id);
+    try {
+      await api.projects.updateReel(projectId, reel.id, { stage: nextStage });
+      flash('ok', `Reel ${String(reel.reelNumber).padStart(2, '0')} updated to "${nextStage.replace(/_/g, ' ')}".`);
+      broadcastTaskSync();
+      await load(true);
+    } catch (e) {
+      flash('err', e instanceof Error ? e.message : 'Unable to update reel stage.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReassignReel = async (reel: ProjectReelItem, assigneeUid: string) => {
+    setBusyId(reel.id);
+    try {
+      await api.projects.updateReel(projectId, reel.id, { assignedEmployeeUid: assigneeUid || null });
+      flash('ok', `Reel ${String(reel.reelNumber).padStart(2, '0')} assignee updated.`);
+      await load(true);
+    } catch (e) {
+      flash('err', e instanceof Error ? e.message : 'Unable to reassign reel.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUploadDone = async (reel: ProjectReelItem) => {
+    if (!canDmmDone) return;
+    setBusyId(reel.id);
+    try {
+      const res = await api.projects.uploadDone(projectId, reel.id);
+      if (res.autoCompleted) {
+        flash('ok', `🎉 All ${res.project.totalReels} reels uploaded! Project AUTOMATICALLY COMPLETED.`);
+      } else {
+        flash('ok', `Reel ${String(reel.reelNumber).padStart(2, '0')} marked DONE (${res.project.stats.completedReels}/${res.project.totalReels}).`);
+      }
+      broadcastTaskSync();
+      await load(true);
+    } catch (e) {
+      flash('err', e instanceof Error ? e.message : 'Unable to mark upload Done.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openDelayModal = (reel: ProjectReelItem) => {
+    setDelayReel(reel);
+    setDelayDate('');
+    setDelayCategory('');
+    setDelayDetail('');
+    setDelayError('');
+  };
+
+  const handleDelaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!delayReel) return;
+    if (!delayDate.trim()) {
+      setDelayError('Expected New Completion Date is mandatory.');
+      return;
+    }
+    if (!delayCategory.trim()) {
+      setDelayError('Delay Reason is mandatory. Empty reasons are not allowed.');
+      return;
+    }
+    if (delayCategory === 'Other' && delayDetail.trim().length < 3) {
+      setDelayError('Please provide a detailed explanation when selecting "Other".');
+      return;
+    }
+    setSubmittingDelay(true);
+    setDelayError('');
+    try {
+      await api.projects.reportDelay(projectId, delayReel.id, {
+        expectedCompletionDate: delayDate.trim(),
+        reasonCategory: delayCategory.trim(),
+        reasonDetail: delayDetail.trim(),
+      });
+      flash('ok', `Delay reported for Reel ${String(delayReel.reelNumber).padStart(2, '0')}. Managers notified!`);
+      setDelayReel(null);
+      broadcastTaskSync();
+      await load(true);
+    } catch (err) {
+      setDelayError(err instanceof Error ? err.message : 'Unable to report delay.');
+    } finally {
+      setSubmittingDelay(false);
+    }
+  };
+
+  const handleManualCompleteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualCategory.trim()) {
+      setManualError('Completion Reason is mandatory and cannot be empty.');
+      return;
+    }
+    if (manualCategory === 'Other' && manualDetail.trim().length < 3) {
+      setManualError('A detailed explanation is required when selecting "Other".');
+      return;
+    }
+    if (!manualConfirmed) {
+      setManualError('Please check the confirmation checkbox to proceed.');
+      return;
+    }
+    setSubmittingManual(true);
+    setManualError('');
+    try {
+      await api.projects.manualComplete(projectId, {
+        reasonCategory: manualCategory.trim(),
+        reasonDetail: manualDetail.trim(),
+        confirmed: true,
+      });
+      flash('ok', 'Project marked as Manually Completed. Pending reels & reason preserved in audit history.');
+      setShowManualModal(false);
+      setManualCategory('');
+      setManualDetail('');
+      setManualConfirmed(false);
+      broadcastTaskSync();
+      await load(true);
+    } catch (err) {
+      setManualError(err instanceof Error ? err.message : 'Unable to manually complete project.');
+    } finally {
+      setSubmittingManual(false);
+    }
+  };
+
+  if (loading) return <div className="card-surface p-10 text-center text-sm text-[#738391]">Loading project workspace…</div>;
+  if (error || !bundle) {
+    return (
+      <div className="card-surface mx-auto max-w-xl p-8 text-center">
+        <ShieldAlert className="mx-auto h-10 w-10 text-rose-600" />
+        <h3 className="mt-3 text-base font-bold text-[#16232e]">Could Not Open Project</h3>
+        <p className="mt-1 text-xs text-[#738391]">{error || 'Project not found.'}</p>
+        <button type="button" onClick={onBack} className="btn-secondary mt-4">
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to Projects
+        </button>
+      </div>
+    );
+  }
+
+  const { project, teamMembers, tasks, reels, delays, notifications, activities } = bundle;
+  const st = PROJECT_STATUS_META[project.status];
+  const isClosed = project.status === 'completed' || project.status === 'manually_completed';
+  const nonHrUsers = users.filter((u) => u.active && u.role !== 'client' && u.role !== 'admin' && u.role !== 'hr_manager' && u.department !== 'hr');
+
+  const stageCounts = REEL_PRODUCTION_STAGES.map((s) => ({
+    ...s,
+    count: reels.filter((r) => r.stage === s.key).length,
+  })).filter((s) => s.count > 0);
+
+  return (
+    <div className="space-y-4">
+      {/* Header Banner */}
+      <div className="card-surface p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <button type="button" onClick={onBack} className="mb-2 inline-flex items-center gap-1 text-xs font-semibold text-[#4e6c87] hover:underline">
+              <ArrowLeft className="h-3.5 w-3.5" /> Back to All Projects
+            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[19px] font-extrabold text-[#16232e]">{project.name}</h2>
+              <span className="rounded-md bg-[#eef2f6] px-2 py-0.5 font-mono text-[11px] font-bold text-[#334656]">{project.id}</span>
+              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${st.cls}`}>{st.label}</span>
+              {project.completionType && (
+                <span className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold uppercase ${project.completionType === 'automatic' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                  {project.completionType === 'automatic' ? 'Automatically Completed' : 'Manually Completed'}
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-[#738391]">
+              Client: <strong className="text-[#2c3f4e]">{project.clientName}</strong> · Start: <strong>{project.startDate}</strong> · Production Deadline: <strong>{project.productionDeadline}</strong> · First Publishing: <strong className="text-[#157547]">{project.firstPublishingDate}</strong>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {!isClosed && (
+              <button type="button" onClick={() => onAssignTaskForProject(project.id)} className="btn-primary text-xs">
+                <Plus className="h-3.5 w-3.5" /> Assign Task
+              </button>
+            )}
+            {canManage && !isClosed && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowManualModal(true);
+                  setManualCategory('');
+                  setManualDetail('');
+                  setManualConfirmed(false);
+                  setManualError('');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+              >
+                <Lock className="h-3.5 w-3.5" /> Manually Complete Project
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 15-Day Progress Strip */}
+        <div className="mt-4 grid gap-3 border-t border-[#edf1f4] pt-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="rounded-xl bg-[#f7f9fb] p-3">
+            <div className="text-[10.5px] font-semibold text-[#738391]">Production Countdown</div>
+            <div className={`mt-1 text-lg font-extrabold ${project.stats.isOverdue ? 'text-rose-600' : 'text-[#16232e]'}`}>
+              {isClosed ? 'Closed' : project.stats.isOverdue ? 'OVERDUE' : `${project.stats.remainingDays}d left`}
+            </div>
+            <div className="text-[10.5px] text-[#738391]">Day {project.stats.daysCompleted} of {project.stats.totalProductionDays}</div>
+          </div>
+          <div className="rounded-xl bg-[#f7f9fb] p-3">
+            <div className="text-[10.5px] font-semibold text-[#738391]">Total Reels</div>
+            <div className="mt-1 text-lg font-extrabold text-[#16232e]">{project.stats.totalReels}</div>
+            <div className="text-[10.5px] text-[#738391]">{project.stats.productionReadyReels} production-ready</div>
+          </div>
+          <div className="rounded-xl bg-emerald-50 p-3">
+            <div className="text-[10.5px] font-semibold text-emerald-700">Uploaded (Done)</div>
+            <div className="mt-1 text-lg font-extrabold text-emerald-800">{project.stats.completedReels}</div>
+            <div className="text-[10.5px] text-emerald-700">{project.stats.uploadProgressPct}% uploaded</div>
+          </div>
+          <div className="rounded-xl bg-amber-50 p-3">
+            <div className="text-[10.5px] font-semibold text-amber-800">Pending Reels</div>
+            <div className="mt-1 text-lg font-extrabold text-amber-900">{project.stats.pendingReels}</div>
+            <div className="text-[10.5px] text-amber-800">Not yet uploaded</div>
+          </div>
+          <div className="rounded-xl bg-rose-50 p-3">
+            <div className="text-[10.5px] font-semibold text-rose-700">Delayed Reels</div>
+            <div className="mt-1 text-lg font-extrabold text-rose-800">{project.stats.delayedReels}</div>
+            <div className="text-[10.5px] text-rose-700">{delays.length} delay log(s)</div>
+          </div>
+        </div>
+        <div className="mt-3">
+          <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-[#556776]">
+            <span>Production Progress</span>
+            <span>{project.stats.productionProgressPct}% Ready · {project.stats.uploadProgressPct}% Uploaded</span>
+          </div>
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#e8edf1]">
+            <div
+              className={`h-full rounded-full transition-all ${project.status === 'delayed' ? 'bg-rose-500' : isClosed ? 'bg-emerald-500' : 'bg-[#1a73e8]'}`}
+              style={{ width: `${project.stats.uploadProgressPct > 0 ? project.stats.uploadProgressPct : project.stats.productionProgressPct}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {feedback && (
+        <div role="status" className={`flex items-center justify-between rounded-xl border px-4 py-2.5 text-xs font-semibold ${feedback.kind === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'}`}>
+          <span>{feedback.text}</span>
+          <button type="button" onClick={() => setFeedback(null)}><X className="h-3.5 w-3.5" /></button>
+        </div>
+      )}
+
+      {/* 10 Tabs */}
+      <div className="flex gap-1.5 overflow-x-auto pb-1">
+        {TABS.map(({ key, label, Icon }) => {
+          const active = tab === key;
+          const badge =
+            key === 'delays' && delays.filter((d) => d.status === 'active').length > 0
+              ? delays.filter((d) => d.status === 'active').length
+              : key === 'notifications' && notifications.filter((n) => !n.read).length > 0
+                ? notifications.filter((n) => !n.read).length
+                : 0;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition ${
+                active
+                  ? 'border-[#1b2936] bg-[#1b2936] text-white'
+                  : 'border-[#dce3e9] bg-white text-[#4c5e6d] hover:bg-[#f4f7f9]'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+              {badge > 0 && (
+                <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[9.5px] font-bold text-white">{badge}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: OVERVIEW */}
+      {tab === 'overview' && (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <div className="card-surface space-y-3 p-5 lg:col-span-2">
+            <h3 className="text-sm font-bold text-[#16232e]">Project Description &amp; Brief</h3>
+            <p className="whitespace-pre-wrap text-xs leading-relaxed text-[#455c70]">
+              {project.description || 'No description provided for this project.'}
+            </p>
+            {project.manualCompletionAudit && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs">
+                <div className="font-bold text-amber-900">Manual Completion Audit Record (Permanent)</div>
+                <div className="mt-1.5 grid gap-1.5 text-amber-900/90 sm:grid-cols-2">
+                  <div><strong>Completed By:</strong> {project.manualCompletionAudit.completedByName} ({project.manualCompletionAudit.completedByDesignation})</div>
+                  <div><strong>Date &amp; Time:</strong> {new Date(project.manualCompletionAudit.completedAt).toLocaleString()}</div>
+                  <div><strong>Reels Summary:</strong> {project.manualCompletionAudit.completedReels}/{project.manualCompletionAudit.totalRequiredReels} done · {project.manualCompletionAudit.pendingReels} pending preserved</div>
+                  <div><strong>Status:</strong> {project.manualCompletionAudit.previousStatus} → {project.manualCompletionAudit.newStatus}</div>
+                </div>
+                <div className="mt-2 rounded-lg bg-white/70 p-2 font-semibold text-amber-950">
+                  Reason: {project.manualCompletionAudit.combinedReason}
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="card-surface space-y-2.5 p-5 text-xs">
+            <h3 className="text-sm font-bold text-[#16232e]">Key Milestones</h3>
+            <div className="flex justify-between"><span>Project ID</span><strong className="font-mono">{project.id}</strong></div>
+            <div className="flex justify-between"><span>Start Date</span><strong>{project.startDate}</strong></div>
+            <div className="flex justify-between"><span>Duration</span><strong>{project.productionDurationDays} Days</strong></div>
+            <div className="flex justify-between"><span>Production Deadline</span><strong>{project.productionDeadline}</strong></div>
+            <div className="flex justify-between"><span>1st Publishing Date</span><strong className="text-[#157547]">{project.firstPublishingDate}</strong></div>
+            <div className="flex justify-between"><span>Priority</span><strong className="uppercase">{project.priority}</strong></div>
+            <div className="flex justify-between"><span>Created By</span><strong>{project.createdByName}</strong></div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: TEAM MEMBERS */}
+      {tab === 'team' && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {teamMembers.length === 0 ? (
+            <div className="card-surface col-span-full p-8 text-center text-xs text-[#738391]">No team members assigned yet.</div>
+          ) : (
+            teamMembers.map((m) => (
+              <div key={m.uid} className="card-surface flex items-center gap-3 p-4">
+                <UserAvatar name={m.displayName} avatarUrl={m.avatarUrl} size="sm" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-bold text-[#16232e]">{m.displayName}</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                    <RoleBadge role={m.role} />
+                    <span className="text-[10.5px] font-semibold text-[#4e6c87]">{m.assignmentLabel}</span>
+                  </div>
+                  <div className="mt-0.5 truncate text-[10.5px] text-[#738391]">{m.email}</div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: TASKS */}
+      {tab === 'tasks' && (
+        <div className="card-surface overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[#e8edf1] px-5 py-3">
+            <h3 className="text-xs font-bold text-[#16232e]">Linked Project Tasks ({tasks.length})</h3>
+            {!isClosed && (
+              <button type="button" onClick={() => onAssignTaskForProject(project.id)} className="btn-primary py-1 text-[11px]">
+                <Plus className="h-3 w-3" /> Assign Task
+              </button>
+            )}
+          </div>
+          {tasks.length === 0 ? (
+            <div className="p-8 text-center text-xs text-[#738391]">No tasks linked to this project yet.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#fafbfc] text-[10.5px] font-semibold text-[#6d7f8e]">
+                  <tr>
+                    <th className="px-4 py-2.5">Task</th>
+                    <th className="px-3 py-2.5">Reel</th>
+                    <th className="px-3 py-2.5">Assigned To</th>
+                    <th className="px-3 py-2.5">Category</th>
+                    <th className="px-3 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">Deadline</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#edf1f4]">
+                  {tasks.map((t) => (
+                    <tr key={t.id}>
+                      <td className="px-4 py-2.5 font-semibold text-[#16232e]">
+                        {t.title}
+                        {t.additionalInstructions && <div className="text-[10.5px] font-normal text-[#738391]">{t.additionalInstructions}</div>}
+                      </td>
+                      <td className="px-3 py-2.5">{t.reelNumber ? `Reel ${String(t.reelNumber).padStart(2, '0')}` : '—'}</td>
+                      <td className="px-3 py-2.5">{t.assigneeName || ROLE_META[t.assigneeRole].short}</td>
+                      <td className="px-3 py-2.5">{t.taskCategory || 'General'}</td>
+                      <td className="px-3 py-2.5 capitalize">{t.status.replace(/_/g, ' ')}</td>
+                      <td className="px-4 py-2.5">{t.dueDate}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: REEL PRODUCTION TRACKER */}
+      {tab === 'reels' && (
+        <div className="card-surface overflow-hidden">
+          <div className="border-b border-[#e8edf1] px-5 py-3 text-xs font-bold text-[#16232e]">
+            Reel-Wise Production Tracker ({reels.length} Reels · 14 Stages)
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[11.5px]">
+              <thead className="bg-[#fafbfc] text-[10px] font-semibold text-[#6d7f8e]">
+                <tr>
+                  <th className="px-3 py-2.5">Reel</th>
+                  <th className="px-3 py-2.5">Stage</th>
+                  <th className="px-2 py-2.5">Script / Shoot / Edit</th>
+                  <th className="px-2 py-2.5">Review / Upload</th>
+                  <th className="px-3 py-2.5">Assigned To</th>
+                  <th className="px-3 py-2.5">Deadline</th>
+                  <th className="px-3 py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#edf1f4]">
+                {reels.map((r) => {
+                  const done = r.uploadStatus === 'Completed' && r.stage === 'completed';
+                  const delayed = r.stage === 'delayed';
+                  return (
+                    <tr key={r.id} className={delayed ? 'bg-rose-50/40' : done ? 'bg-emerald-50/30' : ''}>
+                      <td className="px-3 py-2.5">
+                        <div className="font-bold text-[#16232e]">Reel {String(r.reelNumber).padStart(2, '0')}</div>
+                        <div className="text-[10.5px] text-[#738391]">{r.title}</div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <select
+                          disabled={busyId === r.id}
+                          value={r.stage}
+                          onChange={(e) => void handleStageChange(r, e.target.value as ReelStage)}
+                          className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${reelStageBadge(r.stage)}`}
+                        >
+                          {REEL_PRODUCTION_STAGES.map((s) => (
+                            <option
+                              key={s.key}
+                              value={s.key}
+                              disabled={s.key !== r.stage && !canEditReelStage(s.key)}
+                            >
+                              {s.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-2 py-2.5 text-[10.5px] text-[#455c70]">
+                        <div>Script: <strong>{r.scriptStatus}</strong></div>
+                        <div>Shoot: <strong>{r.shootingStatus}</strong> · Edit: <strong>{r.editingStatus}</strong></div>
+                      </td>
+                      <td className="px-2 py-2.5 text-[10.5px] text-[#455c70]">
+                        <div>Review: <strong>{r.reviewStatus}</strong></div>
+                        <div>Upload: <strong className={done ? 'text-emerald-700' : ''}>{r.uploadStatus}</strong></div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {canManage ? (
+                          <select
+                            disabled={busyId === r.id}
+                            value={r.assignedEmployeeUid || ''}
+                            onChange={(e) => void handleReassignReel(r, e.target.value)}
+                            className="rounded-lg border border-[#dce3e9] bg-white px-2 py-1 text-[11px]"
+                          >
+                            <option value="">Unassigned</option>
+                            {nonHrUsers.map((u) => (
+                              <option key={u.uid} value={u.uid}>
+                                {u.displayName} ({ROLE_META[u.role].short})
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span>{r.assignedEmployeeName || 'Unassigned'}</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="font-semibold text-[#16232e]">{r.deadline}</div>
+                        {r.expectedCompletionDate && (
+                          <div className="text-[10px] font-bold text-rose-700">Rev: {r.expectedCompletionDate}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                          {!done && (
+                            <button
+                              type="button"
+                              onClick={() => openDelayModal(r)}
+                              className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[10.5px] font-bold text-rose-700 hover:bg-rose-100"
+                            >
+                              <AlertTriangle className="h-3 w-3" /> Report Delay
+                            </button>
+                          )}
+                          {canDmmDone && !done && (
+                            <button
+                              type="button"
+                              disabled={busyId === r.id}
+                              onClick={() => void handleUploadDone(r)}
+                              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="h-3 w-3" /> Done
+                            </button>
+                          )}
+                          {done && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-1 text-[10.5px] font-bold text-emerald-800">
+                              <CheckCircle2 className="h-3 w-3" /> Done
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: PRODUCTION TIMELINE (15-Day Visual Countdown) */}
+      {tab === 'timeline' && (
+        <div className="card-surface space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-[#16232e]">15-Day Production Timeline &amp; Day 16 Publishing Launch</h3>
+              <p className="text-xs text-[#738391]">
+                Start: {project.startDate} → Production Deadline: {project.productionDeadline} → First Publishing Date: {project.firstPublishingDate}
+              </p>
+            </div>
+            <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${project.stats.isOverdue ? 'bg-rose-100 text-rose-800' : 'bg-[#eef4ff] text-[#1967d2]'}`}>
+              <Clock className="h-3.5 w-3.5" />
+              {project.stats.isOverdue ? 'Past Deadline (Delayed)' : `Day ${project.stats.daysCompleted}/${project.stats.totalProductionDays} · ${project.stats.remainingDays} day(s) remaining`}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-8">
+            {Array.from({ length: Math.min(31, project.productionDurationDays) }, (_, i) => {
+              const dayNum = i + 1;
+              const isPast = dayNum < project.stats.daysCompleted;
+              const isCurrent = dayNum === project.stats.daysCompleted;
+              return (
+                <div
+                  key={dayNum}
+                  className={`rounded-xl border p-2.5 text-center text-xs ${
+                    isCurrent
+                      ? 'border-[#1a73e8] bg-[#eef4ff] font-bold text-[#1967d2]'
+                      : isPast
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-[#e3e9ee] bg-[#fafbfc] text-[#556776]'
+                  }`}
+                >
+                  <div>Day {dayNum}</div>
+                  <div className="mt-0.5 text-[10px] opacity-80">
+                    {dayNum === project.productionDurationDays ? 'Deadline' : isCurrent ? 'Today' : isPast ? 'Done' : 'Pending'}
+                  </div>
+                </div>
+              );
+            })}
+            <div className="rounded-xl border-2 border-emerald-500 bg-emerald-50 p-2.5 text-center text-xs font-extrabold text-emerald-800">
+              <div>Day {project.productionDurationDays + 1}</div>
+              <div className="mt-0.5 text-[10px]">1st Publish 🚀</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: DELAYED TASKS */}
+      {tab === 'delays' && (
+        <div className="card-surface overflow-hidden">
+          <div className="border-b border-[#e8edf1] px-5 py-3 text-xs font-bold text-[#16232e]">
+            Permanent Delay History ({delays.length} record(s) — never deleted)
+          </div>
+          {delays.length === 0 ? (
+            <div className="p-8 text-center text-xs text-[#738391]">No delays reported on this project.</div>
+          ) : (
+            <div className="divide-y divide-[#edf1f4]">
+              {delays.map((d) => (
+                <div key={d.id} className="p-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-rose-700">
+                      REEL DELAY ALERT — Reel {String(d.reelNumber).padStart(2, '0')}
+                    </div>
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${d.status === 'active' ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                      {d.status}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 grid gap-1 text-[#455c70] sm:grid-cols-3">
+                    <div>Reported By: <strong>{d.reportedByName}</strong></div>
+                    <div>Original Deadline: <strong>{d.originalDeadline}</strong></div>
+                    <div>Expected Completion: <strong className="text-rose-700">{d.expectedCompletionDate}</strong></div>
+                  </div>
+                  <div className="mt-2 rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-900">
+                    Reason: {d.combinedReason}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 7: UPLOAD TRACKING (DMM Done Queue) */}
+      {tab === 'uploads' && (
+        <div className="card-surface overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8edf1] px-5 py-3">
+            <h3 className="text-xs font-bold text-[#16232e]">
+              DMM Upload Tracking ({project.stats.completedReels}/{project.stats.totalReels} Done)
+            </h3>
+            <span className="text-[11px] font-semibold text-[#738391]">
+              Project auto-completes ONLY after all {project.stats.totalReels} reels are marked Done.
+            </span>
+          </div>
+          <div className="divide-y divide-[#edf1f4]">
+            {reels.map((r) => {
+              const done = r.uploadStatus === 'Completed' && r.stage === 'completed';
+              return (
+                <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs">
+                  <div>
+                    <div className="font-bold text-[#16232e]">Reel {String(r.reelNumber).padStart(2, '0')} — {r.title}</div>
+                    <div className="text-[10.5px] text-[#738391]">
+                      Stage: <span className="capitalize">{r.stage.replace(/_/g, ' ')}</span>
+                      {r.uploadedAt && ` · Uploaded ${new Date(r.uploadedAt).toLocaleString()} by ${r.uploadedByName}`}
+                    </div>
+                  </div>
+                  {done ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-[11px] font-bold text-emerald-800">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Uploaded &amp; Done
+                    </span>
+                  ) : canDmmDone ? (
+                    <button
+                      type="button"
+                      disabled={busyId === r.id}
+                      onClick={() => void handleUploadDone(r)}
+                      className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-4 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Done (Mark Uploaded)
+                    </button>
+                  ) : (
+                    <span className="rounded-full bg-[#f1f4f7] px-3 py-1 text-[11px] font-semibold text-[#556776]">Pending DMM Upload</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 8: NOTIFICATIONS */}
+      {tab === 'notifications' && (
+        <div className="card-surface divide-y divide-[#edf1f4]">
+          {notifications.length === 0 ? (
+            <div className="p-8 text-center text-xs text-[#738391]">No notifications for this project yet.</div>
+          ) : (
+            notifications.map((n) => (
+              <div key={n.id} className="p-4 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-[#16232e]">{n.title}</strong>
+                  <span className="text-[10.5px] text-[#738391]">{new Date(n.createdAt).toLocaleString()}</span>
+                </div>
+                <p className="mt-1 text-[#455c70]">{n.message}</p>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* TAB 9: ACTIVITY HISTORY */}
+      {tab === 'activity' && (
+        <div className="card-surface divide-y divide-[#edf1f4]">
+          {activities.length === 0 ? (
+            <div className="p-8 text-center text-xs text-[#738391]">No project activity recorded yet.</div>
+          ) : (
+            activities.map((a) => (
+              <div key={a.id} className="flex flex-wrap items-start justify-between gap-2 p-4 text-xs">
+                <div>
+                  <div className="font-bold text-[#16232e]">{a.action}</div>
+                  {a.details && <div className="mt-0.5 text-[#556776]">{a.details}</div>}
+                  <div className="mt-0.5 text-[10.5px] text-[#738391]">By {a.actorName} ({ROLE_META[a.actorRole].short})</div>
+                </div>
+                <span className="text-[10.5px] text-[#738391]">{new Date(a.timestamp).toLocaleString()}</span>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* TAB 10: REPORTS */}
+      {tab === 'reports' && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="card-surface space-y-2 p-5 text-xs">
+            <h3 className="text-sm font-bold text-[#16232e]">Production &amp; Upload Summary</h3>
+            <div className="flex justify-between"><span>Total Required Reels</span><strong>{project.stats.totalReels}</strong></div>
+            <div className="flex justify-between"><span>Production Ready Reels</span><strong>{project.stats.productionReadyReels} ({project.stats.productionProgressPct}%)</strong></div>
+            <div className="flex justify-between"><span>Uploaded &amp; Done Reels</span><strong className="text-emerald-700">{project.stats.completedReels} ({project.stats.uploadProgressPct}%)</strong></div>
+            <div className="flex justify-between"><span>Pending Reels</span><strong>{project.stats.pendingReels}</strong></div>
+            <div className="flex justify-between"><span>Delayed Reels / Alerts</span><strong className="text-rose-700">{project.stats.delayedReels} / {delays.length}</strong></div>
+            <div className="flex justify-between"><span>Completion Type</span><strong className="capitalize">{project.completionType || 'In Progress'}</strong></div>
+          </div>
+          <div className="card-surface space-y-2 p-5 text-xs">
+            <h3 className="text-sm font-bold text-[#16232e]">Reel Stage Breakdown</h3>
+            {stageCounts.length === 0 ? (
+              <p className="text-[#738391]">No reel stage data.</p>
+            ) : (
+              stageCounts.map((s) => (
+                <div key={s.key} className="flex items-center justify-between">
+                  <span>{s.label}</span>
+                  <span className="rounded-full bg-[#eef2f6] px-2 py-0.5 font-bold text-[#16232e]">{s.count}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* REPORT DELAY MODAL (Mandatory Reason & Date) */}
+      {delayReel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4" onClick={() => setDelayReel(null)}>
+          <form onSubmit={handleDelaySubmit} className="card-surface max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
+              <div>
+                <h3 className="text-sm font-bold text-rose-700">Report Reel Delay</h3>
+                <p className="text-[11px] text-[#738391]">{project.name} · Reel {String(delayReel.reelNumber).padStart(2, '0')}</p>
+              </div>
+              <button type="button" onClick={() => setDelayReel(null)}><X className="h-4 w-4 text-[#738391]" /></button>
+            </div>
+            {delayError && (
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                {delayError}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2 rounded-lg bg-[#fafbfc] p-3 text-xs">
+              <div><span className="text-[#738391]">Employee:</span> <strong>{user?.displayName}</strong></div>
+              <div><span className="text-[#738391]">Original Deadline:</span> <strong>{delayReel.deadline}</strong></div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Expected New Completion Date *</label>
+              <input type="date" required value={delayDate} onChange={(e) => setDelayDate(e.target.value)} className="field-input text-xs" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Delay Reason (Mandatory) *</label>
+              <select required value={delayCategory} onChange={(e) => setDelayCategory(e.target.value)} className="field-input text-xs">
+                <option value="">— Select Delay Reason —</option>
+                {DELAY_REASON_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">
+                {delayCategory === 'Other' ? 'Detailed Explanation (Mandatory) *' : 'Additional Details (Optional)'}
+              </label>
+              <textarea
+                rows={3}
+                required={delayCategory === 'Other'}
+                value={delayDetail}
+                onChange={(e) => setDelayDetail(e.target.value)}
+                placeholder="Describe why this reel is delayed..."
+                className="field-input text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setDelayReel(null)} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={submittingDelay} className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50">
+                {submittingDelay ? 'Reporting…' : 'Submit Delay Alert'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MANUAL PROJECT COMPLETION MODAL (Admin & Sr. PM ONLY) */}
+      {showManualModal && canManage && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4" onClick={() => setShowManualModal(false)}>
+          <form onSubmit={handleManualCompleteSubmit} className="card-surface max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
+              <div>
+                <h3 className="text-sm font-bold text-amber-900">Manually Complete Project</h3>
+                <p className="text-[11px] text-[#738391]">{project.name}</p>
+              </div>
+              <button type="button" onClick={() => setShowManualModal(false)}><X className="h-4 w-4 text-[#738391]" /></button>
+            </div>
+            {manualError && (
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                {manualError}
+              </div>
+            )}
+            <div className="grid grid-cols-3 gap-2 rounded-lg bg-[#fafbfc] p-3 text-center text-xs">
+              <div><div className="text-[#738391]">Total</div><strong className="text-sm">{project.stats.totalReels}</strong></div>
+              <div><div className="text-emerald-700">Completed</div><strong className="text-sm text-emerald-700">{project.stats.completedReels}</strong></div>
+              <div><div className="text-amber-800">Pending</div><strong className="text-sm text-amber-800">{project.stats.pendingReels}</strong></div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Completion Reason (Mandatory) *</label>
+              <select required value={manualCategory} onChange={(e) => setManualCategory(e.target.value)} className="field-input text-xs">
+                <option value="">— Select Completion Reason —</option>
+                {MANUAL_COMPLETION_REASON_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">
+                {manualCategory === 'Other' ? 'Detailed Explanation (Mandatory) *' : 'Additional Note (Optional)'}
+              </label>
+              <textarea
+                rows={3}
+                required={manualCategory === 'Other'}
+                value={manualDetail}
+                onChange={(e) => setManualDetail(e.target.value)}
+                placeholder="Explain why this project is being closed early..."
+                className="field-input text-xs"
+              />
+            </div>
+            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+              <input type="checkbox" checked={manualConfirmed} onChange={(e) => setManualConfirmed(e.target.checked)} className="mt-0.5" />
+              <span>I confirm closing this project manually. Pending reel records will remain preserved in history.</span>
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setShowManualModal(false)} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={submittingManual} className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50">
+                {submittingManual ? 'Closing…' : 'Confirm Manual Closure'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -11,6 +11,7 @@ import {
   Clock,
   Edit3,
   Eye,
+  FolderKanban,
   Forward,
   LayoutGrid,
   LogOut,
@@ -38,6 +39,7 @@ import { UserAvatar } from './UserAvatar';
 import { AttendancePage } from '../pages/AttendancePage';
 import { EnhancedProfilePage } from '../pages/EnhancedProfilePage';
 import { HrRequestFormPage } from '../pages/PersonalHrSection';
+import { ProjectsPage } from '../pages/ProjectsPage';
 import { TeamChatPage } from '../pages/TeamChatPage';
 import { CalendarPage } from '../pages/WorkspaceViewsPage';
 import {
@@ -55,6 +57,7 @@ import {
 type CreativeNavKey =
   | 'dashboard'
   | 'tasks'
+  | 'projects'
   | 'dept_calendar'
   | 'activity'
   | 'dept_chat'
@@ -600,11 +603,12 @@ export function CreativeMemberWorkspace({
   const workspaceItems: { key: CreativeNavKey; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { key: 'dashboard', label: 'My Dashboard', Icon: LayoutGrid },
     { key: 'tasks', label: 'My Tasks', Icon: CheckSquare },
+    { key: 'projects', label: 'Projects', Icon: FolderKanban },
     { key: 'dept_calendar', label: 'Calendar', Icon: Calendar },
     { key: 'activity', label: 'Activity', Icon: Activity },
     { key: 'dept_chat', label: 'Team Chat', Icon: MessageSquare },
   ];
-  const workspaceNav = workspaceItems.filter((i) => i.key === 'activity' || canSee(i.key));
+  const workspaceNav = workspaceItems.filter((i) => i.key === 'activity' || i.key === 'projects' || canSee(i.key));
 
   const personalItems: { key: CreativeNavKey; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { key: 'personal_profile', label: 'Profile', Icon: User },
@@ -618,6 +622,7 @@ export function CreativeMemberWorkspace({
   const pageTitleMap: Record<CreativeNavKey, string> = {
     dashboard: 'My Dashboard',
     tasks: 'My Tasks',
+    projects: 'Projects',
     dept_calendar: 'Calendar',
     activity: 'Activity',
     dept_chat: 'Team Chat',
@@ -1458,6 +1463,8 @@ export function CreativeMemberWorkspace({
         return renderMyDashboard();
       case 'tasks':
         return renderMyTasks();
+      case 'projects':
+        return <ProjectsPage onAssignTaskForProject={() => setActiveKey('tasks')} />;
       case 'dept_calendar':
         return <CalendarPage />;
       case 'activity':

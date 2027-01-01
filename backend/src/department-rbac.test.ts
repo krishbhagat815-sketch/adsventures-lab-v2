@@ -2526,3 +2526,240 @@ test('Dynamic Dept 38: Sr. PM and Jr. PM have strictly read-only Attendance Shee
     );
   }
 });
+
+test('Dynamic Dept 39: Complete 15-day Project Management, 9-Reel Tracker, Mandatory Delay, Auto Done & Manual Closure', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const jrPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const dmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // 1. Admin creates ABC Client Project (1 Jan, 15 days -> 15 Jan deadline, 16 Jan 1st publishing, 9 reels)
+  const created = await req('/api/projects', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      name: 'ABC Client Project',
+      clientName: 'ABC Corp',
+      description: 'Complete 9-reel launch cycle',
+      startDate: '2027-01-01',
+      productionDurationDays: 15,
+      totalReels: 9,
+      assignedSrPmUid: 'u_sr_pm',
+      assignedJrPmUid: 'u_jr_pm',
+      assignedDmmUid: 'u_sr_dmm',
+      assignedVeUid: 'u_sr_ve',
+      assignedGdUid: 'u_sr_gd',
+      assignedVgUid: 'u_sr_vg',
+      priority: 'high',
+      status: 'active',
+    },
+  });
+  assert.equal(created.status, 201);
+  const projId = created.data.project.id as string;
+  assert.equal(created.data.project.productionDeadline, '2027-01-15');
+  assert.equal(created.data.project.firstPublishingDate, '2027-01-16');
+  assert.equal(created.data.reels.length, 9);
+
+  // 2. Appears in Assign New Task dropdown (/api/projects/options)
+  const opts = await req('/api/projects/options', { token: srPmToken });
+  assert.ok(opts.data.projects.some((p: any) => p.id === projId));
+
+  // 3. Sr. PM assigns task linked permanently to Project & Reel 04
+  const reel4 = created.data.reels[3];
+  const taskRes = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Edit ABC Reel 04',
+      description: 'Cut vertical teaser',
+      assigneeUid: 'u_sr_ve',
+      priority: 'high',
+      startDate: '2027-01-02',
+      dueDate: '2027-01-10',
+      projectId: projId,
+      reelId: reel4.id,
+      reelNumber: 4,
+      taskCategory: 'Editing',
+    },
+  });
+  assert.equal(taskRes.status, 201);
+  assert.equal(taskRes.data.task.projectId, projId);
+  assert.equal(taskRes.data.task.reelNumber, 4);
+
+  // 4. VE can update editing stage, but CANNOT approve or mark uploaded (403)
+  assert.equal(
+    (await req(`/api/projects/${projId}/reels/${reel4.id}`, {
+      method: 'PATCH',
+      token: veToken,
+      body: { stage: 'editing_in_progress' },
+    })).status,
+    200
+  );
+  assert.equal(
+    (await req(`/api/projects/${projId}/reels/${reel4.id}`, {
+      method: 'PATCH',
+      token: veToken,
+      body: { stage: 'approved' },
+    })).status,
+    403
+  );
+
+  // 5 & 6. Mandatory delay validations
+  assert.equal(
+    (await req(`/api/projects/${projId}/reels/${reel4.id}/report-delay`, {
+      method: 'POST',
+      token: veToken,
+      body: { expectedCompletionDate: '', reasonCategory: 'Client feedback pending' },
+    })).status,
+    400
+  );
+  assert.equal(
+    (await req(`/api/projects/${projId}/reels/${reel4.id}/report-delay`, {
+      method: 'POST',
+      token: veToken,
+      body: { expectedCompletionDate: '2027-01-12', reasonCategory: '   ' },
+    })).status,
+    400
+  );
+  assert.equal(
+    (await req(`/api/projects/${projId}/reels/${reel4.id}/report-delay`, {
+      method: 'POST',
+      token: veToken,
+      body: { expectedCompletionDate: '2027-01-12', reasonCategory: 'Other', reasonDetail: ' ' },
+    })).status,
+    400
+  );
+
+  // 7. Valid delay report -> reel & project delayed, managers notified
+  const delayOk = await req(`/api/projects/${projId}/reels/${reel4.id}/report-delay`, {
+    method: 'POST',
+    token: veToken,
+    body: {
+      expectedCompletionDate: '2027-01-12',
+      reasonCategory: 'Client feedback pending',
+    },
+  });
+  assert.equal(delayOk.status, 201);
+  assert.equal(delayOk.data.reel.stage, 'delayed');
+  const jrPmNotifs = (await req('/api/notifications', { token: jrPmToken })).data.notifications;
+  assert.ok(jrPmNotifs.some((n: any) => n.type === 'reel_delay_alert' && n.projectId === projId && n.reelNumber === 4));
+
+  // 8. Complete all 9 reels to approved/production_ready -> project becomes production_ready & delay history preserved
+  for (const r of created.data.reels) {
+    const up = await req(`/api/projects/${projId}/reels/${r.id}`, {
+      method: 'PATCH',
+      token: srPmToken,
+      body: { stage: 'ready_for_publishing' },
+    });
+    assert.equal(up.status, 200);
+  }
+  const midDetails = (await req(`/api/projects/${projId}`, { token: srPmToken })).data;
+  assert.equal(midDetails.project.status, 'production_ready');
+  assert.equal(midDetails.delays.length, 1); // Never deleted!
+  assert.equal(midDetails.delays[0].status, 'resolved');
+
+  // 9. DMM marks Reels 1–8 Done -> project MUST STAY ACTIVE (publishing)
+  for (let i = 0; i < 8; i += 1) {
+    const doneRes = await req(`/api/projects/${projId}/reels/${created.data.reels[i].id}/upload-done`, {
+      method: 'POST',
+      token: dmmToken,
+    });
+    assert.equal(doneRes.status, 200);
+    assert.equal(doneRes.data.autoCompleted, false);
+    assert.equal(doneRes.data.project.status, 'publishing');
+  }
+
+  // 10. DMM marks 9th Reel Done -> AUTOMATICALLY COMPLETED!
+  const done9 = await req(`/api/projects/${projId}/reels/${created.data.reels[8].id}/upload-done`, {
+    method: 'POST',
+    token: dmmToken,
+  });
+  assert.equal(done9.status, 200);
+  assert.equal(done9.data.autoCompleted, true);
+  assert.equal(done9.data.project.status, 'completed');
+  assert.equal(done9.data.project.completionType, 'automatic');
+
+  // 11. Manual Completion test (separate 9-reel project, 7 done, mandatory reason & checkbox)
+  const p2Res = await req('/api/projects', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      name: 'XYZ Partial Project',
+      clientName: 'XYZ Brand',
+      startDate: '2027-02-01',
+      productionDurationDays: 15,
+      totalReels: 9,
+      assignedSrPmUid: 'u_sr_pm',
+      assignedDmmUid: 'u_sr_dmm',
+    },
+  });
+  const p2Id = p2Res.data.project.id as string;
+  for (let i = 0; i < 7; i += 1) {
+    await req(`/api/projects/${p2Id}/reels/${p2Res.data.reels[i].id}/upload-done`, {
+      method: 'POST',
+      token: dmmToken,
+    });
+  }
+
+  // VE cannot manually complete (403)
+  assert.equal(
+    (await req(`/api/projects/${p2Id}/manual-complete`, {
+      method: 'POST',
+      token: veToken,
+      body: { reasonCategory: 'Client cancelled the remaining reels', confirmed: true },
+    })).status,
+    403
+  );
+  // Missing reason or checkbox rejected (400)
+  assert.equal(
+    (await req(`/api/projects/${p2Id}/manual-complete`, {
+      method: 'POST',
+      token: adminToken,
+      body: { reasonCategory: '   ', confirmed: true },
+    })).status,
+    400
+  );
+  assert.equal(
+    (await req(`/api/projects/${p2Id}/manual-complete`, {
+      method: 'POST',
+      token: adminToken,
+      body: { reasonCategory: 'Client cancelled the remaining reels', confirmed: false },
+    })).status,
+    400
+  );
+
+  // Valid manual close -> manually_completed, 2 pending reels preserved in history!
+  const manOk = await req(`/api/projects/${p2Id}/manual-complete`, {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      reasonCategory: 'Client cancelled the remaining reels',
+      reasonDetail: 'Budget revised after Reel 07',
+      confirmed: true,
+    },
+  });
+  assert.equal(manOk.status, 200);
+  assert.equal(manOk.data.project.status, 'manually_completed');
+  assert.equal(manOk.data.project.completionType, 'manual');
+  assert.equal(manOk.data.audit.completedReels, 7);
+  assert.equal(manOk.data.audit.pendingReels, 2);
+  const p2Details = (await req(`/api/projects/${p2Id}`, { token: adminToken })).data;
+  assert.equal(p2Details.reels.length, 9); // Pending reels NEVER deleted!
+  assert.ok(p2Details.project.manualCompletionAudit.combinedReason.includes('Budget revised after Reel 07'));
+});

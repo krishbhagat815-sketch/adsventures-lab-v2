@@ -32,16 +32,36 @@ function defaultDeadline(): string {
 export function StartProjectWizardPage({
   onNavigate,
   hrMode = false,
+  initialProjectId = null,
 }: {
   onNavigate: (p: PageKey) => void;
   hrMode?: boolean;
+  initialProjectId?: string | null;
 }) {
   const { user, users } = useAuth();
-  const [step, setStep] = useState<1 | 2>(hrMode ? 2 : 1);
+  const [step, setStep] = useState<1 | 2>(hrMode || initialProjectId ? 2 : 1);
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [allTasks, setAllTasks] = useState<TaskItem[]>([]);
   const [selectedClient, setSelectedClient] = useState('');
+  const [projectOptions, setProjectOptions] = useState<
+    {
+      id: string;
+      name: string;
+      clientName: string;
+      startDate: string;
+      productionDeadline: string;
+      firstPublishingDate: string;
+      totalReels: number;
+      reels: { id: string; reelNumber: number; title: string; stage: string; deadline: string }[];
+    }[]
+  >([]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(initialProjectId || '');
+  const [selectedReelId, setSelectedReelId] = useState<string>('');
+  const [taskCategory, setTaskCategory] = useState<string>('Editing');
+  const [startDate, setStartDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [referenceFilesText, setReferenceFilesText] = useState<string>('');
+  const [additionalInstructions, setAdditionalInstructions] = useState<string>('');
 
   // Step 2: Assign New Task fields (exact layout matching reference design)
   const [taskMode, setTaskMode] = useState<'project' | 'extra'>('project');
@@ -72,8 +92,22 @@ export function StartProjectWizardPage({
         .workflows()
         .then((r) => setWorkflows(r.workflows))
         .catch(() => {});
+      api.projects
+        .options()
+        .then((r) => {
+          setProjectOptions(r.projects);
+          if (initialProjectId) {
+            const match = r.projects.find((p) => p.id === initialProjectId);
+            if (match) {
+              setSelectedProjectId(match.id);
+              setSelectedClient(match.clientName);
+              setStep(2);
+            }
+          }
+        })
+        .catch(() => {});
     }
-  }, [user?.role]);
+  }, [user?.role, initialProjectId]);
 
   useEffect(() => {
     void loadData();
@@ -228,23 +262,40 @@ export function StartProjectWizardPage({
         .filter(Boolean)
         .join('\n\n');
 
+      const selectedProjObj = projectOptions.find((p) => p.id === selectedProjectId) || null;
+      const selectedReelObj = selectedProjObj?.reels.find((r) => r.id === selectedReelId) || null;
+      const refList = referenceFilesText
+        .split(/[\n,]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
       await api.createTask({
         title: title.trim(),
         description: finalDescription,
         assigneeUid,
         priority,
+        startDate: startDate || null,
         dueDate,
         workflowId: taskMode === 'extra' || hrMode ? null : linkedWorkflowId,
+        projectId: !hrMode && selectedProjObj ? selectedProjObj.id : null,
+        reelId: !hrMode && selectedReelObj ? selectedReelObj.id : null,
+        reelNumber: !hrMode && selectedReelObj ? selectedReelObj.reelNumber : null,
+        taskCategory: !hrMode ? taskCategory : 'HR Task',
+        referenceFiles: refList,
+        additionalInstructions: additionalInstructions.trim() || null,
       });
 
       broadcastTaskSync();
       await loadData();
       const targetName = users.find((u) => u.uid === assigneeUid)?.displayName || 'employee';
       setSuccess(
-        `${taskMode === 'extra' ? 'Extra task' : 'Task'} "${title.trim()}" assigned to ${targetName}${!hrMode && selectedClient ? ` for ${selectedClient}` : ''}!`
+        `${taskMode === 'extra' ? 'Extra task' : 'Task'} "${title.trim()}" assigned to ${targetName}${selectedProjObj ? ` · Project: ${selectedProjObj.name}` : !hrMode && selectedClient ? ` for ${selectedClient}` : ''}!`
       );
       setTitle('');
       setDescription('');
+      setSelectedReelId('');
+      setReferenceFilesText('');
+      setAdditionalInstructions('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not assign task.');
     } finally {
@@ -433,6 +484,65 @@ export function StartProjectWizardPage({
               </button>
             </div>
 
+            {!hrMode && projectOptions.length > 0 && (
+              <div className="grid gap-3 rounded-xl border border-[#d2e3fc] bg-[#f4f8ff] p-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-[#1967d2]">Select Project (Connect Task to Project ID)</label>
+                  <select
+                    value={selectedProjectId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedProjectId(val);
+                      setSelectedReelId('');
+                      const p = projectOptions.find((x) => x.id === val);
+                      if (p) setSelectedClient(p.clientName);
+                    }}
+                    className="field-input bg-white text-xs"
+                  >
+                    <option value="">— No Project Linked (General Task) —</option>
+                    {projectOptions.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.id}) · {p.clientName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Task Category</label>
+                  <select value={taskCategory} onChange={(e) => setTaskCategory(e.target.value)} className="field-input bg-white text-xs">
+                    <option value="Scripting">Scripting</option>
+                    <option value="Shooting">Shooting</option>
+                    <option value="Editing">Editing</option>
+                    <option value="Graphic Design">Graphic Design</option>
+                    <option value="Review / QA">Review / QA</option>
+                    <option value="Publishing / Upload">Publishing / Upload</option>
+                    <option value="General">General</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Reel Number (if applicable)</label>
+                  <select
+                    value={selectedReelId}
+                    disabled={!selectedProjectId}
+                    onChange={(e) => {
+                      setSelectedReelId(e.target.value);
+                      const proj = projectOptions.find((x) => x.id === selectedProjectId);
+                      const reel = proj?.reels.find((r) => r.id === e.target.value);
+                      if (reel?.deadline) setDueDate(reel.deadline);
+                    }}
+                    className="field-input bg-white text-xs disabled:opacity-60"
+                  >
+                    <option value="">— Select Reel —</option>
+                    {(projectOptions.find((x) => x.id === selectedProjectId)?.reels || []).map((r) => (
+                      <option key={r.id} value={r.id}>
+                        Reel {String(r.reelNumber).padStart(2, '0')} — {r.title} (Due {r.deadline})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#556776]">Department</label>
               <select value={modalDept} onChange={(e) => setModalDept(e.target.value)} className="field-input">
@@ -514,16 +624,50 @@ export function StartProjectWizardPage({
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#556776]">Deadline</label>
-              <input
-                type="date"
-                required
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="field-input"
-              />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Start Date</label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="field-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Deadline</label>
+                <input
+                  type="date"
+                  required
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className="field-input"
+                />
+              </div>
             </div>
+
+            {!hrMode && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Reference Files (URLs, optional)</label>
+                  <input
+                    value={referenceFilesText}
+                    onChange={(e) => setReferenceFilesText(e.target.value)}
+                    placeholder="https://drive.google.com/..., https://..."
+                    className="field-input text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#556776]">Additional Instructions (optional)</label>
+                  <input
+                    value={additionalInstructions}
+                    onChange={(e) => setAdditionalInstructions(e.target.value)}
+                    placeholder="Font, music cue, CTA notes..."
+                    className="field-input text-xs"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
               {!hrMode && (

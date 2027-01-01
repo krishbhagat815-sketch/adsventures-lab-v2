@@ -14,6 +14,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { DynamicDepartmentDashboard } from './pages/DynamicDepartmentDashboard';
 import { EmployeeReportsPage } from './pages/EmployeeReportsPage';
 import { PayrollPage } from './pages/PayrollPage';
+import { ProjectsPage } from './pages/ProjectsPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { StartProjectWizardPage } from './pages/StartProjectWizardPage';
 import { TasksPage } from './pages/TasksPage';
@@ -26,6 +27,7 @@ function AppContent() {
   const { adminUser, portalUser, userRedirectPath, loading } = useAuth();
   const [pathname, navigate] = usePathname();
   const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [selectedProjectIdForTask, setSelectedProjectIdForTask] = useState<string | null>(null);
 
   // Strict route guards + automatic department-based login redirection
   useEffect(() => {
@@ -121,8 +123,21 @@ function AppContent() {
         case '/admin/employees': return <AdminEmployeesPage />;
         case '/admin/clients': return <ClientsSectionPage mode="active" />;
         case '/admin/projects':
-          return <TasksPage showCreateModal={taskModalOpen} onCloseCreateModal={() => setTaskModalOpen(false)} />;
-        case '/admin/projects/new': return <StartProjectWizardPage onNavigate={mapPageToAdminRoute} />;
+          return (
+            <ProjectsPage
+              onAssignTaskForProject={(projId) => {
+                setSelectedProjectIdForTask(projId);
+                navigate('/admin/projects/new');
+              }}
+            />
+          );
+        case '/admin/projects/new':
+          return (
+            <StartProjectWizardPage
+              initialProjectId={selectedProjectIdForTask}
+              onNavigate={mapPageToAdminRoute}
+            />
+          );
         case '/admin/projects/department-tasks':
           return <AdminDepartmentTasksPage onAssignNewTask={() => navigate('/admin/projects/new')} />;
         case '/admin/projects/production-progress':

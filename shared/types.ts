@@ -426,6 +426,16 @@ export interface TaskItem {
   /** Optional custom calendar display hex colour (e.g. '#e11d48'). */
   color?: string | null;
   workflowId?: string | null;
+  /** Optional permanent link to a Project Management record & Reel tracker item. */
+  projectId?: string | null;
+  projectName?: string | null;
+  reelId?: string | null;
+  reelNumber?: number | null;
+  taskCategory?: string | null;
+  referenceFiles?: string[];
+  additionalInstructions?: string | null;
+  latestDelayReason?: string | null;
+  expectedCompletionDate?: string | null;
   attachments: AssetVersion[];
   readByUid?: string | null;
   readByName?: string | null;
@@ -471,7 +481,15 @@ export type NotificationType =
   | 'task_approved'
   | 'task_revision_required'
   | 'task_rejected'
-  | 'deadline_approaching';
+  | 'deadline_approaching'
+  | 'project_created'
+  | 'project_assigned'
+  | 'reel_delay_alert'
+  | 'reel_completed'
+  | 'project_production_ready'
+  | 'reel_uploaded_done'
+  | 'project_completed_auto'
+  | 'project_completed_manual';
 
 export interface NotificationRecord {
   id: string;
@@ -481,6 +499,9 @@ export interface NotificationRecord {
   message: string;
   taskId?: string | null;
   taskTitle?: string | null;
+  projectId?: string | null;
+  projectName?: string | null;
+  reelNumber?: number | null;
   departmentSlug?: string | null;
   assignedByUid?: string | null;
   assignedByName?: string | null;
@@ -1123,6 +1144,227 @@ export interface PersonalCalendarNote {
 export interface SharedCalendarNote extends PersonalCalendarNote {
   ownerName: string;
   ownerRole: Role;
+}
+
+export type ProjectStatus =
+  | 'planning'
+  | 'active'
+  | 'in_production'
+  | 'production_ready'
+  | 'publishing'
+  | 'delayed'
+  | 'completed'
+  | 'manually_completed';
+
+export type ProjectCompletionType = 'automatic' | 'manual' | null;
+
+export const REEL_PRODUCTION_STAGES = [
+  { key: 'script_pending', label: 'Script Pending' },
+  { key: 'script_in_progress', label: 'Script In Progress' },
+  { key: 'script_completed', label: 'Script Completed' },
+  { key: 'shooting_pending', label: 'Shooting Pending' },
+  { key: 'shooting_completed', label: 'Shooting Completed' },
+  { key: 'editing_in_progress', label: 'Editing In Progress' },
+  { key: 'editing_completed', label: 'Editing Completed' },
+  { key: 'review_pending', label: 'Review Pending' },
+  { key: 'revision_required', label: 'Revision Required' },
+  { key: 'approved', label: 'Approved' },
+  { key: 'ready_for_publishing', label: 'Ready for Publishing' },
+  { key: 'uploaded', label: 'Uploaded' },
+  { key: 'completed', label: 'Completed' },
+  { key: 'delayed', label: 'Delayed' },
+] as const;
+
+export type ReelStage = (typeof REEL_PRODUCTION_STAGES)[number]['key'];
+
+export const DELAY_REASON_OPTIONS = [
+  'Client content not received',
+  'Script approval pending',
+  'Shooting delayed',
+  'Editing taking additional time',
+  'Client feedback pending',
+  'Technical problem',
+  'Employee/resource unavailable',
+  'Other',
+] as const;
+
+export const MANUAL_COMPLETION_REASON_OPTIONS = [
+  'Client cancelled the remaining reels',
+  'Client approved partial delivery',
+  'Remaining reels are no longer required',
+  'Project scope changed',
+  'Admin approved early closure',
+  'Other',
+] as const;
+
+export interface ProjectDelayRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  reelId: string;
+  reelNumber: number;
+  reportedByUid: string;
+  reportedByName: string;
+  reportedByRole: Role;
+  originalDeadline: string;
+  expectedCompletionDate: string;
+  reasonCategory: string;
+  reasonDetail?: string | null;
+  combinedReason: string;
+  status: 'active' | 'resolved';
+  resolvedAt?: string | null;
+  createdAt: string;
+}
+
+export interface ProjectReelHistoryEntry {
+  id: string;
+  action: string;
+  stage: ReelStage;
+  actorUid: string;
+  actorName: string;
+  actorRole: Role;
+  note?: string | null;
+  timestamp: string;
+}
+
+export interface ProjectReelItem {
+  id: string;
+  projectId: string;
+  reelNumber: number;
+  title: string;
+  stage: ReelStage;
+  scriptStatus: 'Pending' | 'In Progress' | 'Completed';
+  shootingStatus: 'Pending' | 'In Progress' | 'Completed';
+  editingStatus: 'Pending' | 'In Progress' | 'Completed';
+  reviewStatus: 'Pending' | 'Revision Required' | 'Approved';
+  finalApprovalStatus: 'Pending' | 'Approved';
+  uploadStatus: 'Pending' | 'Ready' | 'Uploaded' | 'Completed';
+  assignedEmployeeUid?: string | null;
+  assignedEmployeeName?: string | null;
+  assignedEmployeeRole?: Role | null;
+  startDate: string;
+  deadline: string;
+  expectedCompletionDate?: string | null;
+  uploadedAt?: string | null;
+  uploadedByUid?: string | null;
+  uploadedByName?: string | null;
+  delayHistory: ProjectDelayRecord[];
+  history: ProjectReelHistoryEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectManualCompletionAudit {
+  projectId: string;
+  projectName: string;
+  completedByUid: string;
+  completedByName: string;
+  completedByDesignation: string;
+  completedAt: string;
+  reasonCategory: string;
+  reasonDetail?: string | null;
+  combinedReason: string;
+  totalRequiredReels: number;
+  completedReels: number;
+  pendingReels: number;
+  previousStatus: ProjectStatus;
+  newStatus: 'manually_completed';
+}
+
+export interface ProjectActivityLog {
+  id: string;
+  projectId: string;
+  category: 'project' | 'task' | 'reel' | 'delay' | 'upload' | 'completion';
+  action: string;
+  details?: string | null;
+  actorUid: string;
+  actorName: string;
+  actorRole: Role;
+  reelId?: string | null;
+  reelNumber?: number | null;
+  taskId?: string | null;
+  timestamp: string;
+}
+
+export interface ProjectRecord {
+  id: string; // e.g., AVL-PRJ-2027-001
+  name: string;
+  clientName: string;
+  description: string;
+  startDate: string; // YYYY-MM-DD
+  productionDurationDays: number; // default 15
+  productionDeadline: string; // auto startDate + (duration - 1) days
+  firstPublishingDate: string; // auto productionDeadline + 1 day
+  totalReels: number;
+  assignedSrPmUid?: string | null;
+  assignedJrPmUid?: string | null;
+  assignedDmmUid?: string | null;
+  assignedVeUid?: string | null;
+  assignedGdUid?: string | null;
+  assignedVgUid?: string | null;
+  priority: TaskPriority;
+  status: ProjectStatus;
+  completionType?: ProjectCompletionType;
+  completedAt?: string | null;
+  manualCompletionAudit?: ProjectManualCompletionAudit | null;
+  createdByUid: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectComputedStats {
+  totalProductionDays: number;
+  daysCompleted: number;
+  remainingDays: number;
+  totalReels: number;
+  completedReels: number;
+  productionReadyReels: number;
+  pendingReels: number;
+  delayedReels: number;
+  productionProgressPct: number;
+  uploadProgressPct: number;
+  isOverdue: boolean;
+}
+
+export interface ProjectSummaryView extends ProjectRecord {
+  stats: ProjectComputedStats;
+  assignedSrPmName?: string | null;
+  assignedJrPmName?: string | null;
+  assignedDmmName?: string | null;
+  assignedVeName?: string | null;
+  assignedGdName?: string | null;
+  assignedVgName?: string | null;
+}
+
+export interface ProjectsDashboardCounts {
+  totalProjects: number;
+  activeProjects: number;
+  inProduction: number;
+  productionReady: number;
+  publishing: number;
+  completed: number;
+  manuallyCompleted: number;
+  delayedProjects: number;
+}
+
+export interface ProjectDetailsBundle {
+  project: ProjectSummaryView;
+  teamMembers: {
+    uid: string;
+    displayName: string;
+    email: string;
+    role: Role;
+    designation?: string;
+    departmentSlug?: string;
+    assignmentLabel: string;
+    avatarUrl?: string | null;
+  }[];
+  tasks: TaskItem[];
+  reels: ProjectReelItem[];
+  delays: ProjectDelayRecord[];
+  notifications: NotificationRecord[];
+  activities: ProjectActivityLog[];
 }
 
 export interface CalendarSharingInfo {
