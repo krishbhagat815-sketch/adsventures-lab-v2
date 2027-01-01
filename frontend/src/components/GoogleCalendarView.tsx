@@ -1494,39 +1494,7 @@ export function GoogleCalendarView() {
                 <h3 className="mt-2 break-words text-base font-bold text-[#16232e]">{selectedEvent.title}</h3>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                {selectedEvent.projectId && selectedEvent.reelId && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e3e9ef] bg-[#f8fafc] p-3">
-                  <div>
-                    <div className="text-[11px] font-bold text-[#16232e]">Upload Progress Sync</div>
-                    <div className="text-[10.5px] text-[#556776]">
-                      {selectedEvent.done
-                        ? 'Synced — counted in Project Progress & Upload Tracking.'
-                        : 'Mark Done to update Project Progress automatically.'}
-                    </div>
-                  </div>
-                  {selectedEvent.done ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1.5 text-[11px] font-bold text-emerald-800">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Uploaded &amp; Done
-                    </span>
-                  ) : canMarkReelDone ? (
-                    <button
-                      type="button"
-                      disabled={markingReelDone}
-                      onClick={() => void handleMarkReelUploadDone(selectedEvent)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      {markingReelDone ? 'Updating…' : 'Uploaded Done'}
-                    </button>
-                  ) : (
-                    <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10.5px] font-semibold text-amber-800">
-                      Pending Upload
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {canDeleteEvent(selectedEvent) && (
+                {canDeleteEvent(selectedEvent) && (
                   <button
                     type="button"
                     disabled={deletingEvent}
