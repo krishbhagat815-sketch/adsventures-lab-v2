@@ -172,6 +172,10 @@ export function canCreateOrManageProjects(actor: UserProfile): boolean {
   return actor.role === 'admin' || actor.role === 'sr_pm';
 }
 
+export function canCreateProject(actor: UserProfile): boolean {
+  return actor.role === 'admin' || actor.role === 'sr_pm' || actor.role === 'jr_pm';
+}
+
 export function isUserAssignedToProject(actor: UserProfile, project: ProjectRecord): boolean {
   return [
     project.assignedSrPmUid,
@@ -375,11 +379,11 @@ export function createProjectsRouter(): Router {
     res.json({ projects: visibleProjects, counts, today: todayStr });
   });
 
-  // Create New Project (Admin & Sr. PM only)
+  // Create New Project (Admin, Sr. PM & Jr. PM)
   router.post('/', async (req, res) => {
     const actor = req.user!;
-    if (!canCreateOrManageProjects(actor)) {
-      res.status(403).json({ error: 'Only Admin or Sr. Project Manager can create new projects.' });
+    if (!canCreateProject(actor)) {
+      res.status(403).json({ error: 'Only Admin, Sr. Project Manager, or Jr. Project Manager can create new projects.' });
       return;
     }
 
@@ -427,7 +431,7 @@ export function createProjectsRouter(): Router {
       firstPublishingDate: dates.firstPublishingDate,
       totalReels: parsed.data.totalReels,
       assignedSrPmUid: parsed.data.assignedSrPmUid || (actor.role === 'sr_pm' ? actor.uid : null),
-      assignedJrPmUid: parsed.data.assignedJrPmUid || null,
+      assignedJrPmUid: parsed.data.assignedJrPmUid || (actor.role === 'jr_pm' ? actor.uid : null),
       assignedDmmUid: parsed.data.assignedDmmUid || null,
       assignedVeUid: parsed.data.assignedVeUid || null,
       assignedGdUid: parsed.data.assignedGdUid || null,
@@ -622,16 +626,19 @@ export function createProjectsRouter(): Router {
     });
   });
 
-  // Edit Project Details (Admin & Sr. PM only; preserves existing reels/history)
+  // Edit Project Details (Admin, Sr. PM, or Jr. PM for own/assigned project; preserves existing reels/history)
   router.patch('/:id', async (req, res) => {
     const actor = req.user!;
-    if (!canCreateOrManageProjects(actor)) {
-      res.status(403).json({ error: 'Only Admin or Sr. Project Manager can edit project details.' });
-      return;
-    }
     const project = await store.getProject(String(req.params.id));
     if (!project) {
       res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const canEdit =
+      canCreateOrManageProjects(actor) ||
+      (actor.role === 'jr_pm' && (project.createdByUid === actor.uid || project.assignedJrPmUid === actor.uid));
+    if (!canEdit) {
+      res.status(403).json({ error: 'Only Admin, Sr. PM, or the assigned Jr. PM can edit this project.' });
       return;
     }
     const schema = z.object({

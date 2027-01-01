@@ -2762,4 +2762,20 @@ test('Dynamic Dept 39: Complete 15-day Project Management, 9-Reel Tracker, Manda
   const p2Details = (await req(`/api/projects/${p2Id}`, { token: adminToken })).data;
   assert.equal(p2Details.reels.length, 9); // Pending reels NEVER deleted!
   assert.ok(p2Details.project.manualCompletionAudit.combinedReason.includes('Budget revised after Reel 07'));
+
+  // 12. Jr. PM can also create a new project (auto-assigned as Jr. PM)
+  const jrPmProj = await req('/api/projects', {
+    method: 'POST',
+    token: jrPmToken,
+    body: {
+      name: 'Jr PM Initiated Project',
+      clientName: 'Alpha Studio',
+      startDate: '2027-03-01',
+      productionDurationDays: 15,
+      totalReels: 6,
+    },
+  });
+  assert.equal(jrPmProj.status, 201);
+  assert.equal(jrPmProj.data.project.assignedJrPmUid, 'u_jr_pm');
+  assert.equal(jrPmProj.data.reels.length, 6);
 });

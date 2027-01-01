@@ -51,8 +51,8 @@ export function ProjectsPage({
   const [clientName, setClientName] = useState('');
   const [description, setDescription] = useState('');
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [durationDays, setDurationDays] = useState(15);
-  const [totalReels, setTotalReels] = useState(9);
+  const [durationDaysStr, setDurationDaysStr] = useState('15');
+  const [totalReelsStr, setTotalReelsStr] = useState('9');
   const [srPmUid, setSrPmUid] = useState('');
   const [jrPmUid, setJrPmUid] = useState('');
   const [dmmUid, setDmmUid] = useState('');
@@ -64,7 +64,11 @@ export function ProjectsPage({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const canCreateOrEdit = user?.role === 'admin' || user?.role === 'sr_pm';
+  const canCreateOrEdit = user?.role === 'admin' || user?.role === 'sr_pm' || user?.role === 'jr_pm';
+  const canEditProject = (p: ProjectSummaryView) =>
+    user?.role === 'admin' ||
+    user?.role === 'sr_pm' ||
+    (user?.role === 'jr_pm' && (p.createdByUid === user.uid || p.assignedJrPmUid === user.uid));
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -96,18 +100,23 @@ export function ProjectsPage({
   }, [load]);
 
   const roleUsers = useMemo(() => {
-    const active = users.filter((u) => u.active && u.role !== 'client' && u.role !== 'admin' && u.role !== 'hr_manager');
+    const active = users.filter((u) => u.active && u.role !== 'client' && u.role !== 'admin' && u.role !== 'hr_manager' && u.department !== 'hr' && u.departmentSlug !== 'hr');
+    const slugOf = (u: { departmentSlug?: string; department?: string }) => (u.departmentSlug || u.department || '').toLowerCase();
+    const desigOf = (u: { designation?: string }) => (u.designation || '').toLowerCase();
     return {
+      all: active,
       srPm: active.filter((u) => u.role === 'sr_pm'),
       jrPm: active.filter((u) => u.role === 'jr_pm'),
-      dmm: active.filter((u) => u.role === 'sr_dmm' || u.role === 'jr_dmm'),
-      ve: active.filter((u) => u.role === 'sr_ve' || u.role === 'jr_ve'),
-      gd: active.filter((u) => u.role === 'sr_gd' || u.role === 'jr_gd'),
-      vg: active.filter((u) => u.role === 'sr_vg' || u.role === 'jr_vg'),
+      dmm: active.filter((u) => u.role === 'sr_dmm' || u.role === 'jr_dmm' || slugOf(u).includes('marketing') || slugOf(u).includes('dmm')),
+      ve: active.filter((u) => u.role === 'sr_ve' || u.role === 'jr_ve' || slugOf(u).includes('video_edit') || slugOf(u).includes('editor') || desigOf(u).includes('editor')),
+      gd: active.filter((u) => u.role === 'sr_gd' || u.role === 'jr_gd' || slugOf(u).includes('graphic') || slugOf(u).includes('design') || desigOf(u).includes('design')),
+      vg: active.filter((u) => u.role === 'sr_vg' || u.role === 'jr_vg' || slugOf(u).includes('videograph') || slugOf(u).includes('shoot') || desigOf(u).includes('videograph')),
     };
   }, [users]);
 
-  const autoDeadline = addDaysLocal(startDate, Math.max(1, durationDays) - 1);
+  const parsedDuration = Math.floor(Number(durationDaysStr));
+  const validDuration = durationDaysStr.trim() !== '' && Number.isFinite(parsedDuration) && parsedDuration >= 1 ? Math.min(365, parsedDuration) : 0;
+  const autoDeadline = validDuration >= 1 ? addDaysLocal(startDate, validDuration - 1) : '';
   const autoFirstPublish = autoDeadline ? addDaysLocal(autoDeadline, 1) : '';
 
   const openCreateModal = () => {
@@ -116,8 +125,8 @@ export function ProjectsPage({
     setClientName(clients[0]?.name || '');
     setDescription('');
     setStartDate(new Date().toISOString().slice(0, 10));
-    setDurationDays(15);
-    setTotalReels(9);
+    setDurationDaysStr('15');
+    setTotalReelsStr('9');
     setSrPmUid(roleUsers.srPm[0]?.uid || '');
     setJrPmUid(roleUsers.jrPm[0]?.uid || '');
     setDmmUid(roleUsers.dmm[0]?.uid || '');
@@ -136,8 +145,8 @@ export function ProjectsPage({
     setClientName(p.clientName);
     setDescription(p.description || '');
     setStartDate(p.startDate);
-    setDurationDays(p.productionDurationDays);
-    setTotalReels(p.totalReels);
+    setDurationDaysStr(String(p.productionDurationDays));
+    setTotalReelsStr(String(p.totalReels));
     setSrPmUid(p.assignedSrPmUid || '');
     setJrPmUid(p.assignedJrPmUid || '');
     setDmmUid(p.assignedDmmUid || '');
@@ -157,6 +166,16 @@ export function ProjectsPage({
       setFormError('Project Name and Client Name are required.');
       return;
     }
+    const durVal = Math.floor(Number(durationDaysStr));
+    const reelsVal = Math.floor(Number(totalReelsStr));
+    if (!Number.isFinite(durVal) || durVal < 1 || durVal > 365) {
+      setFormError('Production Duration must be between 1 and 365 days.');
+      return;
+    }
+    if (!Number.isFinite(reelsVal) || reelsVal < 1 || reelsVal > 100) {
+      setFormError('Total Reels / Videos must be between 1 and 100.');
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -164,8 +183,8 @@ export function ProjectsPage({
         clientName: clientName.trim(),
         description: description.trim(),
         startDate,
-        productionDurationDays: Math.max(1, Number(durationDays) || 15),
-        totalReels: Math.max(1, Number(totalReels) || 9),
+        productionDurationDays: durVal,
+        totalReels: reelsVal,
         assignedSrPmUid: srPmUid || null,
         assignedJrPmUid: jrPmUid || null,
         assignedDmmUid: dmmUid || null,
@@ -363,7 +382,7 @@ export function ProjectsPage({
                   >
                     <Eye className="h-3 w-3" /> View Details
                   </button>
-                  {canCreateOrEdit && (
+                  {canEditProject(p) && (
                     <button
                       type="button"
                       onClick={() => openEditModal(p)}
@@ -459,15 +478,33 @@ export function ProjectsPage({
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Production Duration (Days)</label>
-                <input type="number" min={1} max={365} required value={durationDays} onChange={(e) => setDurationDays(Number(e.target.value) || 15)} className="field-input text-xs" />
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  required
+                  placeholder="15"
+                  value={durationDaysStr}
+                  onChange={(e) => setDurationDaysStr(e.target.value.replace(/^0+(?=\d)/, ''))}
+                  className="field-input text-xs"
+                />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Total Reels / Videos *</label>
-                <input type="number" min={1} max={100} required value={totalReels} onChange={(e) => setTotalReels(Number(e.target.value) || 9)} className="field-input text-xs" />
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  required
+                  placeholder="9"
+                  value={totalReelsStr}
+                  onChange={(e) => setTotalReelsStr(e.target.value.replace(/^0+(?=\d)/, ''))}
+                  className="field-input text-xs"
+                />
               </div>
               <div className="sm:col-span-3 flex flex-wrap gap-4 text-[11.5px] font-semibold text-[#334656]">
-                <span>Production Deadline (Auto): <strong className="text-[#1967d2]">{autoDeadline}</strong></span>
-                <span>First Publishing Date (Auto): <strong className="text-[#157547]">{autoFirstPublish}</strong></span>
+                <span>Production Deadline (Auto): <strong className="text-[#1967d2]">{autoDeadline || '—'}</strong></span>
+                <span>First Publishing Date (Auto): <strong className="text-[#157547]">{autoFirstPublish || '—'}</strong></span>
               </div>
             </div>
 
@@ -498,6 +535,11 @@ export function ProjectsPage({
                 <select value={veUid} onChange={(e) => setVeUid(e.target.value)} className="field-input text-xs">
                   <option value="">None</option>
                   {roleUsers.ve.map((u) => <option key={u.uid} value={u.uid}>{u.displayName}</option>)}
+                  {roleUsers.ve.length === 0 && (
+                    <optgroup label="All Team Members">
+                      {roleUsers.all.map((u) => <option key={u.uid} value={u.uid}>{u.displayName}</option>)}
+                    </optgroup>
+                  )}
                 </select>
               </div>
               <div>
@@ -505,6 +547,11 @@ export function ProjectsPage({
                 <select value={gdUid} onChange={(e) => setGdUid(e.target.value)} className="field-input text-xs">
                   <option value="">None</option>
                   {roleUsers.gd.map((u) => <option key={u.uid} value={u.uid}>{u.displayName}</option>)}
+                  {roleUsers.gd.length === 0 && (
+                    <optgroup label="All Team Members">
+                      {roleUsers.all.map((u) => <option key={u.uid} value={u.uid}>{u.displayName}</option>)}
+                    </optgroup>
+                  )}
                 </select>
               </div>
               <div>
@@ -512,6 +559,11 @@ export function ProjectsPage({
                 <select value={vgUid} onChange={(e) => setVgUid(e.target.value)} className="field-input text-xs">
                   <option value="">None</option>
                   {roleUsers.vg.map((u) => <option key={u.uid} value={u.uid}>{u.displayName}</option>)}
+                  {roleUsers.vg.length === 0 && (
+                    <optgroup label="All Team Members">
+                      {roleUsers.all.map((u) => <option key={u.uid} value={u.uid}>{u.displayName}</option>)}
+                    </optgroup>
+                  )}
                 </select>
               </div>
             </div>
