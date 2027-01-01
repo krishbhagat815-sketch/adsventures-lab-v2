@@ -419,15 +419,6 @@ export function ProjectsPage({
                       <Edit3 className="h-3 w-3" /> Edit Project
                     </button>
                   )}
-                  {!isClosed && (
-                    <button
-                      type="button"
-                      onClick={() => onAssignTaskForProject(p.id)}
-                      className="btn-secondary py-1.5 text-[11px]"
-                    >
-                      <Plus className="h-3 w-3" /> Assign Task
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => setSelectedProject({ id: p.id, tab: 'reels' })}
