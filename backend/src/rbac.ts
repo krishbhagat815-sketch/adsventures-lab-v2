@@ -64,7 +64,7 @@ export function defaultPermissionsForRole(role: Role): ModulePermissionMap {
     case 'jr_pm':
       p.content_strategy = 1;
       p.scripts = 5;
-      p.tasks = 3; // Conditional assign: toggled by Sr. PM via jrPmCanAssignProduction / level >= 4
+      p.tasks = 4; // Can assign tasks to all non-HR employees across all departments
       p.shoots = 3;
       p.creative_assets = 5;
       p.qa_review = 6; // 1st-level QA review
@@ -235,38 +235,9 @@ export function canAssignTaskTo(actor: UserProfile, target: UserProfile): { ok: 
     };
   }
 
-  // Sr. PM & DMM (Sr. DMM / Jr. DMM) can assign to ALL non-HR employees across all departments (except Jr. PM, guarded above)
-  if (actor.role === 'sr_pm' || actor.role === 'sr_dmm' || actor.role === 'jr_dmm') {
+  // Sr. PM, Jr. PM & DMM (Sr. DMM / Jr. DMM) can assign to ALL non-HR employees across all departments
+  if (actor.role === 'sr_pm' || actor.role === 'jr_pm' || actor.role === 'sr_dmm' || actor.role === 'jr_dmm') {
     return { ok: true };
-  }
-
-  // Jr. PM conditional delegation by Sr. PM / Admin (can cover ALL non-HR departments when authorized)
-  if (actor.role === 'jr_pm') {
-    const allowedDepts = actor.jrPmAssignableDepartments;
-    if (Array.isArray(allowedDepts)) {
-      if (allowedDepts.length === 0) {
-        return {
-          ok: false,
-          reason: 'Jr. PM is NOT currently authorized to assign tasks to any department (Follow-up only).',
-        };
-      }
-      const targetSlug = resolveUserDepartmentSlug(target);
-      if (targetSlug && targetSlug !== 'hr' && allowedDepts.includes(targetSlug)) {
-        return { ok: true };
-      }
-      return {
-        ok: false,
-        reason: `Jr. PM is NOT authorized to assign tasks to "${targetSlug || target.role}".`,
-      };
-    }
-
-    if (actor.jrPmCanAssignProduction || actor.permissions.tasks >= 4) {
-      return { ok: true };
-    }
-    return {
-      ok: false,
-      reason: 'Jr. PM is NOT currently authorized by Sr. PM to assign tasks (Follow-up only).',
-    };
   }
 
   // Strict Department Rule: Everyone except Project Manager & Admin can ONLY assign within their own department!

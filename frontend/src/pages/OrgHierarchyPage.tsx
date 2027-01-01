@@ -63,7 +63,7 @@ export function OrgHierarchyPage() {
               <div className="flex items-center justify-between"><RoleBadge role="jr_pm" /><span className="text-[10px] font-bold text-slate-500">Junior</span></div>
               <div className="mt-1.5 text-sm font-bold">{byRole('jr_pm')?.displayName || 'Jr. PM'}</div>
               <p className="mt-1 text-[11px] text-slate-500">
-                1st-Level QA. Assigns prod. tasks: <strong>{byRole('jr_pm')?.jrPmCanAssignProduction ? 'Authorized' : 'Locked'}</strong> (Only Sr. PM / Admin assigns <strong>to</strong> Jr. PM)
+                1st-Level QA. Assigns tasks: <strong>Authorized (All non-HR teams)</strong> (Only Sr. PM / Admin assigns <strong>to</strong> Jr. PM)
               </p>
             </div>
           </div>

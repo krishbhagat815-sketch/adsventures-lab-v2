@@ -88,7 +88,7 @@ function seedUsers(): UserProfile[] {
       departmentSlug: 'project_management',
       designation: 'Sr. Project Manager',
     }),
-    mk('u_jr_pm', 'jr.pm@adsventureslab.local', 'Jr. Project Manager', 'jr_pm', 'u_sr_pm', false, {
+    mk('u_jr_pm', 'jr.pm@adsventureslab.local', 'Jr. Project Manager', 'jr_pm', 'u_sr_pm', true, {
       departmentSlug: 'project_management',
       designation: 'Jr. Project Manager',
     }),

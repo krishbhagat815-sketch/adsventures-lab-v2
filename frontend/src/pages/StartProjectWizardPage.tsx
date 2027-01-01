@@ -116,13 +116,7 @@ export function StartProjectWizardPage({
       }
       if (user.role === 'hr_manager') return false;
       if (u.role === 'jr_pm' && user.role !== 'sr_pm') return false;
-      if (user.role === 'sr_pm' || user.role === 'sr_dmm' || user.role === 'jr_dmm') return true;
-      if (user.role === 'jr_pm') {
-        if (Array.isArray(user.jrPmAssignableDepartments)) {
-          return user.jrPmAssignableDepartments.includes(deptSlugOf(u));
-        }
-        return true;
-      }
+      if (user.role === 'sr_pm' || user.role === 'jr_pm' || user.role === 'sr_dmm' || user.role === 'jr_dmm') return true;
       return deptSlugOf(u) === myDept;
     });
   }, [users, user, deptSlugOf]);

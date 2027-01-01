@@ -845,7 +845,7 @@ adminRouter.post('/employees', async (req, res) => {
     portalAccess: role === 'admin' ? ['admin'] : ['user'],
     isAdminAuthorized: role === 'admin',
     seniorUid: parsed.data.seniorUid ?? null,
-    jrPmCanAssignProduction: false,
+    jrPmCanAssignProduction: role === 'jr_pm',
     permissions: defaultPermissionsForRole(role),
     createdAt: ts,
     updatedAt: ts,
@@ -2270,7 +2270,7 @@ app.post('/api/tasks/:id/reassign', async (req, res) => {
     task.assigneeUid === actor.uid ||
     task.assignedByUid === actor.uid ||
     actor.role === 'admin' ||
-    (task.department !== 'hr' && actor.role === 'sr_pm');
+    (task.department !== 'hr' && (actor.role === 'sr_pm' || actor.role === 'jr_pm'));
   if (!canForward) {
     res.status(403).json({
       error: 'Only the current assignee, original assigner, Sr. PM, or Admin can forward this task.',
@@ -5448,7 +5448,7 @@ app.post('/api/hr/employees', requireHrOrAdmin, async (req, res) => {
     portalAccess: role === 'admin' ? ['admin'] : ['user'],
     isAdminAuthorized: role === 'admin',
     seniorUid: parsed.data.seniorUid ?? null,
-    jrPmCanAssignProduction: false,
+    jrPmCanAssignProduction: role === 'jr_pm',
     permissions: defaultPermissionsForRole(role),
     createdAt: ts,
     updatedAt: ts,

@@ -45,12 +45,19 @@ test('Sr. -> Jr. task assignment across DM and all Creative roles', () => {
   assert.equal(canAssignTaskTo(mkUser('a', 'sr_gd'), mkUser('b', 'jr_ve')).ok, false);
 });
 
-test('Jr. PM conditional assignment works only when authorized by Sr. PM', () => {
-  const jrPmBlocked = mkUser('pm2', 'jr_pm', false);
-  const jrPmAllowed = mkUser('pm2', 'jr_pm', true);
+test('Jr. PM can assign tasks to all non-HR employees (Admin, Self, HR remain blocked)', () => {
+  const jrPm = mkUser('pm2', 'jr_pm', false);
   const jrVe = mkUser('ve2', 'jr_ve');
-  assert.equal(canAssignTaskTo(jrPmBlocked, jrVe).ok, false);
-  assert.equal(canAssignTaskTo(jrPmAllowed, jrVe).ok, true);
+  const srGd = mkUser('gd1', 'sr_gd');
+  const jrDmm = mkUser('dmm2', 'jr_dmm');
+  const admin = mkUser('adm1', 'admin');
+  const hr = mkUser('hr1', 'hr_manager');
+  assert.equal(canAssignTaskTo(jrPm, jrVe).ok, true);
+  assert.equal(canAssignTaskTo(jrPm, srGd).ok, true);
+  assert.equal(canAssignTaskTo(jrPm, jrDmm).ok, true);
+  assert.equal(canAssignTaskTo(jrPm, admin).ok, false);
+  assert.equal(canAssignTaskTo(jrPm, hr).ok, false);
+  assert.equal(canAssignTaskTo(jrPm, jrPm).ok, false);
 });
 
 test('Diagram 5 full workflow: Raw Footage -> Sr. PM -> Sr. VE/GD; Client NO/YES -> Sr. PM -> Sr. DMM -> Jr. DMM -> Locked Publish', () => {
