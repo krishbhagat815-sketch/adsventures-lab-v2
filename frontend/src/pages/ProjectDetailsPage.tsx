@@ -541,7 +541,13 @@ export function ProjectDetailsPage({
                         {t.title}
                         {t.additionalInstructions && <div className="text-[10.5px] font-normal text-[#738391]">{t.additionalInstructions}</div>}
                       </td>
-                      <td className="px-3 py-2.5">{t.reelNumber ? `Reel ${String(t.reelNumber).padStart(2, '0')}` : '—'}</td>
+                      <td className="px-3 py-2.5">
+                        {t.reelNumbers && t.reelNumbers.length > 0
+                          ? `Reel ${t.reelNumbers.map((n) => String(n).padStart(2, '0')).join(', ')}`
+                          : t.reelNumber
+                            ? `Reel ${String(t.reelNumber).padStart(2, '0')}`
+                            : '—'}
+                      </td>
                       <td className="px-3 py-2.5">{t.assigneeName || ROLE_META[t.assigneeRole].short}</td>
                       <td className="px-3 py-2.5">{t.taskCategory || 'General'}</td>
                       <td className="px-3 py-2.5 capitalize">{t.status.replace(/_/g, ' ')}</td>

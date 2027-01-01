@@ -33,6 +33,7 @@ import {
   NotificationType,
   PayrollSlipRecord,
   PersonalCalendarNote,
+  ProjectReelItem,
   ROLE_META,
   Role,
   TaskHistoryEntry,
@@ -1938,6 +1939,8 @@ app.post('/api/tasks', async (req, res) => {
     projectId: z.string().nullable().optional(),
     reelId: z.string().nullable().optional(),
     reelNumber: z.number().int().min(1).max(200).nullable().optional(),
+    reelIds: z.array(z.string().min(1)).max(100).optional(),
+    reelNumbers: z.array(z.number().int().min(1).max(200)).max(100).optional(),
     taskCategory: z.string().max(80).nullable().optional(),
     referenceFiles: z.array(z.string().max(500)).max(20).optional(),
     additionalInstructions: z.string().max(2000).nullable().optional(),
@@ -1976,10 +1979,23 @@ app.post('/api/tasks', async (req, res) => {
     res.status(404).json({ error: 'Selected project not found.' });
     return;
   }
-  const linkedReel =
-    linkedProject && parsed.data.reelId
-      ? await store.getProjectReel(parsed.data.reelId)
-      : null;
+  const uniqueReelIds = Array.from(
+    new Set([...(parsed.data.reelIds ?? []), ...(parsed.data.reelId ? [parsed.data.reelId] : [])])
+  );
+  const resolvedReels: ProjectReelItem[] = [];
+  if (linkedProject && uniqueReelIds.length > 0) {
+    for (const rid of uniqueReelIds) {
+      const r = await store.getProjectReel(rid);
+      if (r && r.projectId === linkedProject.id) resolvedReels.push(r);
+    }
+    resolvedReels.sort((a, b) => a.reelNumber - b.reelNumber);
+  }
+  const linkedReel = resolvedReels[0] || (linkedProject && parsed.data.reelId ? await store.getProjectReel(parsed.data.reelId) : null);
+  const finalReelIds = resolvedReels.length > 0 ? resolvedReels.map((r) => r.id) : uniqueReelIds;
+  const finalReelNumbers =
+    resolvedReels.length > 0
+      ? resolvedReels.map((r) => r.reelNumber)
+      : Array.from(new Set([...(parsed.data.reelNumbers ?? []), ...(parsed.data.reelNumber ? [parsed.data.reelNumber] : [])])).sort((a, b) => a - b);
 
   const now = new Date().toISOString();
   const targetDeptSlug = resolveUserDepartmentSlug(target);
@@ -2006,6 +2022,8 @@ app.post('/api/tasks', async (req, res) => {
     projectName: linkedProject?.name ?? null,
     reelId: linkedReel?.id ?? parsed.data.reelId ?? null,
     reelNumber: linkedReel?.reelNumber ?? parsed.data.reelNumber ?? null,
+    reelIds: finalReelIds,
+    reelNumbers: finalReelNumbers,
     taskCategory: parsed.data.taskCategory ?? null,
     referenceFiles: parsed.data.referenceFiles ?? [],
     additionalInstructions: parsed.data.additionalInstructions ?? null,

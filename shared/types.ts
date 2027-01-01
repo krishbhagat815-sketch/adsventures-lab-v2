@@ -431,6 +431,9 @@ export interface TaskItem {
   projectName?: string | null;
   reelId?: string | null;
   reelNumber?: number | null;
+  /** Multiple selected reels/posts when a task covers more than one item. */
+  reelIds?: string[];
+  reelNumbers?: number[];
   taskCategory?: string | null;
   referenceFiles?: string[];
   additionalInstructions?: string | null;

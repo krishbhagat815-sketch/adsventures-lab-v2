@@ -435,6 +435,8 @@ export const api = {
     projectId?: string | null;
     reelId?: string | null;
     reelNumber?: number | null;
+    reelIds?: string[];
+    reelNumbers?: number[];
     taskCategory?: string | null;
     referenceFiles?: string[];
     additionalInstructions?: string | null;
@@ -834,7 +836,7 @@ export const api = {
           firstPublishingDate: string;
           totalReels: number;
           status: ProjectStatus;
-          reels: { id: string; reelNumber: number; title: string; stage: ReelStage; deadline: string }[];
+          reels: { id: string; reelNumber: number; title: string; contentType?: 'reel' | 'post'; stage: ReelStage; deadline: string }[];
         }[];
       }>('/api/projects/options'),
     list: () =>

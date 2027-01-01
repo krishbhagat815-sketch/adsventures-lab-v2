@@ -313,6 +313,7 @@ export function createProjectsRouter(): Router {
           id: r.id,
           reelNumber: r.reelNumber,
           title: r.title,
+          contentType: r.contentType === 'post' ? 'post' : 'reel',
           stage: r.stage,
           deadline: r.deadline,
         })),

@@ -53,11 +53,11 @@ export function StartProjectWizardPage({
       productionDeadline: string;
       firstPublishingDate: string;
       totalReels: number;
-      reels: { id: string; reelNumber: number; title: string; stage: string; deadline: string }[];
+      reels: { id: string; reelNumber: number; title: string; contentType?: 'reel' | 'post'; stage: string; deadline: string }[];
     }[]
   >([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>(initialProjectId || '');
-  const [selectedReelId, setSelectedReelId] = useState<string>('');
+  const [selectedReelIds, setSelectedReelIds] = useState<string[]>([]);
   const [taskCategory, setTaskCategory] = useState<string>('Floor Plan');
   const [startDate, setStartDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [referenceFilesText, setReferenceFilesText] = useState<string>('');
@@ -263,8 +263,12 @@ export function StartProjectWizardPage({
         .join('\n\n');
 
       const selectedProjObj = projectOptions.find((p) => p.id === selectedProjectId) || null;
-      const selectedReelObj =
-        taskCategory === 'Floor Plan' ? null : selectedProjObj?.reels.find((r) => r.id === selectedReelId) || null;
+      const selectedReelObjs =
+        taskCategory === 'Floor Plan' || !selectedProjObj
+          ? []
+          : selectedProjObj.reels
+              .filter((r) => selectedReelIds.includes(r.id))
+              .sort((a, b) => a.reelNumber - b.reelNumber);
       const refList = referenceFilesText
         .split(/[\n,]/)
         .map((s) => s.trim())
@@ -279,8 +283,10 @@ export function StartProjectWizardPage({
         dueDate,
         workflowId: taskMode === 'extra' || hrMode ? null : linkedWorkflowId,
         projectId: !hrMode && selectedProjObj ? selectedProjObj.id : null,
-        reelId: !hrMode && selectedReelObj ? selectedReelObj.id : null,
-        reelNumber: !hrMode && selectedReelObj ? selectedReelObj.reelNumber : null,
+        reelId: !hrMode && selectedReelObjs[0] ? selectedReelObjs[0].id : null,
+        reelNumber: !hrMode && selectedReelObjs[0] ? selectedReelObjs[0].reelNumber : null,
+        reelIds: !hrMode ? selectedReelObjs.map((r) => r.id) : [],
+        reelNumbers: !hrMode ? selectedReelObjs.map((r) => r.reelNumber) : [],
         taskCategory: !hrMode ? taskCategory : 'HR Task',
         referenceFiles: refList,
         additionalInstructions: additionalInstructions.trim() || null,
@@ -289,12 +295,16 @@ export function StartProjectWizardPage({
       broadcastTaskSync();
       await loadData();
       const targetName = users.find((u) => u.uid === assigneeUid)?.displayName || 'employee';
+      const reelSummary =
+        selectedReelObjs.length > 0
+          ? ` · Reels: ${selectedReelObjs.map((r) => `#${String(r.reelNumber).padStart(2, '0')}`).join(', ')}`
+          : '';
       setSuccess(
-        `${taskMode === 'extra' ? 'Extra task' : 'Task'} "${title.trim()}" assigned to ${targetName}${selectedProjObj ? ` · Project: ${selectedProjObj.name}` : !hrMode && selectedClient ? ` for ${selectedClient}` : ''}!`
+        `${taskMode === 'extra' ? 'Extra task' : 'Task'} "${title.trim()}" assigned to ${targetName}${selectedProjObj ? ` · Project: ${selectedProjObj.name}` : !hrMode && selectedClient ? ` for ${selectedClient}` : ''}${reelSummary}!`
       );
       setTitle('');
       setDescription('');
-      setSelectedReelId('');
+      setSelectedReelIds([]);
       setReferenceFilesText('');
       setAdditionalInstructions('');
     } catch (err) {
@@ -383,7 +393,16 @@ export function StartProjectWizardPage({
             <select
               value={selectedClient}
               onChange={(e) => {
-                setSelectedClient(e.target.value);
+                const nextClient = e.target.value;
+                setSelectedClient(nextClient);
+                const curProj = projectOptions.find((p) => p.id === selectedProjectId);
+                if (
+                  curProj &&
+                  curProj.clientName.trim().toLowerCase() !== nextClient.trim().toLowerCase()
+                ) {
+                  setSelectedProjectId('');
+                  setSelectedReelIds([]);
+                }
               }}
               className="field-input"
             >
@@ -485,37 +504,63 @@ export function StartProjectWizardPage({
               </button>
             </div>
 
-            {!hrMode && projectOptions.length > 0 && (
+            {!hrMode && projectOptions.length > 0 && (() => {
+              const normClient = selectedClient.trim().toLowerCase();
+              const filteredProjects = normClient
+                ? projectOptions.filter((p) => p.clientName.trim().toLowerCase() === normClient)
+                : projectOptions;
+              const activeProj = filteredProjects.find((p) => p.id === selectedProjectId) || null;
+              const projReels = activeProj?.reels || [];
+              const toggleReel = (reelId: string) => {
+                setSelectedReelIds((prev) => {
+                  const next = prev.includes(reelId) ? prev.filter((id) => id !== reelId) : [...prev, reelId];
+                  const nextDeadlines = projReels
+                    .filter((r) => next.includes(r.id) && r.deadline)
+                    .map((r) => r.deadline)
+                    .sort();
+                  if (nextDeadlines[0] && !prev.includes(reelId)) {
+                    setDueDate(nextDeadlines[0]);
+                  }
+                  return next;
+                });
+              };
+              return (
               <div className="grid gap-3 rounded-xl border border-[#d2e3fc] bg-[#f4f8ff] p-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-[#1967d2]">Select Project (Connect Task to Project ID)</label>
+                  <label className="mb-1 block text-xs font-semibold text-[#1967d2]">
+                    Select Project{selectedClient ? ` — ${selectedClient}` : ''} (Connect Task to Project ID)
+                  </label>
                   <select
-                    value={selectedProjectId}
+                    value={activeProj ? selectedProjectId : ''}
                     onChange={(e) => {
                       const val = e.target.value;
                       setSelectedProjectId(val);
-                      setSelectedReelId('');
+                      setSelectedReelIds([]);
                       const p = projectOptions.find((x) => x.id === val);
-                      if (p) setSelectedClient(p.clientName);
+                      if (p && !selectedClient) setSelectedClient(p.clientName);
                     }}
                     className="field-input bg-white text-xs"
                   >
-                    <option value="">— No Project Linked (General Task) —</option>
-                    {projectOptions.map((p) => (
+                    <option value="">
+                      {filteredProjects.length === 0 && selectedClient
+                        ? `— No active projects for ${selectedClient} —`
+                        : '— No Project Linked (General Task) —'}
+                    </option>
+                    {filteredProjects.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} ({p.id}) · {p.clientName}
                       </option>
                     ))}
                   </select>
                 </div>
-                <div className={taskCategory === 'Floor Plan' ? 'sm:col-span-2' : ''}>
+                <div className="sm:col-span-2">
                   <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Task Category</label>
                   <select
                     value={taskCategory}
                     onChange={(e) => {
                       const val = e.target.value;
                       setTaskCategory(val);
-                      if (val === 'Floor Plan') setSelectedReelId('');
+                      if (val === 'Floor Plan') setSelectedReelIds([]);
                     }}
                     className="field-input bg-white text-xs"
                   >
@@ -529,30 +574,87 @@ export function StartProjectWizardPage({
                   </select>
                 </div>
                 {taskCategory !== 'Floor Plan' && (
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Reel Number (if applicable)</label>
-                    <select
-                      value={selectedReelId}
-                      disabled={!selectedProjectId}
-                      onChange={(e) => {
-                        setSelectedReelId(e.target.value);
-                        const proj = projectOptions.find((x) => x.id === selectedProjectId);
-                        const reel = proj?.reels.find((r) => r.id === e.target.value);
-                        if (reel?.deadline) setDueDate(reel.deadline);
-                      }}
-                      className="field-input bg-white text-xs disabled:opacity-60"
-                    >
-                      <option value="">— Select Reel —</option>
-                      {(projectOptions.find((x) => x.id === selectedProjectId)?.reels || []).map((r) => (
-                        <option key={r.id} value={r.id}>
-                          Reel {String(r.reelNumber).padStart(2, '0')} — {r.title} (Due {r.deadline})
-                        </option>
-                      ))}
-                    </select>
+                  <div className="sm:col-span-2">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-[11px] font-semibold text-[#556776]">
+                        Select Reel(s) / Post(s) {selectedReelIds.length > 0 && (
+                          <span className="ml-1 rounded-full bg-[#1967d2] px-2 py-0.5 text-[10px] font-bold text-white">
+                            {selectedReelIds.length} selected
+                          </span>
+                        )}
+                      </label>
+                      {activeProj && projReels.length > 0 && (
+                        <div className="flex items-center gap-2 text-[10.5px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedReelIds(projReels.map((r) => r.id));
+                              const earliest = projReels.map((r) => r.deadline).filter(Boolean).sort()[0];
+                              if (earliest) setDueDate(earliest);
+                            }}
+                            className="text-[#1967d2] hover:underline"
+                          >
+                            Select All
+                          </button>
+                          {selectedReelIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedReelIds([])}
+                              className="text-[#738391] hover:text-rose-600 hover:underline"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {!activeProj ? (
+                      <div className="rounded-lg border border-dashed border-[#c5d4e6] bg-white px-3 py-2.5 text-[11px] text-[#738391]">
+                        Select a project above to choose one or multiple reels/posts.
+                      </div>
+                    ) : projReels.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-[#c5d4e6] bg-white px-3 py-2.5 text-[11px] text-[#738391]">
+                        No reels/posts found in this project.
+                      </div>
+                    ) : (
+                      <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-[#dce6f2] bg-white p-2">
+                        {projReels.map((r) => {
+                          const checked = selectedReelIds.includes(r.id);
+                          const typeLabel = r.contentType === 'post' ? 'Post' : 'Reel';
+                          return (
+                            <label
+                              key={r.id}
+                              className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11.5px] transition ${
+                                checked
+                                  ? 'border-[#1967d2] bg-[#e8f0fe] text-[#16232e]'
+                                  : 'border-transparent hover:bg-[#f4f7f9] text-[#2c3f4e]'
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleReel(r.id)}
+                                  className="h-3.5 w-3.5 shrink-0 accent-[#1967d2]"
+                                />
+                                <span className="shrink-0 font-bold text-[#1967d2]">
+                                  {typeLabel} {String(r.reelNumber).padStart(2, '0')}
+                                </span>
+                                <span className="truncate font-medium">{r.title}</span>
+                              </span>
+                              <span className="shrink-0 text-[10px] font-semibold text-[#738391]">
+                                Due {r.deadline}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#556776]">Department</label>

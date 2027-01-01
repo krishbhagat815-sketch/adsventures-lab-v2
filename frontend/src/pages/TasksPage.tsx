@@ -1390,6 +1390,16 @@ export function TasksPage({
                 {selectedTask.taskCategory && (
                   <div><span className="text-[#738391]">Category:</span> <strong className="text-[#16232e]">{selectedTask.taskCategory}</strong></div>
                 )}
+                {((selectedTask.reelNumbers && selectedTask.reelNumbers.length > 0) || selectedTask.reelNumber) && (
+                  <div>
+                    <span className="text-[#738391]">Reels / Posts:</span>{' '}
+                    <strong className="text-[#1967d2]">
+                      {selectedTask.reelNumbers && selectedTask.reelNumbers.length > 0
+                        ? selectedTask.reelNumbers.map((n) => `#${String(n).padStart(2, '0')}`).join(', ')
+                        : `#${String(selectedTask.reelNumber).padStart(2, '0')}`}
+                    </strong>
+                  </div>
+                )}
                 <div><span className="text-[#738391]">Department:</span> <strong className="capitalize text-[#16232e]">{(selectedTask.assigneeDepartmentSlug || selectedTask.department) === 'social_media_marketing' ? 'Digital Marketing' : (selectedTask.assigneeDepartmentSlug || selectedTask.department).replace(/_/g, ' ')}</strong></div>
                 <div><span className="text-[#738391]">Deadline:</span> <strong className="text-[#16232e]">{selectedTask.dueDate}</strong></div>
                 <div><span className="text-[#738391]">Assigned On:</span> <strong className="text-[#16232e]">{new Date(selectedTask.createdAt).toLocaleString()}</strong></div>
