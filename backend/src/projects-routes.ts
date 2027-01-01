@@ -343,12 +343,19 @@ export function createProjectsRouter(): Router {
       reelsByProj.set(r.projectId, list);
     }
 
+    const isPmOrAdmin = actor.role === 'admin' || actor.role === 'sr_pm' || actor.role === 'jr_pm';
     const events: ProjectReelCalendarEvent[] = [];
     for (const p of allProjects) {
       const pReels = reelsByProj.get(p.id) || [];
-      if (!canViewProject(actor, p, pReels, myTaskProjectIds.has(p.id))) continue;
+      if (!isPmOrAdmin && !canViewProject(actor, p, pReels, myTaskProjectIds.has(p.id))) continue;
       for (const r of pReels) {
-        if (!r.scheduledUploadDate || !DATE_RE.test(r.scheduledUploadDate)) continue;
+        const uploadedDate =
+          r.scheduledUploadDate && DATE_RE.test(r.scheduledUploadDate)
+            ? r.scheduledUploadDate
+            : r.uploadedAt && DATE_RE.test(r.uploadedAt.slice(0, 10))
+              ? r.uploadedAt.slice(0, 10)
+              : null;
+        if (!uploadedDate) continue;
         events.push({
           id: `reel_up_${r.id}`,
           projectId: p.id,
@@ -358,7 +365,7 @@ export function createProjectsRouter(): Router {
           reelNumber: r.reelNumber,
           contentType: r.contentType === 'post' ? 'post' : 'reel',
           title: r.title,
-          uploadDate: r.scheduledUploadDate,
+          uploadDate: uploadedDate,
           stage: r.stage,
           assignedEmployeeRole: r.assignedEmployeeRole ?? null,
           assignedEmployeeName: r.assignedEmployeeName ?? null,

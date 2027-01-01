@@ -2914,4 +2914,16 @@ test('Dynamic Dept 40: Floor Plan task requires DMM to name all reels/posts befo
   const calAfter = await req('/api/projects/calendar-events', { token: dmmToken });
   const r1Event = (calAfter.data.events as { reelId: string; done: boolean }[]).find((e) => e.reelId === r1.id);
   assert.equal(r1Event?.done, true);
+
+  // Verify Jr. PM ALSO sees all projects' scheduled Reel/Post upload dates on Calendar (even when unassigned!)
+  const jrPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const jrPmCal = await req('/api/projects/calendar-events', { token: jrPmToken });
+  assert.equal(jrPmCal.status, 200);
+  const jrPmProjEvents = (jrPmCal.data.events as { projectId: string; reelId: string; done: boolean }[])
+    .filter((e) => e.projectId === pid);
+  assert.equal(jrPmProjEvents.length, 3);
+  assert.equal(jrPmProjEvents.find((e) => e.reelId === r1.id)?.done, true);
 });
