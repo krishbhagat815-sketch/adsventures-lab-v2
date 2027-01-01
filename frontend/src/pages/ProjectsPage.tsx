@@ -127,12 +127,12 @@ export function ProjectsPage({
     setStartDate(new Date().toISOString().slice(0, 10));
     setDurationDaysStr('15');
     setTotalReelsStr('9');
-    setSrPmUid(roleUsers.srPm[0]?.uid || '');
-    setJrPmUid(roleUsers.jrPm[0]?.uid || '');
-    setDmmUid(roleUsers.dmm[0]?.uid || '');
-    setVeUid(roleUsers.ve[0]?.uid || '');
-    setGdUid(roleUsers.gd[0]?.uid || '');
-    setVgUid(roleUsers.vg[0]?.uid || '');
+    setSrPmUid('');
+    setJrPmUid('');
+    setDmmUid('');
+    setVeUid('');
+    setGdUid('');
+    setVgUid('');
     setPriority('medium');
     setStatus('active');
     setFormError('');
@@ -185,12 +185,12 @@ export function ProjectsPage({
         startDate,
         productionDurationDays: durVal,
         totalReels: reelsVal,
-        assignedSrPmUid: srPmUid || null,
-        assignedJrPmUid: jrPmUid || null,
-        assignedDmmUid: dmmUid || null,
-        assignedVeUid: veUid || null,
-        assignedGdUid: gdUid || null,
-        assignedVgUid: vgUid || null,
+        assignedSrPmUid: editingProj ? srPmUid || null : null,
+        assignedJrPmUid: editingProj ? jrPmUid || null : null,
+        assignedDmmUid: editingProj ? dmmUid || null : null,
+        assignedVeUid: editingProj ? veUid || null : null,
+        assignedGdUid: editingProj ? gdUid || null : null,
+        assignedVgUid: editingProj ? vgUid || null : null,
         priority,
         status,
       };
@@ -434,7 +434,11 @@ export function ProjectsPage({
                 <h3 className="text-[15px] font-bold text-[#16232e]">
                   {editingProj ? `Edit Project (${editingProj.id})` : 'Create New Project'}
                 </h3>
-                <p className="text-[11px] text-[#738391]">Standard 15-day production cycle with auto-calculated dates &amp; reel tracker.</p>
+                <p className="text-[11px] text-[#738391]">
+                  {editingProj
+                    ? 'Update project details, timeline, or assigned team members.'
+                    : 'Standard 15-day production cycle with auto-calculated dates & reel tracker. Assign team members & tasks after creating the project.'}
+                </p>
               </div>
               <button type="button" onClick={() => setModalOpen(false)}><X className="h-4 w-4 text-[#738391]" /></button>
             </div>
@@ -508,6 +512,7 @@ export function ProjectsPage({
               </div>
             </div>
 
+            {editingProj && (
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Assigned Sr. PM</label>
@@ -567,6 +572,7 @@ export function ProjectsPage({
                 </select>
               </div>
             </div>
+            )}
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
