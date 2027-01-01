@@ -287,6 +287,8 @@ export function GoogleCalendarView() {
   const events = useMemo<CalEvent[]>(() => {
     const out: CalEvent[] = [];
     for (const t of tasks) {
+      // Only show tasks that were explicitly assigned/created from Calendar.
+      if (t.source !== 'calendar') continue;
       out.push({
         id: `t_${t.id}`,
         taskId: t.id,
@@ -539,6 +541,7 @@ export function GoogleCalendarView() {
           dueDate: createDate,
           startTime: createTime || null,
           color: createColor || null,
+          source: 'calendar',
         });
         setShowCreate(false);
         broadcastTaskSync();

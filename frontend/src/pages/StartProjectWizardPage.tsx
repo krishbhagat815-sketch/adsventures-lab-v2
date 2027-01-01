@@ -287,6 +287,7 @@ export function StartProjectWizardPage({
         reelNumber: !hrMode && taskMode !== 'extra' && selectedReelObjs[0] ? selectedReelObjs[0].reelNumber : null,
         reelIds: !hrMode && taskMode !== 'extra' ? selectedReelObjs.map((r) => r.id) : [],
         reelNumbers: !hrMode && taskMode !== 'extra' ? selectedReelObjs.map((r) => r.reelNumber) : [],
+        source: 'assign_new_task',
         taskCategory: hrMode ? 'HR Task' : taskMode === 'extra' ? 'Extra Task' : taskCategory,
         referenceFiles: refList,
         additionalInstructions: additionalInstructions.trim() || null,

@@ -434,6 +434,8 @@ export interface TaskItem {
   /** Multiple selected reels/posts when a task covers more than one item. */
   reelIds?: string[];
   reelNumbers?: number[];
+  /** Where the task was created — only 'calendar' tasks appear on the Calendar grid. */
+  source?: 'calendar' | 'assign_new_task' | 'tasks_page' | null;
   taskCategory?: string | null;
   referenceFiles?: string[];
   additionalInstructions?: string | null;

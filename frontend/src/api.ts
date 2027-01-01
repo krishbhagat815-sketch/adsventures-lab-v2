@@ -437,6 +437,7 @@ export const api = {
     reelNumber?: number | null;
     reelIds?: string[];
     reelNumbers?: number[];
+    source?: 'calendar' | 'assign_new_task' | 'tasks_page' | null;
     taskCategory?: string | null;
     referenceFiles?: string[];
     additionalInstructions?: string | null;
