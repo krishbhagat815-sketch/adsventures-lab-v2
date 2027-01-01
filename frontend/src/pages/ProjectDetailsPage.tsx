@@ -138,7 +138,12 @@ export function ProjectDetailsPage({
   }, [load]);
 
   const canManage = user?.role === 'admin' || user?.role === 'sr_pm';
-  const canDmmDone = user?.role === 'admin' || user?.role === 'sr_dmm' || user?.role === 'jr_dmm';
+  const canDmmDone =
+    user?.role === 'admin' ||
+    user?.role === 'sr_dmm' ||
+    user?.role === 'jr_dmm' ||
+    user?.role === 'sr_pm' ||
+    user?.role === 'jr_pm';
 
   const canEditReelStage = (nextStage: ReelStage): boolean => {
     if (!user) return false;

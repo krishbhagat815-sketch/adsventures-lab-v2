@@ -1,5 +1,6 @@
 import {
   Calendar as CalendarIcon,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -36,6 +37,8 @@ interface CalEvent {
   taskId?: string;
   workflowId?: string;
   noteId?: string;
+  projectId?: string;
+  reelId?: string;
   sharedFromName?: string;
   assignedByUid?: string;
   assignedByName?: string;
@@ -160,6 +163,13 @@ export function GoogleCalendarView() {
   const [shareLoadError, setShareLoadError] = useState('');
   const [loadingShare, setLoadingShare] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<CalEvent | null>(null);
+  const [markingReelDone, setMarkingReelDone] = useState(false);
+  const canMarkReelDone =
+    user?.role === 'admin' ||
+    user?.role === 'sr_dmm' ||
+    user?.role === 'jr_dmm' ||
+    user?.role === 'sr_pm' ||
+    user?.role === 'jr_pm';
   const [dayModalKey, setDayModalKey] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [createKind, setCreateKind] = useState<'task' | 'note'>('task');
@@ -353,12 +363,14 @@ export function GoogleCalendarView() {
       const label = `${u.contentType === 'post' ? 'Post' : 'Reel'} ${String(u.reelNumber).padStart(2, '0')}`;
       out.push({
         id: u.id,
+        projectId: u.projectId,
+        reelId: u.reelId,
         title: `${u.clientName}: ${label} — ${u.title}`,
         date: u.uploadDate,
         category: 'workflow',
         subtitle: `Floor Plan Upload · ${u.projectName}`,
         ownerRole: u.assignedEmployeeRole || 'sr_dmm',
-        statusLabel: u.done ? 'uploaded' : u.stage.replace(/_/g, ' '),
+        statusLabel: u.done ? 'uploaded & done' : u.stage.replace(/_/g, ' '),
         done: u.done,
         description: `Project: ${u.projectName} (${u.projectId})\n${label}: ${u.title}\nScheduled Upload Date: ${u.uploadDate}${u.assignedEmployeeName ? `\nAssigned: ${u.assignedEmployeeName}` : ''}`,
         clientName: u.clientName,
@@ -551,6 +563,34 @@ export function GoogleCalendarView() {
     if (user.role === 'admin') return Boolean(ev.taskId || ev.workflowId);
     if (ev.workflowId && (user.role === 'sr_pm' || user.role === 'jr_pm')) return true;
     return Boolean(ev.taskId && ev.assignedByUid === user.uid);
+  };
+
+  const handleMarkReelUploadDone = async (ev: CalEvent) => {
+    if (!ev.projectId || !ev.reelId || ev.done || !canMarkReelDone) return;
+    setMarkingReelDone(true);
+    try {
+      const res = await api.projects.uploadDone(ev.projectId, ev.reelId);
+      setReelUploads((prev) =>
+        prev.map((u) => (u.reelId === ev.reelId ? { ...u, done: true, stage: 'completed' } : u))
+      );
+      setSelectedEvent((cur) =>
+        cur && cur.reelId === ev.reelId
+          ? { ...cur, done: true, statusLabel: 'uploaded & done', color: '#137333' }
+          : cur
+      );
+      broadcastTaskSync();
+      const doneCnt = res.project.stats?.completedReels;
+      const totCnt = res.project.totalReels;
+      showToast(
+        res.autoCompleted
+          ? `All ${totCnt}/${totCnt} uploaded! Project "${res.project.name}" automatically COMPLETED!`
+          : `Marked Uploaded & Done! Project progress updated${doneCnt !== undefined ? ` (${doneCnt}/${totCnt})` : ''}.`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not mark reel as uploaded.');
+    } finally {
+      setMarkingReelDone(false);
+    }
   };
 
   const handleDeleteEvent = async (ev: CalEvent) => {
@@ -1451,7 +1491,39 @@ export function GoogleCalendarView() {
                 <h3 className="mt-2 break-words text-base font-bold text-[#16232e]">{selectedEvent.title}</h3>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                {canDeleteEvent(selectedEvent) && (
+                {selectedEvent.projectId && selectedEvent.reelId && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e3e9ef] bg-[#f8fafc] p-3">
+                  <div>
+                    <div className="text-[11px] font-bold text-[#16232e]">Upload Progress Sync</div>
+                    <div className="text-[10.5px] text-[#556776]">
+                      {selectedEvent.done
+                        ? 'Synced — counted in Project Progress & Upload Tracking.'
+                        : 'Mark Done to update Project Progress automatically.'}
+                    </div>
+                  </div>
+                  {selectedEvent.done ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1.5 text-[11px] font-bold text-emerald-800">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Uploaded &amp; Done
+                    </span>
+                  ) : canMarkReelDone ? (
+                    <button
+                      type="button"
+                      disabled={markingReelDone}
+                      onClick={() => void handleMarkReelUploadDone(selectedEvent)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      {markingReelDone ? 'Updating…' : 'Uploaded Done'}
+                    </button>
+                  ) : (
+                    <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10.5px] font-semibold text-amber-800">
+                      Pending Upload
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {canDeleteEvent(selectedEvent) && (
                   <button
                     type="button"
                     disabled={deletingEvent}
@@ -1688,6 +1760,38 @@ export function GoogleCalendarView() {
                       </label>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {selectedEvent.projectId && selectedEvent.reelId && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e3e9ef] bg-[#f8fafc] p-3">
+                  <div>
+                    <div className="text-[11px] font-bold text-[#16232e]">Upload Progress Sync</div>
+                    <div className="text-[10.5px] text-[#556776]">
+                      {selectedEvent.done
+                        ? 'Synced — counted in Project Progress & Upload Tracking.'
+                        : 'Mark Done to update Project Progress automatically.'}
+                    </div>
+                  </div>
+                  {selectedEvent.done ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1.5 text-[11px] font-bold text-emerald-800">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Uploaded &amp; Done
+                    </span>
+                  ) : canMarkReelDone ? (
+                    <button
+                      type="button"
+                      disabled={markingReelDone}
+                      onClick={() => void handleMarkReelUploadDone(selectedEvent)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      {markingReelDone ? 'Updating…' : 'Uploaded Done'}
+                    </button>
+                  ) : (
+                    <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10.5px] font-semibold text-amber-800">
+                      Pending Upload
+                    </span>
+                  )}
                 </div>
               )}
 

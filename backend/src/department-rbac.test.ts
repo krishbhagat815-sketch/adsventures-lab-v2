@@ -2901,4 +2901,17 @@ test('Dynamic Dept 40: Floor Plan task requires DMM to name all reels/posts befo
   assert.equal(projEvents[1].uploadDate, '2027-04-18');
   assert.equal(projEvents[1].contentType, 'post');
   assert.equal(projEvents[2].uploadDate, '2027-04-20');
+
+  // Verify PM can mark a scheduled reel as Uploaded Done from Calendar -> updates project progress!
+  const pmDoneRes = await req(`/api/projects/${pid}/reels/${r1.id}/upload-done`, {
+    method: 'POST',
+    token: srPmToken,
+  });
+  assert.equal(pmDoneRes.status, 200);
+  assert.equal(pmDoneRes.data.project.stats.completedReels, 1);
+  assert.equal(pmDoneRes.data.project.stats.uploadProgressPct, 33);
+
+  const calAfter = await req('/api/projects/calendar-events', { token: dmmToken });
+  const r1Event = (calAfter.data.events as { reelId: string; done: boolean }[]).find((e) => e.reelId === r1.id);
+  assert.equal(r1Event?.done, true);
 });

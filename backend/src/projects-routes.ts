@@ -222,7 +222,13 @@ function canUpdateReelStage(actor: UserProfile, reel: ProjectReelItem, nextStage
 }
 
 function canMarkUploadDone(actor: UserProfile): boolean {
-  return actor.role === 'admin' || actor.role === 'sr_dmm' || actor.role === 'jr_dmm';
+  return (
+    actor.role === 'admin' ||
+    actor.role === 'sr_dmm' ||
+    actor.role === 'jr_dmm' ||
+    actor.role === 'sr_pm' ||
+    actor.role === 'jr_pm'
+  );
 }
 
 async function createProjNotif(input: {
@@ -1065,7 +1071,7 @@ export function createProjectsRouter(): Router {
   router.post('/:id/reels/:reelId/upload-done', async (req, res) => {
     const actor = req.user!;
     if (!canMarkUploadDone(actor)) {
-      res.status(403).json({ error: 'Only Digital Marketing Manager (or Admin) can mark reel upload Done.' });
+      res.status(403).json({ error: 'Only Digital Marketing Manager, Project Manager, or Admin can mark reel upload Done.' });
       return;
     }
     const project = await store.getProject(String(req.params.id));
