@@ -282,12 +282,12 @@ export function StartProjectWizardPage({
         startDate: startDate || null,
         dueDate,
         workflowId: taskMode === 'extra' || hrMode ? null : linkedWorkflowId,
-        projectId: !hrMode && selectedProjObj ? selectedProjObj.id : null,
-        reelId: !hrMode && selectedReelObjs[0] ? selectedReelObjs[0].id : null,
-        reelNumber: !hrMode && selectedReelObjs[0] ? selectedReelObjs[0].reelNumber : null,
-        reelIds: !hrMode ? selectedReelObjs.map((r) => r.id) : [],
-        reelNumbers: !hrMode ? selectedReelObjs.map((r) => r.reelNumber) : [],
-        taskCategory: !hrMode ? taskCategory : 'HR Task',
+        projectId: !hrMode && taskMode !== 'extra' && selectedProjObj ? selectedProjObj.id : null,
+        reelId: !hrMode && taskMode !== 'extra' && selectedReelObjs[0] ? selectedReelObjs[0].id : null,
+        reelNumber: !hrMode && taskMode !== 'extra' && selectedReelObjs[0] ? selectedReelObjs[0].reelNumber : null,
+        reelIds: !hrMode && taskMode !== 'extra' ? selectedReelObjs.map((r) => r.id) : [],
+        reelNumbers: !hrMode && taskMode !== 'extra' ? selectedReelObjs.map((r) => r.reelNumber) : [],
+        taskCategory: hrMode ? 'HR Task' : taskMode === 'extra' ? 'Extra Task' : taskCategory,
         referenceFiles: refList,
         additionalInstructions: additionalInstructions.trim() || null,
       });
@@ -296,11 +296,11 @@ export function StartProjectWizardPage({
       await loadData();
       const targetName = users.find((u) => u.uid === assigneeUid)?.displayName || 'employee';
       const reelSummary =
-        selectedReelObjs.length > 0
+        taskMode !== 'extra' && selectedReelObjs.length > 0
           ? ` · Reels: ${selectedReelObjs.map((r) => `#${String(r.reelNumber).padStart(2, '0')}`).join(', ')}`
           : '';
       setSuccess(
-        `${taskMode === 'extra' ? 'Extra task' : 'Task'} "${title.trim()}" assigned to ${targetName}${selectedProjObj ? ` · Project: ${selectedProjObj.name}` : !hrMode && selectedClient ? ` for ${selectedClient}` : ''}${reelSummary}!`
+        `${taskMode === 'extra' ? 'Extra task' : 'Task'} "${title.trim()}" assigned to ${targetName}${taskMode !== 'extra' && selectedProjObj ? ` · Project: ${selectedProjObj.name}` : !hrMode && selectedClient ? ` for ${selectedClient}` : ''}${reelSummary}!`
       );
       setTitle('');
       setDescription('');
@@ -504,7 +504,7 @@ export function StartProjectWizardPage({
               </button>
             </div>
 
-            {!hrMode && projectOptions.length > 0 && (() => {
+            {!hrMode && taskMode !== 'extra' && projectOptions.length > 0 && (() => {
               const normClient = selectedClient.trim().toLowerCase();
               const filteredProjects = normClient
                 ? projectOptions.filter((p) => p.clientName.trim().toLowerCase() === normClient)
