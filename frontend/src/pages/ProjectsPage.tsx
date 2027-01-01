@@ -49,6 +49,7 @@ export function ProjectsPage({
   const [editingProj, setEditingProj] = useState<ProjectSummaryView | null>(null);
   const [name, setName] = useState('');
   const [clientName, setClientName] = useState('');
+  const [customClientMode, setCustomClientMode] = useState(false);
   const [description, setDescription] = useState('');
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [durationDaysStr, setDurationDaysStr] = useState('15');
@@ -119,10 +120,17 @@ export function ProjectsPage({
   const autoDeadline = validDuration >= 1 ? addDaysLocal(startDate, validDuration - 1) : '';
   const autoFirstPublish = autoDeadline ? addDaysLocal(autoDeadline, 1) : '';
 
+  const clientOptions = useMemo(() => {
+    const names = new Set(clients.map((c) => c.name.trim()).filter(Boolean));
+    if (editingProj?.clientName?.trim()) names.add(editingProj.clientName.trim());
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [clients, editingProj]);
+
   const openCreateModal = () => {
     setEditingProj(null);
     setName('');
-    setClientName(clients[0]?.name || '');
+    setClientName('');
+    setCustomClientMode(false);
     setDescription('');
     setStartDate(new Date().toISOString().slice(0, 10));
     setDurationDaysStr('15');
@@ -143,6 +151,7 @@ export function ProjectsPage({
     setEditingProj(p);
     setName(p.name);
     setClientName(p.clientName);
+    setCustomClientMode(false);
     setDescription(p.description || '');
     setStartDate(p.startDate);
     setDurationDaysStr(String(p.productionDurationDays));
@@ -456,17 +465,48 @@ export function ProjectsPage({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Client Name *</label>
-                <input
-                  required
-                  list="avl-clients-list"
-                  value={clientName}
-                  onChange={(e) => setClientName(e.target.value)}
-                  placeholder="Select or type client name"
-                  className="field-input text-xs"
-                />
-                <datalist id="avl-clients-list">
-                  {clients.map((c) => <option key={c.id} value={c.name} />)}
-                </datalist>
+                {!customClientMode ? (
+                  <select
+                    required
+                    value={clientName}
+                    onChange={(e) => {
+                      if (e.target.value === '__other__') {
+                        setCustomClientMode(true);
+                        setClientName('');
+                      } else {
+                        setClientName(e.target.value);
+                      }
+                    }}
+                    className="field-input text-xs"
+                  >
+                    <option value="">-- Select Client --</option>
+                    {clientOptions.map((cName) => (
+                      <option key={cName} value={cName}>{cName}</option>
+                    ))}
+                    <option value="__other__">+ Other / New Client...</option>
+                  </select>
+                ) : (
+                  <div className="flex gap-1.5">
+                    <input
+                      required
+                      autoFocus
+                      value={clientName}
+                      onChange={(e) => setClientName(e.target.value)}
+                      placeholder="Enter new client name"
+                      className="field-input text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomClientMode(false);
+                        setClientName('');
+                      }}
+                      className="btn-secondary shrink-0 px-2.5 text-[11px]"
+                    >
+                      List
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
