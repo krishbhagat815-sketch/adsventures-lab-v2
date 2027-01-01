@@ -30,6 +30,7 @@ import type {
   TaskPriority,
   TaskStatus,
   TaskSyncResponse,
+  UserActivityEvent,
   UserProfile,
   WorkflowItem,
 } from '../../shared/types';
@@ -388,6 +389,7 @@ export const api = {
     myProjects: () => request<{ projects: WorkflowItem[] }>('/api/user/my-projects', {}, 'user'),
     myDepartment: () => request<UserDepartmentResponse>('/api/user/my-department', {}, 'user'),
     notifications: () => request<{ notifications: UserNotification[] }>('/api/user/notifications', {}, 'user'),
+    activity: () => request<{ events: UserActivityEvent[] }>('/api/user/activity', {}, 'user'),
   },
 
   // Shared domain endpoints (require valid portal bearer token; never fallback to admin)
@@ -472,6 +474,16 @@ export const api = {
   acceptTask: (id: string) =>
     request<{ ok: boolean; duplicate: boolean; task: TaskItem; message: string }>(
       `/api/tasks/${encodeURIComponent(id)}/accept`,
+      { method: 'POST' }
+    ),
+  startTaskWork: (id: string) =>
+    request<{ ok: boolean; duplicate: boolean; task: TaskItem; message: string }>(
+      `/api/tasks/${encodeURIComponent(id)}/start-work`,
+      { method: 'POST' }
+    ),
+  pauseTaskTimer: (id: string) =>
+    request<{ ok: boolean; duplicate: boolean; task: TaskItem; message: string }>(
+      `/api/tasks/${encodeURIComponent(id)}/pause-timer`,
       { method: 'POST' }
     ),
   markTaskRead: (id: string) =>

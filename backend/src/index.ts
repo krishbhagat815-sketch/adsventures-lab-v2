@@ -39,6 +39,7 @@ import {
   TaskItem,
   TaskStatus,
   TaskSyncResponse,
+  UserActivityEvent,
   UserProfile,
   WorkflowItem,
 } from '../../shared/types.js';
@@ -1441,6 +1442,94 @@ userRouter.get('/profile', (req, res) => {
   res.json({ user: req.user, meta: ROLE_META[req.user!.role] });
 });
 
+userRouter.get('/activity', async (req, res) => {
+  const actor = req.user!;
+  const [allTasks, allAudits, attendanceHistory] = await Promise.all([
+    store.listTasks(),
+    store.listAudit(),
+    store.listAttendanceForUser(actor.uid),
+  ]);
+
+  const myTasks = allTasks.filter((t) => {
+    if (t.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') return false;
+    return t.assigneeUid === actor.uid || t.completedByUid === actor.uid || t.assignedByUid === actor.uid;
+  });
+
+  const events: UserActivityEvent[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const t of myTasks) {
+    for (const h of t.history || []) {
+      const actLower = h.action.toLowerCase();
+      const kind: UserActivityEvent['kind'] =
+        actLower.includes('timer')
+          ? 'timer'
+          : actLower.includes('review') || actLower.includes('submitted') || actLower.includes('approved') || actLower.includes('rejected') || actLower.includes('changes')
+            ? 'review'
+            : actLower.includes('status') || actLower.includes('in progress')
+              ? 'status'
+              : 'task';
+      const msg = h.comment ? `${h.action} — ${h.comment}` : h.action;
+      const key = `${h.timestamp.slice(0, 19)}:${msg}`;
+      seenKeys.add(key);
+      events.push({
+        id: h.id,
+        kind,
+        message: msg,
+        actorName: h.actorName,
+        taskId: t.id,
+        taskTitle: t.title,
+        timestamp: h.timestamp,
+      });
+    }
+  }
+
+  for (const a of allAudits) {
+    if (a.actorUid !== actor.uid && a.targetUid !== actor.uid) continue;
+    if (a.category === 'security') continue;
+    const key = `${a.timestamp.slice(0, 19)}:${a.message}`;
+    if (seenKeys.has(key)) continue;
+    const lower = a.message.toLowerCase();
+    const kind: UserActivityEvent['kind'] =
+      lower.includes('timer')
+        ? 'timer'
+        : lower.includes('review') || lower.includes('approved') || lower.includes('changes') || lower.includes('rejected')
+          ? 'review'
+          : 'task';
+    events.push({
+      id: a.id,
+      kind,
+      message: a.message,
+      actorName: actor.displayName,
+      timestamp: a.timestamp,
+    });
+  }
+
+  for (const rec of attendanceHistory.slice(0, 14)) {
+    for (let idx = 0; idx < (rec.punches || []).length; idx++) {
+      const p = rec.punches[idx];
+      const label =
+        p.action === 'in'
+          ? 'Marked attendance IN.'
+          : p.action === 'break'
+            ? 'Started attendance break.'
+            : p.action === 'break_end'
+              ? 'Ended attendance break.'
+              : 'Marked attendance OUT.';
+      events.push({
+        id: `att_${rec.id}_${idx}`,
+        kind: 'attendance',
+        message: label,
+        actorName: rec.displayName,
+        timestamp: p.timestamp,
+      });
+    }
+  }
+
+  events.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  res.json({ events: events.slice(0, 200) });
+});
+
 userRouter.get('/notifications', async (req, res) => {
   const actor = req.user!;
   const [tasks, workflows] = await Promise.all([
@@ -1938,6 +2027,51 @@ app.post('/api/tasks', async (req, res) => {
   res.status(201).json({ task });
 });
 
+function formatLoggedDurationShort(totalSeconds: number): string {
+  const mins = Math.floor(Math.max(0, totalSeconds) / 60);
+  if (mins <= 0) return '0m';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function stopRunningTimerOnTask(task: TaskItem, nowIso: string): number {
+  if (!task.timerRunning || !task.timerStartedAt) {
+    task.timerRunning = false;
+    task.timerStartedAt = null;
+    return 0;
+  }
+  const startedMs = new Date(task.timerStartedAt).getTime();
+  const nowMs = new Date(nowIso).getTime();
+  const deltaSec = !Number.isNaN(startedMs) && nowMs > startedMs ? Math.floor((nowMs - startedMs) / 1000) : 0;
+  task.loggedSeconds = (task.loggedSeconds || 0) + deltaSec;
+  task.timerRunning = false;
+  task.timerStartedAt = null;
+  return deltaSec;
+}
+
+async function pauseAllRunningTimersForUser(
+  actor: UserProfile,
+  reason: 'break' | 'switch' | 'out',
+  nowIso: string,
+  excludeTaskId?: string
+): Promise<void> {
+  const tasks = await store.listTasks();
+  for (const t of tasks) {
+    if (t.id === excludeTaskId) continue;
+    if (t.assigneeUid !== actor.uid || !t.timerRunning) continue;
+    stopRunningTimerOnTask(t, nowIso);
+    const totalLabel = formatLoggedDurationShort(t.loggedSeconds || 0);
+    const actionMsg =
+      reason === 'out'
+        ? `Timer stopped by ${actor.displayName}. Logged ${totalLabel}.`
+        : `Timer paused for a break by ${actor.displayName}. Logged ${totalLabel}.`;
+    t.updatedAt = nowIso;
+    appendTaskHistory(t, actor, actionMsg, t.status);
+    await store.saveTask(t);
+  }
+}
+
 // Assignee clicks ACCEPT TASK -> status becomes 'accepted' + notifies original assigner!
 app.post('/api/tasks/:id/accept', async (req, res) => {
   const actor = req.user!;
@@ -2006,6 +2140,116 @@ app.post('/api/tasks/:id/accept', async (req, res) => {
     task,
     message: `Task accepted! ${task.assignedByName || 'The assigner'} has been notified.`,
   });
+});
+
+// Start Work = sets status to 'in_progress' + starts task timer in one step (requires Attendance IN)
+app.post('/api/tasks/:id/start-work', async (req, res) => {
+  const actor = req.user!;
+  const taskId = String(req.params.id);
+  const task = await store.getTask(taskId);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  if (task.assigneeUid !== actor.uid && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only the assigned employee can start work on this task.' });
+    return;
+  }
+  if (['completed_pending_review', 'approved', 'completed', 'rejected'].includes(task.status)) {
+    res.status(400).json({ error: 'This task cannot be started in its current status.' });
+    return;
+  }
+
+  if (actor.role !== 'admin') {
+    const att = await store.getAttendance(actor.uid, todayDateKey());
+    if (!att || att.status !== 'in') {
+      res.status(400).json({
+        error: 'Press IN on Attendance before starting work — task timers need it.',
+      });
+      return;
+    }
+  }
+
+  const now = new Date().toISOString();
+  if (task.timerRunning && task.timerStartedAt) {
+    res.json({ ok: true, duplicate: true, task, message: 'Timer is already running on this task.' });
+    return;
+  }
+
+  await pauseAllRunningTimersForUser(actor, 'switch', now, task.id);
+
+  const wasResumed = task.status === 'in_progress' || (task.loggedSeconds || 0) > 0;
+  task.status = 'in_progress';
+  if (!task.acceptedAt) task.acceptedAt = now;
+  if (!task.readAt) {
+    task.readByUid = actor.uid;
+    task.readByName = actor.displayName;
+    task.readAt = now;
+  }
+  task.timerRunning = true;
+  task.timerStartedAt = now;
+  task.updatedAt = now;
+
+  const actionText = wasResumed
+    ? `Status changed to "In Progress". Timer resumed by ${actor.displayName}.`
+    : `Status changed to "In Progress". Timer started by ${actor.displayName}.`;
+  appendTaskHistory(task, actor, actionText, 'in_progress');
+  await store.saveTask(task);
+
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: task.assignedByUid,
+    message: `${actionText} (${task.title})`,
+  });
+
+  res.json({ ok: true, duplicate: false, task, message: 'Work started and task timer is running.' });
+});
+
+// Pause / Stop task timer
+app.post('/api/tasks/:id/pause-timer', async (req, res) => {
+  const actor = req.user!;
+  const taskId = String(req.params.id);
+  const task = await store.getTask(taskId);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  if (task.department === 'hr' && !isHrTeamMember(actor) && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+  if (task.assigneeUid !== actor.uid && actor.role !== 'admin') {
+    res.status(403).json({ error: 'Only the assigned employee can pause this task timer.' });
+    return;
+  }
+  if (!task.timerRunning) {
+    res.json({ ok: true, duplicate: true, task, message: 'Timer is already paused.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  stopRunningTimerOnTask(task, now);
+  const totalLabel = formatLoggedDurationShort(task.loggedSeconds || 0);
+  const actionText = `Timer paused for a break by ${actor.displayName}. Logged ${totalLabel}.`;
+  task.updatedAt = now;
+  appendTaskHistory(task, actor, actionText, task.status);
+  await store.saveTask(task);
+
+  await store.addAudit({
+    category: 'task',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: task.assignedByUid,
+    message: `${actionText} (${task.title})`,
+  });
+
+  res.json({ ok: true, duplicate: false, task, message: `Timer paused. Total logged: ${totalLabel}.` });
 });
 
 // Forward / Reassign an assigned task to another employee (available to every department for tasks they received/assigned)
@@ -2313,13 +2557,28 @@ app.post('/api/tasks/:id/complete', async (req, res) => {
   const note = typeof req.body?.comment === 'string' ? req.body.comment.trim() : undefined;
   const nextSubmission = (task.submissionCount || 0) + 1;
 
+  const hadRunningTimer = Boolean(task.timerRunning);
+  if (hadRunningTimer) {
+    stopRunningTimerOnTask(task, now);
+  }
+  const totalLabel = formatLoggedDurationShort(task.loggedSeconds || 0);
+
   task.status = 'completed_pending_review';
   task.completedByUid = actor.uid;
   task.completedByName = actor.displayName;
   task.completedAt = now;
   task.submissionCount = nextSubmission;
   task.updatedAt = now;
-  appendTaskHistory(task, actor, 'Marked as Complete → Pending Review', 'completed_pending_review', note);
+  if (hadRunningTimer) {
+    appendTaskHistory(
+      task,
+      actor,
+      `Timer ended by ${actor.displayName}. Logged ${totalLabel}. Status changed to "Submitted for Review".`,
+      'completed_pending_review',
+      note
+    );
+  }
+  appendTaskHistory(task, actor, 'Submitted for PM review.', 'completed_pending_review', !hadRunningTimer ? note : undefined);
 
   await store.saveTask(task);
 
@@ -3584,6 +3843,7 @@ app.post('/api/attendance/punch', async (req, res) => {
       return;
     }
     rec.status = 'on_break';
+    await pauseAllRunningTimersForUser(actor, 'break', now);
   } else if (action === 'break_end') {
     if (rec.status !== 'on_break') {
       res.status(400).json({ error: 'No active break to end.' });
@@ -3597,6 +3857,7 @@ app.post('/api/attendance/punch', async (req, res) => {
     }
     rec.status = 'out';
     rec.outTime = now;
+    await pauseAllRunningTimersForUser(actor, 'out', now);
   }
 
   rec.manualLoggedOverride = false;

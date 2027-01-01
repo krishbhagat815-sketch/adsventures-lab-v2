@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, type DepartmentWorkspaceResponse } from '../api';
+import { CreativeMemberWorkspace } from '../components/CreativeMemberWorkspace';
 import { broadcastTaskSync } from '../components/liveSync';
 import { NotificationBell, NotificationsPanel } from '../components/NotificationBell';
 import { RefreshPageButton } from '../components/RefreshPageButton';
@@ -163,6 +164,29 @@ export function DynamicDepartmentDashboard({
           </div>
         </div>
       </div>
+    );
+  }
+
+  const deptSlugLower = (ws.department.slug || '').toLowerCase();
+  const isCreativeRole = Boolean(
+    portalUser && ['sr_ve', 'jr_ve', 'sr_gd', 'jr_gd'].includes(portalUser.role)
+  );
+  const isCreativeDept =
+    deptSlugLower === 'video_editing' ||
+    deptSlugLower === 'graphic_design' ||
+    deptSlugLower === 'video_editor' ||
+    deptSlugLower === 'graphic_designer' ||
+    deptSlugLower === 'video_editors' ||
+    deptSlugLower === 'graphic_designers' ||
+    deptSlugLower === 'editing' ||
+    deptSlugLower === 'editors';
+  if (isCreativeDept || isCreativeRole) {
+    return (
+      <CreativeMemberWorkspace
+        ws={ws}
+        onNavigate={onNavigate}
+        onRefreshWorkspace={loadWorkspace}
+      />
     );
   }
 

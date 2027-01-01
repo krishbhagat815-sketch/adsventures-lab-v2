@@ -441,9 +441,22 @@ export interface TaskItem {
   rejectionReason?: string | null;
   revisionCount?: number;
   submissionCount?: number;
+  timerRunning?: boolean;
+  timerStartedAt?: string | null;
+  loggedSeconds?: number;
   history?: TaskHistoryEntry[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface UserActivityEvent {
+  id: string;
+  kind: 'timer' | 'review' | 'status' | 'task' | 'attendance';
+  message: string;
+  actorName: string;
+  taskId?: string | null;
+  taskTitle?: string | null;
+  timestamp: string;
 }
 
 export type NotificationType =
