@@ -8,6 +8,7 @@ import {
   FolderKanban,
   Hourglass,
   Send,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -20,7 +21,7 @@ import {
 } from 'recharts';
 import { api, type AnalyticsResponse } from '../api';
 import type { PageKey } from '../components/Layout';
-import { subscribeTaskSync } from '../components/liveSync';
+import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { TaskSyncBoard } from '../components/TaskSyncBoard';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_META, type AttendanceAction, type AttendanceRecord, type TaskItem, type WorkflowItem } from '../types';
@@ -603,24 +604,62 @@ export function DashboardPage({
                 const stageNum = STAGE_INDEX[wf.stage] || 1;
                 const pct = Math.round((stageNum / 15) * 100);
                 const onTrack = pct >= 40;
+                const canDeleteWf = ['admin', 'sr_pm', 'jr_pm'].includes(user.role);
                 return (
-                  <button
+                  <div
                     key={wf.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onNavigate('workflow')}
-                    className="w-full rounded-xl border border-[#e8edf1] bg-[#fafbfc] p-3.5 text-left transition hover:border-[#c8d4de] hover:bg-white"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onNavigate('workflow');
+                      }
+                    }}
+                    className="w-full cursor-pointer rounded-xl border border-[#e8edf1] bg-[#fafbfc] p-3.5 text-left transition hover:border-[#c8d4de] hover:bg-white"
                   >
                     <div className="flex items-center justify-between gap-2 text-[10.5px] text-[#738391]">
                       <span>
                         ✓ {wf.assets.length} uploaded · {pct}% · {wf.stage.replace(/_/g, ' ')}
                       </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          onTrack ? 'bg-[#e3f2ea] text-[#177045]' : 'bg-[#edf1f4] text-[#5c6f7f]'
-                        }`}
-                      >
-                        {onTrack ? 'On track' : 'In progress'}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            onTrack ? 'bg-[#e3f2ea] text-[#177045]' : 'bg-[#edf1f4] text-[#5c6f7f]'
+                          }`}
+                        >
+                          {onTrack ? 'On track' : 'In progress'}
+                        </span>
+                        {canDeleteWf && (
+                          <button
+                            type="button"
+                            title={`Delete "${wf.clientName}: ${wf.title}"`}
+                            aria-label={`Delete ${wf.title}`}
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              if (
+                                !window.confirm(
+                                  `Delete "${wf.clientName}: ${wf.title}"?\n\nThis will permanently remove this project item.`
+                                )
+                              ) {
+                                return;
+                              }
+                              setError('');
+                              try {
+                                await api.deleteWorkflow(wf.id);
+                                setWorkflows((prev) => prev.filter((item) => item.id !== wf.id));
+                                broadcastTaskSync();
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'Unable to delete project item.');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="mt-1.5 flex items-baseline justify-between gap-2">
                       <span className="truncate text-[13px] font-bold text-[#16232e]">{wf.clientName}</span>
@@ -632,7 +671,7 @@ export function DashboardPage({
                     <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#e3e9ee]">
                       <div className="h-full rounded-full bg-[#4e6c87]" style={{ width: `${pct}%` }} />
                     </div>
-                  </button>
+                  </div>
                 );
               })
             )}
