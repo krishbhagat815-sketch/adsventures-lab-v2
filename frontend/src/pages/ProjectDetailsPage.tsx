@@ -47,10 +47,7 @@ export type ProjectDetailTab =
 
 const TABS: { key: ProjectDetailTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'overview', label: 'Overview', Icon: FileBarChart2 },
-  { key: 'team', label: 'Team Members', Icon: Users },
-  { key: 'tasks', label: 'Tasks', Icon: CheckSquare },
   { key: 'reels', label: 'Reel Production', Icon: Film },
-  { key: 'timeline', label: 'Production Timeline', Icon: Calendar },
   { key: 'delays', label: 'Delayed Tasks', Icon: AlertTriangle },
   { key: 'uploads', label: 'Upload Tracking', Icon: Upload },
   { key: 'notifications', label: 'Notifications', Icon: Bell },
