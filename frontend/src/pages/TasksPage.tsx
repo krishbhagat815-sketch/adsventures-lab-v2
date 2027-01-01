@@ -1,11 +1,11 @@
 import { AlertCircle, CheckCircle2, Clock, Eye, Forward, Plus, RotateCcw, Search, ShieldAlert, Trash2, X, XCircle } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { api } from '../api';
+import { api, type DynamicDepartmentSummary } from '../api';
 import { A4NoteSheetModal, A4NoteTrigger } from '../components/A4NoteSheetModal';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { TaskSyncBoard } from '../components/TaskSyncBoard';
 import { useAuth } from '../context/AuthContext';
-import { ROLE_META, type ClientRecord, type Department, type TaskItem, type TaskPriority, type TaskStatus, type WorkflowItem } from '../types';
+import { ROLE_META, type ClientRecord, type TaskItem, type TaskPriority, type TaskStatus, type WorkflowItem } from '../types';
 
 const TASK_TABS = [
   'All',
@@ -55,6 +55,7 @@ export function TasksPage({
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [clients, setClients] = useState<ClientRecord[]>([]);
+  const [departments, setDepartments] = useState<DynamicDepartmentSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -113,14 +114,20 @@ export function TasksPage({
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [tk, wf, cl] = await Promise.all([
+      const [tk, wf, cl, dp] = await Promise.all([
         api.tasks(),
         user?.role === 'hr_manager' ? Promise.resolve({ workflows: [] }) : api.workflows().catch(() => ({ workflows: [] })),
         user?.role === 'hr_manager' ? Promise.resolve({ clients: [] }) : api.clients().catch(() => ({ clients: [] })),
+        user?.role === 'admin'
+          ? api.admin.departments().catch(() => ({ departments: [] as DynamicDepartmentSummary[] }))
+          : user?.role === 'hr_manager'
+            ? api.hr.departments().catch(() => ({ departments: [] as DynamicDepartmentSummary[] }))
+            : Promise.resolve({ departments: [] as DynamicDepartmentSummary[] }),
       ]);
       setTasks(tk.tasks);
       setWorkflows(wf.workflows);
       setClients(cl.clients.filter((c) => c.status === 'Active'));
+      setDepartments(dp.departments);
     } catch (err) {
       if (!silent) {
         setError(err instanceof Error ? err.message : 'Unable to load tasks.');
@@ -237,6 +244,74 @@ export function TasksPage({
   const userMap = useMemo(() => new Map(users.map((u) => [u.uid, u])), [users]);
   const wfMap = useMemo(() => new Map(workflows.map((w) => [w.id, w])), [workflows]);
 
+  const formatDeptName = useCallback(
+    (slug: string): string => {
+      if (slug === 'social_media_marketing' || slug === 'digital_marketing') return 'Digital Marketing';
+      if (slug === 'hr') return 'Human Resource';
+      if (slug === 'project_management') return 'Project Management';
+      if (slug === 'graphic_design') return 'Graphic Design';
+      if (slug === 'video_editing') return 'Video Editing';
+      if (slug === 'videography') return 'Videography';
+      if (slug === 'creative_production') return 'Creative Production';
+      const match = departments.find((d) => d.slug === slug);
+      if (match?.name) return match.name;
+      return slug.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    },
+    [departments]
+  );
+
+  const resolveTaskDeptSlug = useCallback(
+    (t: TaskItem): string => {
+      if (t.assigneeDepartmentSlug) return t.assigneeDepartmentSlug;
+      const assignee = userMap.get(t.assigneeUid);
+      if (assignee) return deptSlugOf(assignee);
+      if (t.assigneeRole === 'sr_dmm' || t.assigneeRole === 'jr_dmm') return 'social_media_marketing';
+      if (t.assigneeRole === 'sr_gd' || t.assigneeRole === 'jr_gd') return 'graphic_design';
+      if (t.assigneeRole === 'sr_ve' || t.assigneeRole === 'jr_ve') return 'video_editing';
+      if (t.assigneeRole === 'sr_vg' || t.assigneeRole === 'jr_vg') return 'videography';
+      if (t.assigneeRole === 'sr_pm' || t.assigneeRole === 'jr_pm') return 'project_management';
+      if (t.assigneeRole === 'hr_manager') return 'hr';
+      return t.department;
+    },
+    [userMap, deptSlugOf]
+  );
+
+  const filterDeptOptions = useMemo(() => {
+    const canSeeHr = user?.role === 'admin' || user?.role === 'hr_manager';
+    const bySlug = new Map<string, string>();
+    const add = (slug?: string | null, explicitName?: string) => {
+      if (!slug || slug === 'client' || slug === 'executive') return;
+      if (slug === 'hr' && !canSeeHr) return;
+      const label =
+        explicitName && !(slug === 'social_media_marketing' && explicitName.toLowerCase() === 'social media marketing')
+          ? explicitName
+          : formatDeptName(slug);
+      if (!bySlug.has(slug)) bySlug.set(slug, label);
+    };
+
+    // Core departments always visible
+    add('project_management', 'Project Management');
+    add('social_media_marketing', 'Digital Marketing');
+    add('graphic_design', 'Graphic Design');
+    add('video_editing', 'Video Editing');
+    add('videography', 'Videography');
+    if (canSeeHr) add('hr', 'Human Resource');
+
+    // Dynamic DB departments (for Admin/HR)
+    for (const d of departments) add(d.slug, d.name);
+
+    // Every department represented by users & tasks (includes custom departments for all roles)
+    for (const u of users) {
+      if (u.role === 'client' || u.role === 'admin') continue;
+      add(deptSlugOf(u));
+    }
+    for (const t of tasks) add(resolveTaskDeptSlug(t));
+
+    return Array.from(bySlug.entries())
+      .map(([slug, label]) => ({ slug, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [user?.role, departments, users, tasks, deptSlugOf, resolveTaskDeptSlug, formatDeptName]);
+
   const today = new Date().toISOString().slice(0, 10);
   const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 
@@ -267,7 +342,10 @@ export function TasksPage({
           return false;
         }
       }
-      if (deptFilter !== 'all' && task.department !== deptFilter) return false;
+      if (deptFilter !== 'all') {
+        const taskSlug = resolveTaskDeptSlug(task);
+        if (taskSlug !== deptFilter && task.department !== deptFilter) return false;
+      }
       if (clientFilter !== 'all' && clientName !== clientFilter) return false;
       if (memberFilter !== 'all' && task.assigneeUid !== memberFilter) return false;
       if (priorityFilter !== 'all' && task.priority !== priorityFilter) return false;
@@ -287,7 +365,7 @@ export function TasksPage({
       if (activeTab === 'Extra Tasks' && Boolean(task.workflowId)) return false;
       return true;
     });
-  }, [rows, search, deptFilter, clientFilter, memberFilter, priorityFilter, activeTab, today, tomorrow]);
+  }, [rows, search, deptFilter, clientFilter, memberFilter, priorityFilter, activeTab, today, tomorrow, resolveTaskDeptSlug]);
 
   const clearFilters = () => {
     setSearch('');
@@ -528,10 +606,11 @@ export function TasksPage({
 
         <select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">
           <option value="all">All departments</option>
-          <option value="digital_marketing">Digital Marketing</option>
-          <option value="project_management">Project Management</option>
-          <option value="creative_production">Creative Production</option>
-          {(user?.role === 'admin' || user?.role === 'hr_manager') && <option value="hr">Human Resource</option>}
+          {filterDeptOptions.map((d) => (
+            <option key={d.slug} value={d.slug}>
+              {d.label}
+            </option>
+          ))}
         </select>
 
         <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className="rounded-xl border border-[#dce3e9] bg-white px-3 py-2 text-[12px] font-medium text-[#2c3f4e]">
@@ -603,7 +682,7 @@ export function TasksPage({
               <tbody className="divide-y divide-[#edf1f4]">
                 {filtered.map(({ task, clientName, contentType, assignee, assignedBy, clientStatus, round }) => {
                   const badge = INTERNAL_STATUS_BADGE[task.status];
-                  const deptLabel = (task.department as Department).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                  const deptLabel = formatDeptName(resolveTaskDeptSlug(task));
                   const assignedByLabel =
                     assignedBy?.displayName || task.assignedByName || ROLE_META[task.assignedByRole].short;
                   const assignedToLabel =
