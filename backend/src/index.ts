@@ -2618,19 +2618,30 @@ app.post('/api/tasks/:id/complete', async (req, res) => {
           const numStr = String(reel.reelNumber).padStart(2, '0');
           const nextTitle = trimmed || `${nextType === 'post' ? 'Post' : 'Reel'} ${numStr}`;
           const nextNamed = trimmed.length > 0;
-          if (nextTitle !== reel.title || nextType !== (reel.contentType || 'reel') || nextNamed !== Boolean(reel.floorPlanNamed)) {
+          const rawDate = typeof raw.scheduledUploadDate === 'string' ? raw.scheduledUploadDate.trim() : '';
+          const nextUploadDate =
+            raw.scheduledUploadDate !== undefined
+              ? (/^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null)
+              : (reel.scheduledUploadDate ?? null);
+          if (
+            nextTitle !== reel.title ||
+            nextType !== (reel.contentType || 'reel') ||
+            nextNamed !== Boolean(reel.floorPlanNamed) ||
+            nextUploadDate !== (reel.scheduledUploadDate ?? null)
+          ) {
             const updatedReel = {
               ...reel,
               title: nextTitle,
               contentType: nextType,
               floorPlanNamed: nextNamed,
+              scheduledUploadDate: nextUploadDate,
               updatedAt: now,
               history: [
                 ...(reel.history || []),
                 {
                   id: `rh_${Date.now()}_${reel.reelNumber}`,
                   action: nextNamed
-                    ? `Floor Plan submitted: ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr} named "${nextTitle}"`
+                    ? `Floor Plan submitted: ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr} named "${nextTitle}"${nextUploadDate ? ` (Upload: ${nextUploadDate})` : ''}`
                     : `Floor Plan entry left blank for ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr}`,
                   stage: reel.stage,
                   actorUid: actor.uid,

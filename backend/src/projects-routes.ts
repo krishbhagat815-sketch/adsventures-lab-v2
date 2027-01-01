@@ -9,6 +9,7 @@ import {
   ProjectDelayRecord,
   ProjectManualCompletionAudit,
   ProjectRecord,
+  ProjectReelCalendarEvent,
   ProjectReelItem,
   ProjectsDashboardCounts,
   ProjectStatus,
@@ -311,6 +312,55 @@ export function createProjectsRouter(): Router {
         })),
       }));
     res.json({ projects: visible });
+  });
+
+  // Scheduled Reel/Post Upload Dates from Floor Plan -> Calendar auto-sync
+  router.get('/calendar-events', async (req, res) => {
+    const actor = req.user!;
+    if (actor.role === 'client' || actor.role === 'hr_manager' || actor.department === 'hr' || actor.departmentSlug === 'hr') {
+      res.json({ events: [] as ProjectReelCalendarEvent[] });
+      return;
+    }
+    const [allProjects, allReels, allTasks] = await Promise.all([
+      store.listProjects(),
+      store.listProjectReels(),
+      store.listTasks(),
+    ]);
+    const myTaskProjectIds = new Set(
+      allTasks.filter((t) => t.assigneeUid === actor.uid && t.projectId).map((t) => t.projectId!)
+    );
+    const reelsByProj = new Map<string, ProjectReelItem[]>();
+    for (const r of allReels) {
+      const list = reelsByProj.get(r.projectId) || [];
+      list.push(r);
+      reelsByProj.set(r.projectId, list);
+    }
+
+    const events: ProjectReelCalendarEvent[] = [];
+    for (const p of allProjects) {
+      const pReels = reelsByProj.get(p.id) || [];
+      if (!canViewProject(actor, p, pReels, myTaskProjectIds.has(p.id))) continue;
+      for (const r of pReels) {
+        if (!r.scheduledUploadDate || !DATE_RE.test(r.scheduledUploadDate)) continue;
+        events.push({
+          id: `reel_up_${r.id}`,
+          projectId: p.id,
+          projectName: p.name,
+          clientName: p.clientName,
+          reelId: r.id,
+          reelNumber: r.reelNumber,
+          contentType: r.contentType === 'post' ? 'post' : 'reel',
+          title: r.title,
+          uploadDate: r.scheduledUploadDate,
+          stage: r.stage,
+          assignedEmployeeRole: r.assignedEmployeeRole ?? null,
+          assignedEmployeeName: r.assignedEmployeeName ?? null,
+          done: isReelDone(r),
+        });
+      }
+    }
+    events.sort((a, b) => a.uploadDate.localeCompare(b.uploadDate) || a.reelNumber - b.reelNumber);
+    res.json({ events });
   });
 
   // List Projects + Dashboard Summary Cards + Automatic Deadline Reminders
@@ -760,6 +810,7 @@ export function createProjectsRouter(): Router {
       assignedEmployeeUid: z.string().nullable().optional(),
       startDate: z.string().regex(DATE_RE).optional(),
       deadline: z.string().regex(DATE_RE).optional(),
+      scheduledUploadDate: z.string().regex(DATE_RE).or(z.literal('')).nullable().optional(),
       note: z.string().max(600).optional(),
     });
     const parsed = schema.safeParse(req.body);
@@ -793,6 +844,10 @@ export function createProjectsRouter(): Router {
           : reel.floorPlanNamed,
       startDate: parsed.data.startDate ?? reel.startDate,
       deadline: parsed.data.deadline ?? reel.deadline,
+      scheduledUploadDate:
+        parsed.data.scheduledUploadDate !== undefined
+          ? (parsed.data.scheduledUploadDate?.trim() || null)
+          : reel.scheduledUploadDate,
       updatedAt: now,
     };
 
@@ -1280,6 +1335,7 @@ export function createProjectsRouter(): Router {
             reelId: z.string().min(1),
             title: z.string().max(160),
             contentType: z.enum(['reel', 'post']).optional(),
+            scheduledUploadDate: z.string().regex(DATE_RE).or(z.literal('')).nullable().optional(),
           })
         )
         .min(1),
@@ -1303,21 +1359,31 @@ export function createProjectsRouter(): Router {
       const numStr = String(reel.reelNumber).padStart(2, '0');
       const nextTitle = trimmed || `${nextType === 'post' ? 'Post' : 'Reel'} ${numStr}`;
       const nextNamed = trimmed.length > 0;
+      const nextUploadDate =
+        entry.scheduledUploadDate !== undefined
+          ? (entry.scheduledUploadDate?.trim() || null)
+          : (reel.scheduledUploadDate ?? null);
 
-      if (nextTitle !== reel.title || nextType !== (reel.contentType || 'reel') || nextNamed !== Boolean(reel.floorPlanNamed)) {
+      if (
+        nextTitle !== reel.title ||
+        nextType !== (reel.contentType || 'reel') ||
+        nextNamed !== Boolean(reel.floorPlanNamed) ||
+        nextUploadDate !== (reel.scheduledUploadDate ?? null)
+      ) {
         const updated: ProjectReelItem = {
           ...reel,
           title: nextTitle,
           contentType: nextType,
           floorPlanNamed: nextNamed,
+          scheduledUploadDate: nextUploadDate,
           updatedAt: now,
           history: [
             ...(reel.history || []),
             {
               id: `rh_${Date.now()}_${reel.reelNumber}`,
               action: nextNamed
-                ? `Floor Plan updated: ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr} named "${nextTitle}"`
-                : `Floor Plan draft cleared for ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr}`,
+                ? `Floor Plan updated: ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr} named "${nextTitle}"${nextUploadDate ? ` (Upload: ${nextUploadDate})` : ''}`
+                : `Floor Plan draft updated for ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr}${nextUploadDate ? ` (Upload: ${nextUploadDate})` : ''}`,
               stage: reel.stage,
               actorUid: actor.uid,
               actorName: actor.displayName,

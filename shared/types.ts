@@ -1236,6 +1236,8 @@ export interface ProjectReelItem {
   contentType?: 'reel' | 'post';
   /** True once a custom title has been explicitly saved in the Floor Plan editor. */
   floorPlanNamed?: boolean;
+  /** Scheduled uploading date (YYYY-MM-DD) chosen in Floor Plan — auto-shown on Calendar. */
+  scheduledUploadDate?: string | null;
   stage: ReelStage;
   scriptStatus: 'Pending' | 'In Progress' | 'Completed';
   shootingStatus: 'Pending' | 'In Progress' | 'Completed';
@@ -1256,6 +1258,22 @@ export interface ProjectReelItem {
   history: ProjectReelHistoryEntry[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ProjectReelCalendarEvent {
+  id: string;
+  projectId: string;
+  projectName: string;
+  clientName: string;
+  reelId: string;
+  reelNumber: number;
+  contentType: 'reel' | 'post';
+  title: string;
+  uploadDate: string; // YYYY-MM-DD
+  stage: ReelStage;
+  assignedEmployeeRole: Role | null;
+  assignedEmployeeName: string | null;
+  done: boolean;
 }
 
 export function isFloorPlanTask(task: Pick<TaskItem, 'taskCategory' | 'projectId'> | null | undefined): boolean {

@@ -20,6 +20,7 @@ import {
   ROLE_META,
   type CalendarSharingInfo,
   type PersonalCalendarNote,
+  type ProjectReelCalendarEvent,
   type Role,
   type SharedCalendarNote,
   type TaskItem,
@@ -146,6 +147,7 @@ export function GoogleCalendarView() {
   const [filter, setFilter] = useState<'all' | CalCategory>('all');
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
+  const [reelUploads, setReelUploads] = useState<ProjectReelCalendarEvent[]>([]);
   const [personalNotes, setPersonalNotes] = useState<PersonalCalendarNote[]>([]);
   const [sharedNotes, setSharedNotes] = useState<SharedCalendarNote[]>([]);
   const [sharingInfo, setSharingInfo] = useState<CalendarSharingInfo | null>(null);
@@ -205,6 +207,7 @@ export function GoogleCalendarView() {
     }).catch(() => {});
     if (user?.role !== 'hr_manager') {
       api.workflows().then((r) => setWorkflows(r.workflows)).catch(() => {});
+      api.projects.calendarEvents().then((r) => setReelUploads(r.events)).catch(() => {});
     }
   }, [user?.role]);
 
@@ -346,8 +349,24 @@ export function GoogleCalendarView() {
         color: sn.color || '#4f46e5',
       });
     }
+    for (const u of reelUploads) {
+      const label = `${u.contentType === 'post' ? 'Post' : 'Reel'} ${String(u.reelNumber).padStart(2, '0')}`;
+      out.push({
+        id: u.id,
+        title: `${u.clientName}: ${label} — ${u.title}`,
+        date: u.uploadDate,
+        category: 'workflow',
+        subtitle: `Floor Plan Upload · ${u.projectName}`,
+        ownerRole: u.assignedEmployeeRole || 'sr_dmm',
+        statusLabel: u.done ? 'uploaded' : u.stage.replace(/_/g, ' '),
+        done: u.done,
+        description: `Project: ${u.projectName} (${u.projectId})\n${label}: ${u.title}\nScheduled Upload Date: ${u.uploadDate}${u.assignedEmployeeName ? `\nAssigned: ${u.assignedEmployeeName}` : ''}`,
+        clientName: u.clientName,
+        color: u.done ? '#137333' : '#8430ce',
+      });
+    }
     return filter === 'all' ? out : out.filter((e) => e.category === filter);
-  }, [tasks, workflows, personalNotes, sharedNotes, hiddenSharedOwners, filter, user?.role, users]);
+  }, [tasks, workflows, reelUploads, personalNotes, sharedNotes, hiddenSharedOwners, filter, user?.role, users]);
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalEvent[]>();

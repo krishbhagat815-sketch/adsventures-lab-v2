@@ -26,6 +26,7 @@ import type {
   ProjectDetailsBundle,
   ProjectManualCompletionAudit,
   ProjectDelayRecord,
+  ProjectReelCalendarEvent,
   ProjectReelItem,
   ProjectsDashboardCounts,
   ProjectStatus,
@@ -493,7 +494,7 @@ export const api = {
   completeTask: (
     id: string,
     comment?: string,
-    floorPlanEntries?: { reelId: string; title: string; contentType: 'reel' | 'post' }[]
+    floorPlanEntries?: { reelId: string; title: string; contentType: 'reel' | 'post'; scheduledUploadDate?: string | null }[]
   ) =>
     request<{ ok: boolean; duplicate: boolean; task: TaskItem; message: string }>(
       `/api/tasks/${encodeURIComponent(id)}/complete`,
@@ -838,6 +839,8 @@ export const api = {
       }>('/api/projects/options'),
     list: () =>
       request<{ projects: ProjectSummaryView[]; counts: ProjectsDashboardCounts; today: string }>('/api/projects'),
+    calendarEvents: () =>
+      request<{ events: ProjectReelCalendarEvent[] }>('/api/projects/calendar-events'),
     get: (id: string) =>
       request<ProjectDetailsBundle>(`/api/projects/${encodeURIComponent(id)}`),
     create: (body: {
@@ -901,7 +904,7 @@ export const api = {
       ),
     saveFloorPlan: (
       projectId: string,
-      entries: { reelId: string; title: string; contentType: 'reel' | 'post' }[]
+      entries: { reelId: string; title: string; contentType: 'reel' | 'post'; scheduledUploadDate?: string | null }[]
     ) =>
       request<{
         ok: boolean;

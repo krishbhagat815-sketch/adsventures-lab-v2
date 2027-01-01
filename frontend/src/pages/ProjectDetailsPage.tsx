@@ -578,6 +578,11 @@ export function ProjectDetailsPage({
                       <td className="px-3 py-2.5">
                         <div className="font-bold text-[#16232e]">{r.contentType === 'post' ? 'Post' : 'Reel'} {String(r.reelNumber).padStart(2, '0')}</div>
                         <div className="text-[10.5px] text-[#738391]">{r.title}</div>
+                        {r.scheduledUploadDate && (
+                          <div className="mt-0.5 inline-flex items-center gap-1 rounded bg-[#f3e8fd] px-1.5 py-0.5 text-[10px] font-bold text-[#7627bb]">
+                            Upload: {r.scheduledUploadDate}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-2.5">
                         <select
@@ -768,6 +773,7 @@ export function ProjectDetailsPage({
                     <div className="font-bold text-[#16232e]">{r.contentType === 'post' ? 'Post' : 'Reel'} {String(r.reelNumber).padStart(2, '0')} — {r.title}</div>
                     <div className="text-[10.5px] text-[#738391]">
                       Stage: <span className="capitalize">{r.stage.replace(/_/g, ' ')}</span>
+                      {r.scheduledUploadDate && ` · Scheduled Upload: ${r.scheduledUploadDate}`}
                       {r.uploadedAt && ` · Uploaded ${new Date(r.uploadedAt).toLocaleString()} by ${r.uploadedByName}`}
                     </div>
                   </div>

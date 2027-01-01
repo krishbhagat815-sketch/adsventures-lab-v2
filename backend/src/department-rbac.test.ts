@@ -2869,22 +2869,36 @@ test('Dynamic Dept 40: Floor Plan task requires DMM to name all reels/posts befo
     body: {
       comment: 'All reels and posts named',
       floorPlanEntries: [
-        { reelId: r1.id, title: 'Launch Teaser Hook', contentType: 'reel' },
-        { reelId: r2.id, title: 'Product Benefits Carousel', contentType: 'post' },
-        { reelId: r3.id, title: 'Founder Q&A Behind the Scenes', contentType: 'reel' },
+        { reelId: r1.id, title: 'Launch Teaser Hook', contentType: 'reel', scheduledUploadDate: '2027-04-16' },
+        { reelId: r2.id, title: 'Product Benefits Carousel', contentType: 'post', scheduledUploadDate: '2027-04-18' },
+        { reelId: r3.id, title: 'Founder Q&A Behind the Scenes', contentType: 'reel', scheduledUploadDate: '2027-04-20' },
       ],
     },
   });
   assert.equal(submitOk.status, 200);
   assert.equal(submitOk.data.task.status, 'completed_pending_review');
 
-  // Verify Project Details reflects all updated names & Post type!
+  // Verify Project Details reflects all updated names, Post type & Upload dates!
   const details = (await req(`/api/projects/${pid}`, { token: srPmToken })).data;
-  const byNum = new Map<number, { title: string; contentType?: string }>(
-    details.reels.map((x: { reelNumber: number; title: string; contentType?: string }) => [x.reelNumber, x])
+  const byNum = new Map<number, { title: string; contentType?: string; scheduledUploadDate?: string | null }>(
+    details.reels.map((x: { reelNumber: number; title: string; contentType?: string; scheduledUploadDate?: string | null }) => [x.reelNumber, x])
   );
   assert.equal(byNum.get(1)?.title, 'Launch Teaser Hook');
+  assert.equal(byNum.get(1)?.scheduledUploadDate, '2027-04-16');
   assert.equal(byNum.get(2)?.title, 'Product Benefits Carousel');
   assert.equal(byNum.get(2)?.contentType, 'post');
+  assert.equal(byNum.get(2)?.scheduledUploadDate, '2027-04-18');
   assert.equal(byNum.get(3)?.title, 'Founder Q&A Behind the Scenes');
+  assert.equal(byNum.get(3)?.scheduledUploadDate, '2027-04-20');
+
+  // Verify Calendar auto-sync endpoint returns all 3 scheduled upload dates!
+  const calRes = await req('/api/projects/calendar-events', { token: srPmToken });
+  assert.equal(calRes.status, 200);
+  const projEvents = (calRes.data.events as { projectId: string; uploadDate: string; contentType: string; title: string }[])
+    .filter((e) => e.projectId === pid);
+  assert.equal(projEvents.length, 3);
+  assert.equal(projEvents[0].uploadDate, '2027-04-16');
+  assert.equal(projEvents[1].uploadDate, '2027-04-18');
+  assert.equal(projEvents[1].contentType, 'post');
+  assert.equal(projEvents[2].uploadDate, '2027-04-20');
 });
