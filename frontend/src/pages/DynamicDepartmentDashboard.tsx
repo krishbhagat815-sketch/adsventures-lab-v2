@@ -280,10 +280,12 @@ export function DynamicDepartmentDashboard({
           portalUser?.role === 'hr_manager' ||
           portalUser?.department === 'hr' ||
           portalUser?.departmentSlug === 'hr';
+        const isPmManager = Boolean(portalUser && ['sr_pm', 'jr_pm'].includes(portalUser.role));
         const showHrGroup =
           canSee('hr_approvals') ||
           (isHrStaff && (canSee('hr_employees') || canSee('hr_attendance_sheet') || canSee('hr_payroll'))) ||
-          Boolean(portalUser && ['hr_manager', 'sr_pm', 'jr_pm'].includes(portalUser.role) && canSee('hr_reports'));
+          (isPmManager && (canSee('hr_attendance_sheet') || canSee('hr_reports'))) ||
+          Boolean(portalUser && portalUser.role === 'hr_manager' && canSee('hr_reports'));
         const personalItems = [
           { key: 'personal_profile', label: 'Profile', Icon: User },
           { key: 'personal_attendance', label: 'My Attendance', Icon: Clock },
@@ -491,6 +493,19 @@ export function DynamicDepartmentDashboard({
                       </button>
                     )}
                   </>
+                )}
+                {isPmManager && !isHrStaff && canSee('hr_attendance_sheet') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveKey('hr_attendance_sheet');
+                      setMobileOpen(false);
+                    }}
+                    className={sideBtnCls(activeKey === 'hr_attendance_sheet')}
+                  >
+                    <CalendarCheck className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
+                    <span>Attendance Sheet</span>
+                  </button>
                 )}
                 {portalUser && ['hr_manager', 'sr_pm', 'jr_pm'].includes(portalUser.role) && canSee('hr_reports') && (
                   <button

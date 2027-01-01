@@ -356,6 +356,8 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
 
   if (loading) return <div className="card-surface p-8 text-center text-sm text-[#738391]">Loading attendance…</div>;
 
+  const canEditAttendance = user?.role === 'admin' || user?.role === 'hr_manager';
+
   if (mode === 'overview') {
     if (error && !overview) {
       return (
@@ -376,7 +378,14 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
       <div className="space-y-4">
         <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-5">
           <div>
-            <h2 className="text-[15px] font-bold text-[#16232e]">Employee Attendance Sheet</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[15px] font-bold text-[#16232e]">Employee Attendance Sheet</h2>
+              {!canEditAttendance && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#d2e3fc] bg-[#eef4ff] px-2.5 py-0.5 text-[10.5px] font-bold text-[#1967d2]">
+                  <Eye className="h-3 w-3" /> View Only (Read-Only)
+                </span>
+              )}
+            </div>
             <p className="text-xs text-[#738391]">
               Auto-syncs every 10s. Logged Time, Full Day &amp; Half Day calculate automatically from IN / BREAK / OUT.
             </p>
@@ -542,14 +551,16 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                                 {ls.paidLeaveRemaining} left
                               </span>
                             )}
-                            <button
-                              type="button"
-                              title="Manually add or edit Paid Leave Left"
-                              onClick={() => openPaidLeaveEdit(ls)}
-                              className="rounded-md border border-[#dce3e9] bg-white p-1 text-[#4e6c87] transition hover:bg-[#f4f7f9] hover:text-[#16232e]"
-                            >
-                              <Pencil className="h-3 w-3" />
-                            </button>
+                            {canEditAttendance && (
+                              <button
+                                type="button"
+                                title="Manually add or edit Paid Leave Left"
+                                onClick={() => openPaidLeaveEdit(ls)}
+                                className="rounded-md border border-[#dce3e9] bg-white p-1 text-[#4e6c87] transition hover:bg-[#f4f7f9] hover:text-[#16232e]"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                            )}
                           </div>
                         ) : '—'}
                       </td>
@@ -570,13 +581,15 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEdit(r)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
-                          >
-                            <Pencil className="h-3 w-3" /> Edit
-                          </button>
+                          {canEditAttendance && (
+                            <button
+                              type="button"
+                              onClick={() => openEdit(r)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
+                            >
+                              <Pencil className="h-3 w-3" /> Edit
+                            </button>
+                          )}
                           <button
                             type="button"
                             title="View Employee Monthly Record"
@@ -639,18 +652,30 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                         </div>
                       </td>
                       <td className="px-2.5 py-3 text-center">
-                        <button
-                          type="button"
-                          disabled={probationBusyUid === s.uid}
-                          onClick={() => handleToggleProbation(s)}
-                          className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold transition disabled:opacity-50 ${
-                            s.isProbation
-                              ? 'border-amber-300 bg-amber-100 text-amber-800 hover:bg-amber-200'
-                              : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                          }`}
-                        >
-                          {s.isProbation ? 'Probation (0)' : 'Regular (+1)'}
-                        </button>
+                        {canEditAttendance ? (
+                          <button
+                            type="button"
+                            disabled={probationBusyUid === s.uid}
+                            onClick={() => handleToggleProbation(s)}
+                            className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold transition disabled:opacity-50 ${
+                              s.isProbation
+                                ? 'border-amber-300 bg-amber-100 text-amber-800 hover:bg-amber-200'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {s.isProbation ? 'Probation (0)' : 'Regular (+1)'}
+                          </button>
+                        ) : (
+                          <span
+                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold ${
+                              s.isProbation
+                                ? 'border-amber-300 bg-amber-100 text-amber-800'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {s.isProbation ? 'Probation (0)' : 'Regular (+1)'}
+                          </span>
+                        )}
                       </td>
                       <td className="px-2.5 py-3 text-center font-medium text-[#334656]">{s.totalWorkingDays}</td>
                       <td className="px-2.5 py-3 text-center font-bold text-[#16232e]">{s.attendedWorkingDays}</td>
@@ -663,14 +688,16 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                           <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${s.paidLeaveRemaining > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
                             {s.paidLeaveRemaining}
                           </span>
-                          <button
-                            type="button"
-                            title="Manually add or edit Paid Leave Left"
-                            onClick={() => openPaidLeaveEdit(s)}
-                            className="rounded-md border border-[#dce3e9] bg-white p-1 text-[#4e6c87] transition hover:bg-[#f4f7f9] hover:text-[#16232e]"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
+                          {canEditAttendance && (
+                            <button
+                              type="button"
+                              title="Manually add or edit Paid Leave Left"
+                              onClick={() => openPaidLeaveEdit(s)}
+                              className="rounded-md border border-[#dce3e9] bg-white p-1 text-[#4e6c87] transition hover:bg-[#f4f7f9] hover:text-[#16232e]"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          )}
                         </div>
                       </td>
                       <td className="px-2.5 py-3 text-center">
@@ -752,13 +779,15 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                       <div className="text-[10.5px] font-semibold text-[#157547]">
                         Paid Leave Left
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => openPaidLeaveEdit(empRecord.summary)}
-                        className="inline-flex items-center gap-0.5 rounded border border-[#dce3e9] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
-                      >
-                        <Pencil className="h-2.5 w-2.5" /> Edit
-                      </button>
+                      {canEditAttendance && (
+                        <button
+                          type="button"
+                          onClick={() => openPaidLeaveEdit(empRecord.summary)}
+                          className="inline-flex items-center gap-0.5 rounded border border-[#dce3e9] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
+                        >
+                          <Pencil className="h-2.5 w-2.5" /> Edit
+                        </button>
+                      )}
                     </div>
                     <div className="mt-1 text-lg font-extrabold text-[#157547]">{empRecord.summary.paidLeaveRemaining}</div>
                   </div>

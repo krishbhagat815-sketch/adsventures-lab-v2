@@ -3872,14 +3872,24 @@ app.post('/api/attendance/punch', async (req, res) => {
   res.json({ today: enriched, lateSummary });
 });
 
+function canViewAttendanceSheet(actor: UserProfile): boolean {
+  return (
+    actor.role === 'admin' ||
+    actor.role === 'hr_manager' ||
+    actor.role === 'sr_pm' ||
+    actor.role === 'jr_pm'
+  );
+}
+
 app.get('/api/attendance/overview', async (req, res) => {
   const actor = req.user!;
-  if (actor.role !== 'admin' && actor.role !== 'hr_manager') {
+  if (!canViewAttendanceSheet(actor)) {
     res.status(403).json({
-      error: 'STRICT HR FIREWALL (403): Attendance Sheet is restricted to HR Manager and Admin.',
+      error: 'STRICT HR FIREWALL (403): Attendance Sheet is restricted to HR Manager, Project Managers (read-only), and Admin.',
     });
     return;
   }
+  const isPmReadOnly = actor.role === 'sr_pm' || actor.role === 'jr_pm';
   const date =
     typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
       ? req.query.date
@@ -3899,6 +3909,7 @@ app.get('/api/attendance/overview', async (req, res) => {
   for (const u of users) {
     if (u.role === 'client') continue;
     if (actor.role !== 'admin' && u.role === 'admin') continue;
+    if (isPmReadOnly && isHrTeamMember(u)) continue;
     const empAll = allAttendance.filter((a) => a.uid === u.uid);
     const { enrichedByDate, summary: lateSum } = enrichRecordsWithLateRules(empAll, targetYm);
     lateSummaries[u.uid] = lateSum;
@@ -4173,13 +4184,14 @@ app.put('/api/attendance/employee/:uid/paid-leave', async (req, res) => {
   });
 });
 
-// Monthly employee-wise attendance & paid leave carry-forward sheet (HR / Admin only)
+// Monthly employee-wise attendance & paid leave carry-forward sheet (HR / Admin edit, Sr./Jr. PM read-only)
 app.get('/api/attendance/monthly', async (req, res) => {
   const actor = req.user!;
-  if (!isHrApprover(actor)) {
-    res.status(403).json({ error: 'Only HR Department or Admin can view the monthly attendance & leave balance sheet.' });
+  if (!canViewAttendanceSheet(actor)) {
+    res.status(403).json({ error: 'Only HR Department, Project Managers (read-only), or Admin can view the monthly attendance & leave balance sheet.' });
     return;
   }
+  const isPmReadOnly = actor.role === 'sr_pm' || actor.role === 'jr_pm';
   const month =
     typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
       ? req.query.month
@@ -4192,7 +4204,12 @@ app.get('/api/attendance/monthly', async (req, res) => {
   ]);
 
   const summaries = users
-    .filter((u) => u.role !== 'client' && (actor.role === 'admin' || u.role !== 'admin'))
+    .filter((u) => {
+      if (u.role === 'client') return false;
+      if (actor.role !== 'admin' && u.role === 'admin') return false;
+      if (isPmReadOnly && isHrTeamMember(u)) return false;
+      return true;
+    })
     .map((u) => {
       const leaveSum = computeEmployeeLeaveMonth(u, month, allHrRequests, allAttendance).summary;
       const empAll = allAttendance.filter((a) => a.uid === u.uid);
@@ -4238,7 +4255,7 @@ app.get('/api/attendance/employee/:uid', async (req, res) => {
       ? req.query.month
       : todayDateKey().slice(0, 7);
 
-  if (uid !== actor.uid && !isHrApprover(actor)) {
+  if (uid !== actor.uid && !canViewAttendanceSheet(actor)) {
     res.status(403).json({ error: 'Unauthorized to view another employee\'s attendance record.' });
     return;
   }
@@ -4249,6 +4266,10 @@ app.get('/api/attendance/employee/:uid', async (req, res) => {
   }
   if (actor.role !== 'admin' && target.role === 'admin') {
     res.status(403).json({ error: 'Unauthorized.' });
+    return;
+  }
+  if ((actor.role === 'sr_pm' || actor.role === 'jr_pm') && isHrTeamMember(target)) {
+    res.status(403).json({ error: 'STRICT HR FIREWALL (403): Project Managers cannot view HR employee records.' });
     return;
   }
 

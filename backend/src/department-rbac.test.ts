@@ -2485,3 +2485,44 @@ test('Dynamic Dept 37: HR/Admin can manually add/edit Paid Leave Left (carries f
   assert.equal(resetRes.status, 200);
   assert.equal(resetRes.data.summary.manualPaidLeaveOverride, false);
 });
+
+test('Dynamic Dept 38: Sr. PM and Jr. PM have strictly read-only Attendance Sheet access (HR & Admin hidden, edits blocked 403)', async () => {
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const jrPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  for (const token of [srPmToken, jrPmToken]) {
+    // Can view daily overview, monthly summary, and non-HR employee record
+    const ov = await req('/api/attendance/overview', { token });
+    assert.equal(ov.status, 200);
+    assert.equal(ov.data.records.some((r: any) => r.role === 'admin' || r.role === 'hr_manager'), false);
+
+    const mo = await req('/api/attendance/monthly?month=2027-01', { token });
+    assert.equal(mo.status, 200);
+    assert.equal(mo.data.summaries.some((s: any) => s.role === 'admin' || s.role === 'hr_manager'), false);
+
+    assert.equal((await req('/api/attendance/employee/u_jr_gd?month=2027-01', { token })).status, 200);
+
+    // Strictly blocked from viewing HR employee record (403)
+    assert.equal((await req('/api/attendance/employee/u_hr?month=2027-01', { token })).status, 403);
+
+    // Strictly blocked from ALL attendance edit endpoints (403)
+    assert.equal(
+      (await req('/api/attendance/u_jr_gd/2027-01-01', { method: 'PUT', token, body: { status: 'out', loggedMinutes: 480 } })).status,
+      403
+    );
+    assert.equal(
+      (await req('/api/attendance/probation/u_jr_gd', { method: 'PUT', token, body: { isProbation: true } })).status,
+      403
+    );
+    assert.equal(
+      (await req('/api/attendance/employee/u_jr_gd/paid-leave', { method: 'PUT', token, body: { month: '2027-01', paidLeaveLeft: 9 } })).status,
+      403
+    );
+  }
+});
