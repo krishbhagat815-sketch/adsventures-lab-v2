@@ -96,6 +96,8 @@ html.dark .bg-\[\#f8fafb\],
 html.dark .bg-\[\#f8fafc\],
 html.dark .bg-\[\#f8fbff\],
 html.dark .bg-\[\#fafbfc\],
+html.dark .bg-\[\#fafbfd\],
+html.dark .bg-\[\#f4f7fb\],
 html.dark .bg-\[\#f1f3f4\],
 html.dark .bg-\[\#f1f4f7\],
 html.dark .bg-\[\#f1f5f9\],
@@ -103,8 +105,10 @@ html.dark .bg-\[\#f2f5f7\],
 html.dark .bg-\[\#f0f4f7\],
 html.dark .bg-\[\#eff3f6\],
 html.dark .bg-\[\#eef2f5\],
+html.dark .bg-\[\#eef2f6\],
 html.dark .bg-\[\#edf1f4\],
 html.dark .bg-\[\#e8edf1\],
+html.dark .bg-\[\#e8edf3\],
 html.dark .bg-\[\#e3e9ee\],
 html.dark .bg-\[\#e2e8f0\],
 html.dark .bg-\[\#e1e7ec\] {
@@ -128,8 +132,18 @@ html.dark .bg-\[\#f4f8fb\],
 html.dark .bg-\[\#f4f8fc\],
 html.dark .bg-\[\#f4f8fd\],
 html.dark .bg-\[\#f4f8ff\],
-html.dark .bg-\[\#f4f8ff\]\/60 {
+html.dark .bg-\[\#f4f8ff\]\/45,
+html.dark .bg-\[\#f4f8ff\]\/60,
+html.dark .bg-\[\#e8f0fe\]\/60,
+html.dark .bg-\[\#e8f0fe\]\/70 {
   background-color: #1a293a !important;
+}
+html.dark .bg-\[\#f0fdfa\] {
+  background-color: rgba(15, 118, 110, 0.22) !important;
+}
+html.dark .bg-\[\#eef2ff\],
+html.dark .bg-\[\#e0e7ff\] {
+  background-color: rgba(79, 70, 229, 0.22) !important;
 }
 
 /* Soft semantic tinted boxes & status pills in dark mode */
@@ -175,9 +189,16 @@ html.dark header {
 
 /* Borders & dividers */
 html.dark .border-\[\#e3e9ee\],
+html.dark .border-\[\#e3e8ef\],
+html.dark .border-\[\#e3e9ef\],
 html.dark .border-\[\#e8edf1\],
+html.dark .border-\[\#e8edf3\],
+html.dark .border-\[\#eef2f6\],
 html.dark .border-\[\#edf1f4\],
+html.dark .border-\[\#edf1f5\],
 html.dark .border-\[\#dce3e9\],
+html.dark .border-\[\#dce3ec\],
+html.dark .border-\[\#e2e8f0\],
 html.dark .border-\[\#dadce0\],
 html.dark .border-\[\#e8eaed\],
 html.dark .border-\[\#f1f3f4\],
@@ -195,9 +216,12 @@ html.dark .text-\[\#2c3f4e\],
 html.dark .text-\[\#2f4252\],
 html.dark .text-\[\#3c4043\],
 html.dark .text-\[\#334656\],
+html.dark .text-\[\#334155\],
 html.dark .text-\[\#3f5263\] {
   color: #e6edf3 !important;
 }
+html.dark .text-\[\#64748b\],
+html.dark .text-\[\#94a3b8\],
 html.dark .text-\[\#455c70\],
 html.dark .text-\[\#4c5e6d\],
 html.dark .text-\[\#556776\],
@@ -246,18 +270,47 @@ html.dark .text-rose-900 {
 html.dark .text-\[\#7627bb\] {
   color: #d8b4fe !important;
 }
+html.dark .text-\[\#0f766e\] {
+  color: #5eead4 !important;
+}
+html.dark .text-\[\#3730a3\] {
+  color: #c7d2fe !important;
+}
+html.dark .text-\[\#cbd5e1\] {
+  color: #4f657b !important;
+}
+
+/* Active pill contrast in dark mode */
+html.dark .bg-\[\#1b2936\] {
+  background-color: #2563eb !important;
+}
+html.dark .border-\[\#1b2936\] {
+  border-color: #3b82f6 !important;
+}
 
 /* Hover rows */
 html.dark tr:hover,
+html.dark .hover\:bg-white:hover,
 html.dark .hover\:bg-\[\#f8fafb\]:hover,
 html.dark .hover\:bg-\[\#f8fafc\]:hover,
 html.dark .hover\:bg-\[\#f8fbff\]:hover,
+html.dark .hover\:bg-\[\#f4f8ff\]:hover,
+html.dark .hover\:bg-\[\#f4f7fb\]:hover,
+html.dark .hover\:bg-\[\#e8f0fe\]:hover,
+html.dark .hover\:bg-\[\#e0e7ff\]:hover,
 html.dark .hover\:bg-\[\#f7f9fb\]:hover,
 html.dark .hover\:bg-\[\#f6f8fa\]:hover,
 html.dark .hover\:bg-\[\#f4f7f9\]:hover,
 html.dark .hover\:bg-\[\#f1f3f4\]:hover,
 html.dark .hover\:bg-\[\#f1f5f9\]:hover {
   background-color: #1c2b3c !important;
+}
+html.dark .border-\[\#cceee9\] {
+  border-color: rgba(45, 212, 191, 0.35) !important;
+}
+html.dark .border-\[\#d6dcfe\],
+html.dark .border-\[\#c7d2fe\] {
+  border-color: rgba(129, 140, 248, 0.4) !important;
 }
 
 /* Semantic tinted borders in dark mode */
