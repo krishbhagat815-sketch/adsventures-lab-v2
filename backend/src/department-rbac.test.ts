@@ -2779,3 +2779,112 @@ test('Dynamic Dept 39: Complete 15-day Project Management, 9-Reel Tracker, Manda
   assert.equal(jrPmProj.data.project.assignedJrPmUid, 'u_jr_pm');
   assert.equal(jrPmProj.data.reels.length, 6);
 });
+
+test('Dynamic Dept 40: Floor Plan task requires DMM to name all reels/posts before submitting', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const dmmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.dmm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  const projRes = await req('/api/projects', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      name: 'Floor Plan Validation Project',
+      clientName: 'FP Client',
+      startDate: '2027-04-01',
+      productionDurationDays: 15,
+      totalReels: 3,
+      assignedSrPmUid: 'u_sr_pm',
+      assignedDmmUid: 'u_sr_dmm',
+    },
+  });
+  assert.equal(projRes.status, 201);
+  const pid = projRes.data.project.id as string;
+  const [r1, r2, r3] = projRes.data.reels as { id: string; reelNumber: number }[];
+
+  // Assign a Floor Plan task to DMM (no reel linked)
+  const taskRes = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Create April Floor Plan',
+      description: 'Plan all 3 reels/posts',
+      assigneeUid: 'u_sr_dmm',
+      priority: 'high',
+      dueDate: '2027-04-03',
+      projectId: pid,
+      taskCategory: 'Floor Plan',
+    },
+  });
+  assert.equal(taskRes.status, 201);
+  const taskId = taskRes.data.task.id as string;
+
+  // Cannot submit while all 3 reels are unnamed -> 400
+  const blockedAll = await req(`/api/tasks/${taskId}/complete`, {
+    method: 'POST',
+    token: dmmToken,
+    body: { comment: 'Trying early submit' },
+  });
+  assert.equal(blockedAll.status, 400);
+  assert.deepEqual(blockedAll.data.missingReelNumbers, [1, 2, 3]);
+
+  // Save partial draft with 2 items named (1 Reel + 1 Post)
+  const draftRes = await req(`/api/projects/${pid}/floor-plan`, {
+    method: 'PATCH',
+    token: dmmToken,
+    body: {
+      entries: [
+        { reelId: r1.id, title: 'Launch Teaser Hook', contentType: 'reel' },
+        { reelId: r2.id, title: 'Product Benefits Carousel', contentType: 'post' },
+        { reelId: r3.id, title: '   ', contentType: 'reel' },
+      ],
+    },
+  });
+  assert.equal(draftRes.status, 200);
+  assert.equal(draftRes.data.namedCount, 2);
+  assert.equal(draftRes.data.allNamed, false);
+
+  // Still cannot submit because #3 is blank -> 400
+  const blockedOne = await req(`/api/tasks/${taskId}/complete`, {
+    method: 'POST',
+    token: dmmToken,
+    body: {},
+  });
+  assert.equal(blockedOne.status, 400);
+  assert.deepEqual(blockedOne.data.missingReelNumbers, [3]);
+
+  // Complete with all 3 named inline -> 200!
+  const submitOk = await req(`/api/tasks/${taskId}/complete`, {
+    method: 'POST',
+    token: dmmToken,
+    body: {
+      comment: 'All reels and posts named',
+      floorPlanEntries: [
+        { reelId: r1.id, title: 'Launch Teaser Hook', contentType: 'reel' },
+        { reelId: r2.id, title: 'Product Benefits Carousel', contentType: 'post' },
+        { reelId: r3.id, title: 'Founder Q&A Behind the Scenes', contentType: 'reel' },
+      ],
+    },
+  });
+  assert.equal(submitOk.status, 200);
+  assert.equal(submitOk.data.task.status, 'completed_pending_review');
+
+  // Verify Project Details reflects all updated names & Post type!
+  const details = (await req(`/api/projects/${pid}`, { token: srPmToken })).data;
+  const byNum = new Map<number, { title: string; contentType?: string }>(
+    details.reels.map((x: { reelNumber: number; title: string; contentType?: string }) => [x.reelNumber, x])
+  );
+  assert.equal(byNum.get(1)?.title, 'Launch Teaser Hook');
+  assert.equal(byNum.get(2)?.title, 'Product Benefits Carousel');
+  assert.equal(byNum.get(2)?.contentType, 'post');
+  assert.equal(byNum.get(3)?.title, 'Founder Q&A Behind the Scenes');
+});

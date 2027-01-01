@@ -1232,6 +1232,10 @@ export interface ProjectReelItem {
   projectId: string;
   reelNumber: number;
   title: string;
+  /** Content type chosen during Floor Plan naming (default 'reel'). */
+  contentType?: 'reel' | 'post';
+  /** True once a custom title has been explicitly saved in the Floor Plan editor. */
+  floorPlanNamed?: boolean;
   stage: ReelStage;
   scriptStatus: 'Pending' | 'In Progress' | 'Completed';
   shootingStatus: 'Pending' | 'In Progress' | 'Completed';
@@ -1252,6 +1256,21 @@ export interface ProjectReelItem {
   history: ProjectReelHistoryEntry[];
   createdAt: string;
   updatedAt: string;
+}
+
+export function isFloorPlanTask(task: Pick<TaskItem, 'taskCategory' | 'projectId'> | null | undefined): boolean {
+  if (!task || !task.projectId) return false;
+  return String(task.taskCategory || '').trim().toLowerCase() === 'floor plan';
+}
+
+export function isReelFloorPlanNamed(
+  reel: Pick<ProjectReelItem, 'title' | 'floorPlanNamed'> | null | undefined
+): boolean {
+  if (!reel) return false;
+  const t = String(reel.title || '').trim();
+  if (!t) return false;
+  if (reel.floorPlanNamed === true) return true;
+  return !/^(reel|post)\s*0*\d+$/i.test(t);
 }
 
 export interface ProjectManualCompletionAudit {

@@ -490,10 +490,14 @@ export const api = {
     ),
   updateTaskStatus: (id: string, status: TaskStatus) =>
     request<{ task: TaskItem }>(`/api/tasks/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
-  completeTask: (id: string, comment?: string) =>
+  completeTask: (
+    id: string,
+    comment?: string,
+    floorPlanEntries?: { reelId: string; title: string; contentType: 'reel' | 'post' }[]
+  ) =>
     request<{ ok: boolean; duplicate: boolean; task: TaskItem; message: string }>(
       `/api/tasks/${encodeURIComponent(id)}/complete`,
-      { method: 'POST', body: JSON.stringify({ comment }) }
+      { method: 'POST', body: JSON.stringify({ comment, floorPlanEntries }) }
     ),
   acceptTask: (id: string) =>
     request<{ ok: boolean; duplicate: boolean; task: TaskItem; message: string }>(
@@ -895,6 +899,20 @@ export const api = {
         `/api/projects/${encodeURIComponent(projectId)}/reels/${encodeURIComponent(reelId)}`,
         { method: 'PATCH', body: JSON.stringify(body) }
       ),
+    saveFloorPlan: (
+      projectId: string,
+      entries: { reelId: string; title: string; contentType: 'reel' | 'post' }[]
+    ) =>
+      request<{
+        ok: boolean;
+        reels: ProjectReelItem[];
+        namedCount: number;
+        totalReels: number;
+        allNamed: boolean;
+      }>(`/api/projects/${encodeURIComponent(projectId)}/floor-plan`, {
+        method: 'PATCH',
+        body: JSON.stringify({ entries }),
+      }),
     reportDelay: (
       projectId: string,
       reelId: string,

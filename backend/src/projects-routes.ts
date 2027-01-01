@@ -18,6 +18,7 @@ import {
   ROLE_META,
   Role,
   UserProfile,
+  isReelFloorPlanNamed,
   todayIstDateKey,
 } from '../../shared/types.js';
 import { store } from './store.js';
@@ -786,6 +787,10 @@ export function createProjectsRouter(): Router {
     const updatedReel: ProjectReelItem = {
       ...reel,
       title: parsed.data.title ?? reel.title,
+      floorPlanNamed:
+        parsed.data.title !== undefined
+          ? parsed.data.title.trim().length > 0 && !/^(reel|post)\s*0*\d+$/i.test(parsed.data.title.trim())
+          : reel.floorPlanNamed,
       startDate: parsed.data.startDate ?? reel.startDate,
       deadline: parsed.data.deadline ?? reel.deadline,
       updatedAt: now,
@@ -1237,6 +1242,117 @@ export function createProjectsRouter(): Router {
       ok: true,
       project: enrichProjectSummary(nextProject, reels, userMap, todayIstDateKey()),
       audit,
+    });
+  });
+
+  // Save Floor Plan draft (Reel & Post names) — allowed for DMM, PMs, Admin, or Floor Plan task assignee
+  router.patch('/:id/floor-plan', async (req, res) => {
+    const actor = req.user!;
+    if (actor.role === 'client' || actor.role === 'hr_manager' || actor.department === 'hr' || actor.departmentSlug === 'hr') {
+      res.status(403).json({ error: 'Unauthorized to edit Floor Plan.' });
+      return;
+    }
+    const project = await store.getProject(String(req.params.id));
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const allTasks = await store.listTasks();
+    const isFloorPlanAssignee = allTasks.some(
+      (t) =>
+        t.projectId === project.id &&
+        t.assigneeUid === actor.uid &&
+        String(t.taskCategory || '').trim().toLowerCase() === 'floor plan'
+    );
+    const allowed =
+      ['admin', 'sr_pm', 'jr_pm', 'sr_dmm', 'jr_dmm'].includes(actor.role) ||
+      isFloorPlanAssignee ||
+      project.assignedDmmUid === actor.uid;
+    if (!allowed) {
+      res.status(403).json({ error: 'Only the assigned DMM, Floor Plan task assignee, PM, or Admin can edit Floor Plan names.' });
+      return;
+    }
+
+    const schema = z.object({
+      entries: z
+        .array(
+          z.object({
+            reelId: z.string().min(1),
+            title: z.string().max(160),
+            contentType: z.enum(['reel', 'post']).optional(),
+          })
+        )
+        .min(1),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid Floor Plan entries.' });
+      return;
+    }
+
+    const reels = await store.listProjectReels(project.id);
+    const reelMap = new Map(reels.map((r) => [r.id, r]));
+    const now = new Date().toISOString();
+    let changed = 0;
+
+    for (const entry of parsed.data.entries) {
+      const reel = reelMap.get(entry.reelId);
+      if (!reel) continue;
+      const nextType: 'reel' | 'post' = entry.contentType || reel.contentType || 'reel';
+      const trimmed = entry.title.trim();
+      const numStr = String(reel.reelNumber).padStart(2, '0');
+      const nextTitle = trimmed || `${nextType === 'post' ? 'Post' : 'Reel'} ${numStr}`;
+      const nextNamed = trimmed.length > 0;
+
+      if (nextTitle !== reel.title || nextType !== (reel.contentType || 'reel') || nextNamed !== Boolean(reel.floorPlanNamed)) {
+        const updated: ProjectReelItem = {
+          ...reel,
+          title: nextTitle,
+          contentType: nextType,
+          floorPlanNamed: nextNamed,
+          updatedAt: now,
+          history: [
+            ...(reel.history || []),
+            {
+              id: `rh_${Date.now()}_${reel.reelNumber}`,
+              action: nextNamed
+                ? `Floor Plan updated: ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr} named "${nextTitle}"`
+                : `Floor Plan draft cleared for ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr}`,
+              stage: reel.stage,
+              actorUid: actor.uid,
+              actorName: actor.displayName,
+              actorRole: actor.role,
+              timestamp: now,
+            },
+          ],
+        };
+        await store.saveProjectReel(updated);
+        reelMap.set(reel.id, updated);
+        changed++;
+      }
+    }
+
+    const finalReels = Array.from(reelMap.values()).sort((a, b) => a.reelNumber - b.reelNumber);
+    const namedCount = finalReels.filter(isReelFloorPlanNamed).length;
+
+    if (changed > 0) {
+      await store.addProjectActivity({
+        projectId: project.id,
+        category: 'reel',
+        action: `Floor Plan updated (${namedCount}/${finalReels.length} named)`,
+        details: `Saved by ${actor.displayName}`,
+        actorUid: actor.uid,
+        actorName: actor.displayName,
+        actorRole: actor.role,
+      });
+    }
+
+    res.json({
+      ok: true,
+      reels: finalReels,
+      namedCount,
+      totalReels: finalReels.length,
+      allNamed: finalReels.length > 0 && namedCount === finalReels.length,
     });
   });
 

@@ -576,7 +576,7 @@ export function ProjectDetailsPage({
                   return (
                     <tr key={r.id} className={delayed ? 'bg-rose-50/40' : done ? 'bg-emerald-50/30' : ''}>
                       <td className="px-3 py-2.5">
-                        <div className="font-bold text-[#16232e]">Reel {String(r.reelNumber).padStart(2, '0')}</div>
+                        <div className="font-bold text-[#16232e]">{r.contentType === 'post' ? 'Post' : 'Reel'} {String(r.reelNumber).padStart(2, '0')}</div>
                         <div className="text-[10.5px] text-[#738391]">{r.title}</div>
                       </td>
                       <td className="px-3 py-2.5">
@@ -765,7 +765,7 @@ export function ProjectDetailsPage({
               return (
                 <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs">
                   <div>
-                    <div className="font-bold text-[#16232e]">Reel {String(r.reelNumber).padStart(2, '0')} — {r.title}</div>
+                    <div className="font-bold text-[#16232e]">{r.contentType === 'post' ? 'Post' : 'Reel'} {String(r.reelNumber).padStart(2, '0')} — {r.title}</div>
                     <div className="text-[10.5px] text-[#738391]">
                       Stage: <span className="capitalize">{r.stage.replace(/_/g, ' ')}</span>
                       {r.uploadedAt && ` · Uploaded ${new Date(r.uploadedAt).toLocaleString()} by ${r.uploadedByName}`}

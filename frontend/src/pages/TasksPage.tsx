@@ -2,10 +2,11 @@ import { AlertCircle, CheckCircle2, Clock, Eye, Forward, Plus, RotateCcw, Search
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type DynamicDepartmentSummary } from '../api';
 import { A4NoteSheetModal, A4NoteTrigger } from '../components/A4NoteSheetModal';
+import { FloorPlanTaskEditor, type FloorPlanEditorState } from '../components/FloorPlanTaskEditor';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { TaskSyncBoard } from '../components/TaskSyncBoard';
 import { useAuth } from '../context/AuthContext';
-import { ROLE_META, type ClientRecord, type TaskItem, type TaskPriority, type TaskStatus, type WorkflowItem } from '../types';
+import { ROLE_META, isFloorPlanTask, type ClientRecord, type TaskItem, type TaskPriority, type TaskStatus, type WorkflowItem } from '../types';
 
 const TASK_TABS = [
   'All',
@@ -110,6 +111,16 @@ export function TasksPage({
   const [forwardNote, setForwardNote] = useState<string>('');
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState('');
+  const [floorPlanState, setFloorPlanState] = useState<FloorPlanEditorState>({
+    loading: false,
+    entries: [],
+    namedCount: 0,
+    total: 0,
+    allNamed: false,
+  });
+  const handleFloorPlanState = useCallback((state: FloorPlanEditorState) => {
+    setFloorPlanState(state);
+  }, []);
 
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -476,13 +487,17 @@ export function TasksPage({
     }
   };
 
-  const handleMarkComplete = async (taskId: string, comment?: string) => {
+  const handleMarkComplete = async (
+    taskId: string,
+    comment?: string,
+    floorPlanEntries?: FloorPlanEditorState['entries']
+  ) => {
     setError('');
     setSuccess('');
     setModalError('');
     setActionBusy(true);
     try {
-      const res = await api.completeTask(taskId, comment);
+      const res = await api.completeTask(taskId, comment, floorPlanEntries);
       setTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
       setSuccess(res.message);
       setCompleteNote('');
@@ -826,10 +841,25 @@ export function TasksPage({
                               <button
                                 type="button"
                                 disabled={actionBusy}
-                                onClick={() => handleMarkComplete(task.id)}
+                                onClick={() => {
+                                  if (isFloorPlanTask(task)) {
+                                    setSelectedTaskId(task.id);
+                                    setModalError('');
+                                    setReviewComment('');
+                                    setCompleteNote('');
+                                    setReturnReason('');
+                                    if (task.assigneeUid === user?.uid && !task.readAt) {
+                                      api.markTaskRead(task.id).then((res) => {
+                                        setTasks((prev) => prev.map((t) => (t.id === task.id ? res.task : t)));
+                                      }).catch(() => {});
+                                    }
+                                    return;
+                                  }
+                                  void handleMarkComplete(task.id);
+                                }}
                                 className="rounded-md bg-[#157547] px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-wide text-white hover:bg-[#11603a] disabled:opacity-50"
                               >
-                                Mark as Complete
+                                {isFloorPlanTask(task) ? 'Open Floor Plan' : 'Mark as Complete'}
                               </button>
                             )}
 
@@ -1354,6 +1384,12 @@ export function TasksPage({
               <div className="mt-4 grid gap-3 rounded-xl border border-[#e8edf1] bg-[#fafbfc] p-4 text-xs sm:grid-cols-2">
                 <div><span className="text-[#738391]">Assigned By:</span> <strong className="text-[#16232e]">{assignerName}</strong> ({ROLE_META[selectedTask.assignedByRole].short})</div>
                 <div><span className="text-[#738391]">Assigned To:</span> <strong className="text-[#16232e]">{assigneeName}</strong> ({ROLE_META[selectedTask.assigneeRole].short})</div>
+                {selectedTask.projectName && (
+                  <div><span className="text-[#738391]">Project:</span> <strong className="text-[#1967d2]">{selectedTask.projectName}</strong>{selectedTask.projectId ? ` (${selectedTask.projectId})` : ''}</div>
+                )}
+                {selectedTask.taskCategory && (
+                  <div><span className="text-[#738391]">Category:</span> <strong className="text-[#16232e]">{selectedTask.taskCategory}</strong></div>
+                )}
                 <div><span className="text-[#738391]">Department:</span> <strong className="capitalize text-[#16232e]">{(selectedTask.assigneeDepartmentSlug || selectedTask.department) === 'social_media_marketing' ? 'Digital Marketing' : (selectedTask.assigneeDepartmentSlug || selectedTask.department).replace(/_/g, ' ')}</strong></div>
                 <div><span className="text-[#738391]">Deadline:</span> <strong className="text-[#16232e]">{selectedTask.dueDate}</strong></div>
                 <div><span className="text-[#738391]">Assigned On:</span> <strong className="text-[#16232e]">{new Date(selectedTask.createdAt).toLocaleString()}</strong></div>
@@ -1518,28 +1554,55 @@ export function TasksPage({
                 </div>
               )}
 
-              {/* Employee Completion Panel */}
-              {canComplete && (
-                <div className="mt-4 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
-                  <div className="text-xs font-bold text-[#157547]">Submit Completed Work</div>
-                  <textarea
-                    rows={2}
-                    value={completeNote}
-                    onChange={(e) => setCompleteNote(e.target.value)}
-                    placeholder="Optional completion note or link for your Project Manager..."
-                    className="field-input text-xs"
-                  />
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() => handleMarkComplete(selectedTask.id, completeNote.trim())}
-                    className="btn-success text-xs font-bold uppercase tracking-wide"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    {actionBusy ? 'Submitting…' : 'Mark as Complete'}
-                  </button>
-                </div>
+              {/* Floor Plan Reel & Post Names Editor (for DMM / Assignee to edit; PM / Admin read-only after submit) */}
+              {isFloorPlanTask(selectedTask) && selectedTask.projectId && (
+                <FloorPlanTaskEditor
+                  projectId={selectedTask.projectId}
+                  projectName={selectedTask.projectName}
+                  editable={canComplete}
+                  onStateChange={handleFloorPlanState}
+                />
               )}
+
+              {/* Employee Completion Panel */}
+              {canComplete && (() => {
+                const floorPlanBlocked =
+                  isFloorPlanTask(selectedTask) && (floorPlanState.loading || !floorPlanState.allNamed);
+                const remaining = Math.max(0, floorPlanState.total - floorPlanState.namedCount);
+                return (
+                  <div className="mt-4 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+                    <div className="text-xs font-bold text-[#157547]">Submit Completed Work</div>
+                    <textarea
+                      rows={2}
+                      value={completeNote}
+                      onChange={(e) => setCompleteNote(e.target.value)}
+                      placeholder="Optional completion note or link for your Project Manager..."
+                      className="field-input text-xs"
+                    />
+                    {isFloorPlanTask(selectedTask) && !floorPlanState.loading && !floorPlanState.allNamed && floorPlanState.total > 0 && (
+                      <div className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-900">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                        Please enter names for all {floorPlanState.total} reels/posts ({remaining} remaining) to enable submit.
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      disabled={actionBusy || floorPlanBlocked}
+                      onClick={() =>
+                        handleMarkComplete(
+                          selectedTask.id,
+                          completeNote.trim(),
+                          isFloorPlanTask(selectedTask) ? floorPlanState.entries : undefined
+                        )
+                      }
+                      className="btn-success text-xs font-bold uppercase tracking-wide disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      {actionBusy ? 'Submitting…' : isFloorPlanTask(selectedTask) ? 'Submit Floor Plan' : 'Mark as Complete'}
+                    </button>
+                  </div>
+                );
+              })()}
 
               {/* Project Manager Review Panel */}
               {canReview && (

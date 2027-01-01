@@ -42,6 +42,8 @@ import {
   UserActivityEvent,
   UserProfile,
   WorkflowItem,
+  isFloorPlanTask,
+  isReelFloorPlanNamed,
 } from '../../shared/types.js';
 import { ADMIN_PORTAL_URL, authAdmin, CORS_ORIGIN, DEMO_MODE, PORT, USER_PORTAL_URL } from './config.js';
 import {
@@ -2597,6 +2599,79 @@ app.post('/api/tasks/:id/complete', async (req, res) => {
 
   const now = new Date().toISOString();
   const note = typeof req.body?.comment === 'string' ? req.body.comment.trim() : undefined;
+
+  // Floor Plan Task Gate: EVERY reel/post in the linked project MUST have a name before submitting!
+  if (isFloorPlanTask(task) && task.projectId) {
+    const project = await store.getProject(task.projectId);
+    if (project) {
+      const reels = (await store.listProjectReels(task.projectId)).sort((a, b) => a.reelNumber - b.reelNumber);
+      const reelMap = new Map(reels.map((r) => [r.id, r]));
+
+      // Apply any inline Floor Plan entries passed in the submit payload first
+      if (Array.isArray(req.body?.floorPlanEntries)) {
+        for (const raw of req.body.floorPlanEntries) {
+          if (!raw || typeof raw.reelId !== 'string' || typeof raw.title !== 'string') continue;
+          const reel = reelMap.get(raw.reelId);
+          if (!reel) continue;
+          const nextType: 'reel' | 'post' = raw.contentType === 'post' ? 'post' : raw.contentType === 'reel' ? 'reel' : (reel.contentType || 'reel');
+          const trimmed = raw.title.trim().slice(0, 160);
+          const numStr = String(reel.reelNumber).padStart(2, '0');
+          const nextTitle = trimmed || `${nextType === 'post' ? 'Post' : 'Reel'} ${numStr}`;
+          const nextNamed = trimmed.length > 0;
+          if (nextTitle !== reel.title || nextType !== (reel.contentType || 'reel') || nextNamed !== Boolean(reel.floorPlanNamed)) {
+            const updatedReel = {
+              ...reel,
+              title: nextTitle,
+              contentType: nextType,
+              floorPlanNamed: nextNamed,
+              updatedAt: now,
+              history: [
+                ...(reel.history || []),
+                {
+                  id: `rh_${Date.now()}_${reel.reelNumber}`,
+                  action: nextNamed
+                    ? `Floor Plan submitted: ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr} named "${nextTitle}"`
+                    : `Floor Plan entry left blank for ${nextType === 'post' ? 'Post' : 'Reel'} ${numStr}`,
+                  stage: reel.stage,
+                  actorUid: actor.uid,
+                  actorName: actor.displayName,
+                  actorRole: actor.role,
+                  timestamp: now,
+                },
+              ],
+            };
+            await store.saveProjectReel(updatedReel);
+            reelMap.set(reel.id, updatedReel);
+          }
+        }
+      }
+
+      const finalReels = Array.from(reelMap.values()).sort((a, b) => a.reelNumber - b.reelNumber);
+      const missing = finalReels.filter((r) => !isReelFloorPlanNamed(r));
+      if (missing.length > 0) {
+        const list = missing
+          .map((r) => `${r.contentType === 'post' ? 'Post' : 'Reel'} ${String(r.reelNumber).padStart(2, '0')}`)
+          .join(', ');
+        res.status(400).json({
+          error: `Please enter names for all ${finalReels.length} reels/posts before submitting Floor Plan. Remaining (${missing.length}): ${list}.`,
+          missingReelNumbers: missing.map((r) => r.reelNumber),
+        });
+        return;
+      }
+
+      await store.addProjectActivity({
+        projectId: project.id,
+        category: 'reel',
+        action: `Floor Plan submitted with all ${finalReels.length} reel/post names`,
+        details: `Submitted by ${actor.displayName}`,
+        actorUid: actor.uid,
+        actorName: actor.displayName,
+        actorRole: actor.role,
+        taskId: task.id,
+      });
+    }
+  }
+
   const nextSubmission = (task.submissionCount || 0) + 1;
 
   const hadRunningTimer = Boolean(task.timerRunning);
