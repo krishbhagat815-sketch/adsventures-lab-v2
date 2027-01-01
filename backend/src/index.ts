@@ -4606,16 +4606,30 @@ app.get('/api/chat', async (req, res) => {
     store.listChatGroups(),
     store.listChatMessages(threadId),
   ]);
-  const groups = canManage
-    ? allGroups
-    : allGroups.filter((g) => g.memberUids.includes(actor.uid));
+  const groups = allGroups.filter((g) => g.memberUids.includes(actor.uid));
   const allowedGroupIds = new Set(groups.map((g) => g.id));
   const messages = allMessages.filter((m) => {
     if (m.threadId.startsWith('dm_')) {
-      return actor.role === 'admin' || m.threadId.slice(3).split('__').includes(actor.uid);
+      return m.threadId.slice(3).split('__').includes(actor.uid);
     }
     return allowedGroupIds.has(m.threadId);
   });
+
+  // Mark incoming messages as delivered for this recipient (enables double grey tick!)
+  const nowDelivered = new Date().toISOString();
+  const toPersistDelivered: ChatMessage[] = [];
+  for (const m of messages) {
+    if (m.senderUid === actor.uid) continue;
+    const delivered = Array.isArray(m.deliveredToUids) ? m.deliveredToUids : [];
+    if (!delivered.includes(actor.uid)) {
+      m.deliveredToUids = [...delivered, actor.uid];
+      if (!m.deliveredAt) m.deliveredAt = nowDelivered;
+      toPersistDelivered.push(m);
+    }
+  }
+  if (toPersistDelivered.length > 0) {
+    await Promise.all(toPersistDelivered.map((m) => store.saveChatMessage(m)));
+  }
 
   res.json({
     chatEnabled: true,
@@ -4706,9 +4720,13 @@ app.post('/api/chat/messages', async (req, res) => {
     return;
   }
 
-  // For direct messages (dm_uidA__uidB), recipient must also be added by HR!
+  // For direct messages (dm_uidA__uidB), sender must belong to the pair and recipient must be enabled!
   if (parsed.data.threadId.startsWith('dm_')) {
     const pair = parsed.data.threadId.slice(3).split('__');
+    if (!pair.includes(actor.uid)) {
+      res.status(403).json({ error: 'You cannot post into another pair\'s private conversation.' });
+      return;
+    }
     const otherUid = pair.find((id) => id !== actor.uid);
     if (otherUid) {
       const other = await store.getUser(otherUid);
@@ -4716,6 +4734,13 @@ app.post('/api/chat/messages', async (req, res) => {
         res.status(403).json({ error: 'This colleague has not been added to Team Chat by HR yet.' });
         return;
       }
+    }
+  } else {
+    const allGroups = await store.listChatGroups();
+    const grp = allGroups.find((g) => g.id === parsed.data.threadId);
+    if (!grp || !grp.memberUids.includes(actor.uid)) {
+      res.status(403).json({ error: 'You are not a member of this chat group.' });
+      return;
     }
   }
 
@@ -4727,9 +4752,67 @@ app.post('/api/chat/messages', async (req, res) => {
     senderRole: actor.role,
     text: parsed.data.text.trim(),
     timestamp: new Date().toISOString(),
+    deliveredToUids: [],
+    deliveredAt: null,
+    readByUids: [],
+    readAt: null,
   };
   await store.saveChatMessage(message);
   res.status(201).json({ message });
+});
+
+app.post('/api/chat/read', async (req, res) => {
+  const actor = req.user!;
+  if (!isChatEnabled(actor)) {
+    res.status(403).json({ error: 'Team Chat access is locked.' });
+    return;
+  }
+  const schema = z.object({ threadId: z.string().min(1) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'threadId is required.' });
+    return;
+  }
+  const threadId = parsed.data.threadId;
+  if (threadId.startsWith('dm_')) {
+    const pair = threadId.slice(3).split('__');
+    if (!pair.includes(actor.uid)) {
+      res.status(403).json({ error: 'Unauthorized conversation.' });
+      return;
+    }
+  } else {
+    const allGroups = await store.listChatGroups();
+    const grp = allGroups.find((g) => g.id === threadId);
+    if (!grp || !grp.memberUids.includes(actor.uid)) {
+      res.status(403).json({ error: 'You are not a member of this group.' });
+      return;
+    }
+  }
+
+  const threadMessages = await store.listChatMessages(threadId);
+  const now = new Date().toISOString();
+  const toUpdate: ChatMessage[] = [];
+  for (const m of threadMessages) {
+    if (m.senderUid === actor.uid) continue;
+    const delivered = Array.isArray(m.deliveredToUids) ? m.deliveredToUids : [];
+    const readBy = Array.isArray(m.readByUids) ? m.readByUids : [];
+    let changed = false;
+    if (!delivered.includes(actor.uid)) {
+      m.deliveredToUids = [...delivered, actor.uid];
+      if (!m.deliveredAt) m.deliveredAt = now;
+      changed = true;
+    }
+    if (!readBy.includes(actor.uid)) {
+      m.readByUids = [...readBy, actor.uid];
+      if (!m.readAt) m.readAt = now;
+      changed = true;
+    }
+    if (changed) toUpdate.push(m);
+  }
+  if (toUpdate.length > 0) {
+    await Promise.all(toUpdate.map((m) => store.saveChatMessage(m)));
+  }
+  res.json({ ok: true, updatedCount: toUpdate.length });
 });
 
 // =========================================================================

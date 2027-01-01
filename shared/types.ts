@@ -984,6 +984,12 @@ export interface ChatMessage {
   senderRole: Role;
   text: string;
   timestamp: string;
+  /** UIDs of recipients whose client has received this message (double grey tick). */
+  deliveredToUids?: string[];
+  deliveredAt?: string | null;
+  /** UIDs of recipients who have opened/read this thread (double blue tick). */
+  readByUids?: string[];
+  readAt?: string | null;
 }
 
 export interface ChatGroup {

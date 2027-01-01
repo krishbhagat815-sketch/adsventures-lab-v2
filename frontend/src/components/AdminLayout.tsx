@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import { NotificationBell } from './NotificationBell';
+import { ChatUnreadBadge, NotificationBell } from './NotificationBell';
 import { RefreshPageButton } from './RefreshPageButton';
 import { ThemeToggleButton } from './ThemeToggle';
 import { UserAvatar } from './UserAvatar';
@@ -143,7 +143,8 @@ export function AdminLayout({
                 }`}
               >
                 <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#f3a878]' : 'text-[#8ea3b5]'}`} />
-                <span>{item.label}</span>
+                <span className="truncate">{item.label}</span>
+                {item.path === '/admin/chat' && <ChatUnreadBadge />}
               </button>
 
               {item.path === projectsAfterPath && showProjectsGroup && (

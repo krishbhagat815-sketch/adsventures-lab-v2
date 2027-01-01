@@ -2374,3 +2374,64 @@ test('Dynamic Dept 35: Strictly ONLY Admin can change an employee email address'
   });
   assert.equal(restore.status, 200);
 });
+
+test('Dynamic Dept 36: Team Chat is recipient-only (Admin does NOT receive employee DMs) + WhatsApp ticks (sent -> delivered -> read)', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Enable both Jr. GD and Jr. VE in Team Chat
+  await req('/api/chat/members/u_jr_gd', { method: 'PUT', token: hrToken, body: { chatEnabled: true } });
+  await req('/api/chat/members/u_jr_ve', { method: 'PUT', token: hrToken, body: { chatEnabled: true } });
+
+  const threadId = `dm_${['u_jr_gd', 'u_jr_ve'].sort().join('__')}`;
+  // 1. Send message -> single tick (deliveredToUids=[], readByUids=[])
+  const sentRes = await req('/api/chat/messages', {
+    method: 'POST',
+    token: gdToken,
+    body: { threadId, text: 'Private ping to VE' },
+  });
+  assert.equal(sentRes.status, 201);
+  const msgId = sentRes.data.message.id as string;
+  assert.deepEqual(sentRes.data.message.deliveredToUids, []);
+  assert.deepEqual(sentRes.data.message.readByUids, []);
+
+  // 2. Admin MUST NOT see or receive notification for Jr. GD <-> Jr. VE private DM
+  const adminChat = await req('/api/chat', { token: adminToken });
+  assert.equal(adminChat.status, 200);
+  assert.equal(adminChat.data.messages.some((m: any) => m.id === msgId), false);
+
+  // 3. Recipient (Jr. VE) polls /api/chat -> auto-marks delivered (double grey tick)
+  const veChat = await req('/api/chat', { token: veToken });
+  const veMsg = veChat.data.messages.find((m: any) => m.id === msgId);
+  assert.ok(veMsg);
+  assert.ok(veMsg.deliveredToUids.includes('u_jr_ve'));
+  assert.equal(veMsg.readByUids.includes('u_jr_ve'), false);
+
+  // 4. Recipient (Jr. VE) opens thread -> POST /api/chat/read -> double blue tick
+  const readRes = await req('/api/chat/read', {
+    method: 'POST',
+    token: veToken,
+    body: { threadId },
+  });
+  assert.equal(readRes.status, 200);
+  assert.ok(readRes.data.updatedCount >= 1);
+
+  const gdChatAfter = await req('/api/chat', { token: gdToken });
+  const gdMsgAfter = gdChatAfter.data.messages.find((m: any) => m.id === msgId);
+  assert.ok(gdMsgAfter.deliveredToUids.includes('u_jr_ve'));
+  assert.ok(gdMsgAfter.readByUids.includes('u_jr_ve'));
+});

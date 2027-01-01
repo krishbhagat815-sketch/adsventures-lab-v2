@@ -32,7 +32,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api, type DepartmentWorkspaceResponse } from '../api';
 import { CreativeMemberWorkspace } from '../components/CreativeMemberWorkspace';
 import { broadcastTaskSync } from '../components/liveSync';
-import { NotificationBell, NotificationsPanel } from '../components/NotificationBell';
+import { ChatUnreadBadge, NotificationBell, NotificationsPanel } from '../components/NotificationBell';
 import { RefreshPageButton } from '../components/RefreshPageButton';
 import { RoleBadge } from '../components/RoleBadge';
 import { ThemeToggleButton } from '../components/ThemeToggle';
@@ -400,6 +400,7 @@ export function DynamicDepartmentDashboard({
             >
               <MessageSquare className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
               <span>Team Chat</span>
+              <ChatUnreadBadge />
             </button>
           )}
 

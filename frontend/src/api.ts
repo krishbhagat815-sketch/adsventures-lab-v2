@@ -722,6 +722,11 @@ export const api = {
     request<{ group: ChatGroup }>('/api/chat/groups', { method: 'POST', body: JSON.stringify(body) }),
   sendChatMessage: (body: { threadId: string; text: string }) =>
     request<{ message: ChatMessage }>('/api/chat/messages', { method: 'POST', body: JSON.stringify(body) }),
+  markChatRead: (threadId: string) =>
+    request<{ ok: boolean; updatedCount: number }>('/api/chat/read', {
+      method: 'POST',
+      body: JSON.stringify({ threadId }),
+    }),
   hrRequests: {
     me: () => request<{ requests: HrRequestRecord[] }>('/api/hr-requests/me'),
     create: (body: {

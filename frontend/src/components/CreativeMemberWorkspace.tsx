@@ -31,7 +31,7 @@ import { api, type DepartmentWorkspaceResponse } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { A4NoteSheetModal, A4NoteTrigger } from './A4NoteSheetModal';
 import { broadcastTaskSync, subscribeTaskSync } from './liveSync';
-import { NotificationBell } from './NotificationBell';
+import { ChatUnreadBadge, NotificationBell } from './NotificationBell';
 import { RefreshPageButton } from './RefreshPageButton';
 import { ThemeToggleButton } from './ThemeToggle';
 import { UserAvatar } from './UserAvatar';
@@ -709,10 +709,11 @@ export function CreativeMemberWorkspace({
                 setActiveKey(key);
                 setMobileOpen(false);
               }}
-              className={sidebarNavCls(activeKey === key)}
+              className={`relative ${sidebarNavCls(activeKey === key)}`}
             >
               <Icon className="h-4 w-4 shrink-0 text-white/85" />
               {!collapsed && <span className="truncate">{label}</span>}
+              {key === 'dept_chat' && <ChatUnreadBadge compact={collapsed} />}
             </button>
           ))}
         </div>

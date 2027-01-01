@@ -79,6 +79,39 @@ export function resetSeenChatIds(): void {
   sharedSeenChatIds = null;
 }
 
+let latestChatUnreadCount = 0;
+export function broadcastChatUnreadCount(count: number): void {
+  const safe = Math.max(0, count);
+  latestChatUnreadCount = safe;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<number>('avl:chat-unread', { detail: safe }));
+  }
+}
+
+export function ChatUnreadBadge({ compact = false }: { compact?: boolean }) {
+  const [count, setCount] = useState<number>(latestChatUnreadCount);
+  useEffect(() => {
+    setCount(latestChatUnreadCount);
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<number>).detail;
+      if (typeof detail === 'number') setCount(Math.max(0, detail));
+    };
+    window.addEventListener('avl:chat-unread', handler);
+    return () => window.removeEventListener('avl:chat-unread', handler);
+  }, []);
+  if (count <= 0) return null;
+  const label = count > 99 ? '99+' : String(count);
+  return compact ? (
+    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#25D366] px-1 text-[9.5px] font-extrabold leading-none text-white shadow-sm">
+      {label}
+    </span>
+  ) : (
+    <span className="ml-auto inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[10px] font-extrabold leading-none text-white shadow-sm">
+      {label}
+    </span>
+  );
+}
+
 function typeMeta(type: NotificationType): { icon: React.ComponentType<{ className?: string }>; cls: string } {
   switch (type) {
     case 'task_completed_pending_review':
@@ -204,12 +237,26 @@ export function NotificationBell({
       }
 
       // Check incoming Team Chat messages globally so ringtone plays on EVERY page!
+      // Strict privacy guard: only messages belonging to threads activeUser participates in.
       if (chatRes?.chatEnabled && Array.isArray(chatRes.messages)) {
-        const freshChatIds = markChatMessagesSeen(chatRes.messages.map((m) => m.id));
+        const myGroupIds = new Set((chatRes.groups || []).map((g) => g.id));
+        const myMessages = chatRes.messages.filter((m) => {
+          if (m.threadId.startsWith('dm_')) {
+            return m.threadId.slice(3).split('__').includes(activeUser.uid);
+          }
+          return myGroupIds.has(m.threadId);
+        });
+        const unreadChat = myMessages.filter(
+          (m) => m.senderUid !== activeUser.uid && !(m.readByUids || []).includes(activeUser.uid)
+        ).length;
+        broadcastChatUnreadCount(unreadChat);
+
+        const freshChatIds = markChatMessagesSeen(myMessages.map((m) => m.id));
         if (freshChatIds.length > 0) {
           const freshSet = new Set(freshChatIds);
-          const incoming = chatRes.messages
-            .filter((m) => freshSet.has(m.id) && m.senderUid !== activeUser.uid);
+          const incoming = myMessages.filter(
+            (m) => freshSet.has(m.id) && m.senderUid !== activeUser.uid
+          );
           if (incoming.length > 0 && !alertRecord) {
             const latest = incoming[incoming.length - 1];
             alertRecord = {
@@ -223,6 +270,8 @@ export function NotificationBell({
             };
           }
         }
+      } else {
+        broadcastChatUnreadCount(0);
       }
 
       if (alertRecord) {
