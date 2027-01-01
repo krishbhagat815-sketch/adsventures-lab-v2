@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useState } from 'react';
+import { NotificationUnreadBadge } from './NotificationBell';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_META } from '../types';
 
@@ -79,7 +80,8 @@ export function UserLayout({
               }`}
             >
               <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#4e6c87]' : 'text-[#8495a3]'}`} />
-              <span>{item.label}</span>
+              <span className="truncate">{item.label}</span>
+              {item.path === '/user/notifications' && <NotificationUnreadBadge />}
             </button>
           );
         })}

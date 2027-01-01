@@ -88,6 +88,39 @@ export function broadcastChatUnreadCount(count: number): void {
   }
 }
 
+let latestNotificationUnreadCount = 0;
+export function broadcastNotificationUnreadCount(count: number): void {
+  const safe = Math.max(0, count);
+  latestNotificationUnreadCount = safe;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<number>('avl:notif-unread', { detail: safe }));
+  }
+}
+
+export function NotificationUnreadBadge({ compact = false }: { compact?: boolean }) {
+  const [count, setCount] = useState<number>(latestNotificationUnreadCount);
+  useEffect(() => {
+    setCount(latestNotificationUnreadCount);
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<number>).detail;
+      if (typeof detail === 'number') setCount(Math.max(0, detail));
+    };
+    window.addEventListener('avl:notif-unread', handler);
+    return () => window.removeEventListener('avl:notif-unread', handler);
+  }, []);
+  if (count <= 0) return null;
+  const label = count > 99 ? '99+' : String(count);
+  return compact ? (
+    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#cf4a4a] px-1 text-[9.5px] font-extrabold leading-none text-white shadow-sm">
+      {label}
+    </span>
+  ) : (
+    <span className="ml-auto inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[#cf4a4a] px-1.5 text-[10px] font-extrabold leading-none text-white shadow-sm">
+      {label}
+    </span>
+  );
+}
+
 export function ChatUnreadBadge({ compact = false }: { compact?: boolean }) {
   const [count, setCount] = useState<number>(latestChatUnreadCount);
   useEffect(() => {
@@ -279,6 +312,7 @@ export function NotificationBell({
       }
       setItems(next);
       setUnreadCount(res.unreadCount);
+      broadcastNotificationUnreadCount(res.unreadCount);
     } catch {
       // silent polling failure
     }
@@ -287,13 +321,15 @@ export function NotificationBell({
   useEffect(() => {
     seenIdsRef.current = null;
     resetSeenChatIds();
+    broadcastNotificationUnreadCount(0);
+    broadcastChatUnreadCount(0);
   }, [activeUser?.uid]);
 
   useEffect(() => {
     void load();
     const id = setInterval(() => {
       void load();
-    }, 5000);
+    }, 3000);
     return () => clearInterval(id);
   }, [load]);
 
@@ -325,7 +361,11 @@ export function NotificationBell({
     try {
       await api.notifications.markRead(n.id);
       setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true, readAt: new Date().toISOString() } : x)));
-      setUnreadCount((c) => Math.max(0, c - 1));
+      setUnreadCount((c) => {
+        const next = Math.max(0, c - 1);
+        broadcastNotificationUnreadCount(next);
+        return next;
+      });
     } catch {
       // ignore
     }
@@ -336,6 +376,7 @@ export function NotificationBell({
       await api.notifications.markAllRead();
       setItems((prev) => prev.map((x) => ({ ...x, read: true, readAt: new Date().toISOString() })));
       setUnreadCount(0);
+      broadcastNotificationUnreadCount(0);
     } catch {
       // ignore
     }
@@ -651,6 +692,7 @@ export function NotificationsPanel({
       const res = await api.notifications.list();
       setItems(res.notifications);
       setUnreadCount(res.unreadCount);
+      broadcastNotificationUnreadCount(res.unreadCount);
     } catch {
       // ignore
     } finally {
@@ -673,13 +715,20 @@ export function NotificationsPanel({
     if (n.read) return;
     await api.notifications.markRead(n.id).catch(() => {});
     setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
-    setUnreadCount((c) => Math.max(0, c - 1));
+    setUnreadCount((c) => {
+      const next = Math.max(0, c - 1);
+      broadcastNotificationUnreadCount(next);
+      return next;
+    });
+    window.dispatchEvent(new CustomEvent('avl:notifications-refresh'));
   };
 
   const handleMarkAll = async () => {
     await api.notifications.markAllRead().catch(() => {});
     setItems((prev) => prev.map((x) => ({ ...x, read: true })));
     setUnreadCount(0);
+    broadcastNotificationUnreadCount(0);
+    window.dispatchEvent(new CustomEvent('avl:notifications-refresh'));
   };
 
   return (
