@@ -540,9 +540,6 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                             ) : (
                               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-extrabold text-emerald-700">
                                 {ls.paidLeaveRemaining} left
-                                {ls.manualPaidLeaveOverride && (
-                                  <span className="rounded bg-blue-100 px-1 py-0 text-[9px] font-bold text-blue-700">Manual</span>
-                                )}
                               </span>
                             )}
                             <button
@@ -665,9 +662,6 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                         <div className="inline-flex items-center gap-1">
                           <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${s.paidLeaveRemaining > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
                             {s.paidLeaveRemaining}
-                            {s.manualPaidLeaveOverride && (
-                              <span className="rounded bg-blue-100 px-1 py-0 text-[9px] font-bold text-blue-700">M</span>
-                            )}
                           </span>
                           <button
                             type="button"
@@ -756,7 +750,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                   <div className="card-surface p-3.5">
                     <div className="flex items-center justify-between gap-1">
                       <div className="text-[10.5px] font-semibold text-[#157547]">
-                        Paid Leave Left {empRecord.summary.manualPaidLeaveOverride && <span className="ml-1 rounded bg-blue-100 px-1 py-0 text-[9px] font-bold text-blue-700">Manual</span>}
+                        Paid Leave Left
                       </div>
                       <button
                         type="button"
