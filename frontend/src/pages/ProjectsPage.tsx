@@ -54,6 +54,7 @@ export function ProjectsPage({
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [durationDaysStr, setDurationDaysStr] = useState('15');
   const [totalReelsStr, setTotalReelsStr] = useState('9');
+  const [totalPostsStr, setTotalPostsStr] = useState('0');
   const [srPmUid, setSrPmUid] = useState('');
   const [jrPmUid, setJrPmUid] = useState('');
   const [dmmUid, setDmmUid] = useState('');
@@ -135,6 +136,7 @@ export function ProjectsPage({
     setStartDate(new Date().toISOString().slice(0, 10));
     setDurationDaysStr('15');
     setTotalReelsStr('9');
+    setTotalPostsStr('0');
     setSrPmUid('');
     setJrPmUid('');
     setDmmUid('');
@@ -155,7 +157,8 @@ export function ProjectsPage({
     setDescription(p.description || '');
     setStartDate(p.startDate);
     setDurationDaysStr(String(p.productionDurationDays));
-    setTotalReelsStr(String(p.totalReels));
+    setTotalReelsStr(String(p.reelCount !== undefined ? p.reelCount : p.totalReels));
+    setTotalPostsStr(String(p.postCount ?? 0));
     setSrPmUid(p.assignedSrPmUid || '');
     setJrPmUid(p.assignedJrPmUid || '');
     setDmmUid(p.assignedDmmUid || '');
@@ -176,13 +179,19 @@ export function ProjectsPage({
       return;
     }
     const durVal = Math.floor(Number(durationDaysStr));
-    const reelsVal = Math.floor(Number(totalReelsStr));
+    const reelsVal = totalReelsStr.trim() === '' ? 0 : Math.floor(Number(totalReelsStr));
+    const postsVal = totalPostsStr.trim() === '' ? 0 : Math.floor(Number(totalPostsStr));
+    const totalDeliverables = reelsVal + postsVal;
     if (!Number.isFinite(durVal) || durVal < 1 || durVal > 365) {
       setFormError('Production Duration must be between 1 and 365 days.');
       return;
     }
-    if (!Number.isFinite(reelsVal) || reelsVal < 1 || reelsVal > 100) {
-      setFormError('Total Reels / Videos must be between 1 and 100.');
+    if (!Number.isFinite(reelsVal) || reelsVal < 0 || !Number.isFinite(postsVal) || postsVal < 0) {
+      setFormError('Reels and Posts cannot be negative.');
+      return;
+    }
+    if (totalDeliverables < 1 || totalDeliverables > 100) {
+      setFormError('Total Reels + Posts must be between 1 and 100.');
       return;
     }
     setSaving(true);
@@ -193,15 +202,17 @@ export function ProjectsPage({
         description: description.trim(),
         startDate,
         productionDurationDays: durVal,
-        totalReels: reelsVal,
+        totalReels: totalDeliverables,
+        reelCount: reelsVal,
+        postCount: postsVal,
         assignedSrPmUid: editingProj ? srPmUid || null : null,
         assignedJrPmUid: editingProj ? jrPmUid || null : null,
         assignedDmmUid: editingProj ? dmmUid || null : null,
         assignedVeUid: editingProj ? veUid || null : null,
         assignedGdUid: editingProj ? gdUid || null : null,
         assignedVgUid: editingProj ? vgUid || null : null,
-        priority,
-        status,
+        priority: editingProj ? priority : ('medium' as TaskPriority),
+        status: editingProj ? status : ('active' as ProjectStatus),
       };
       if (editingProj) {
         await api.projects.update(editingProj.id, payload);
@@ -362,7 +373,15 @@ export function ProjectsPage({
                   </div>
 
                   <div className="mt-3 grid grid-cols-4 gap-2 text-center text-[11px]">
-                    <div className="rounded-lg bg-[#f4f7f9] py-1.5"><div className="text-[10px] text-[#738391]">Total</div><strong>{p.stats.totalReels}</strong></div>
+                    <div className="rounded-lg bg-[#f4f7f9] py-1.5">
+                      <div className="text-[10px] text-[#738391]">Total</div>
+                      <strong>{p.stats.totalReels}</strong>
+                      {p.postCount ? (
+                        <div className="text-[9.5px] font-semibold text-[#556776]">
+                          {p.reelCount ?? Math.max(0, p.totalReels - p.postCount)}R + {p.postCount}P
+                        </div>
+                      ) : null}
+                    </div>
                     <div className="rounded-lg bg-emerald-50 py-1.5"><div className="text-[10px] text-emerald-700">Done</div><strong className="text-emerald-800">{p.stats.completedReels}</strong></div>
                     <div className="rounded-lg bg-amber-50 py-1.5"><div className="text-[10px] text-amber-800">Pending</div><strong className="text-amber-900">{p.stats.pendingReels}</strong></div>
                     <div className="rounded-lg bg-rose-50 py-1.5"><div className="text-[10px] text-rose-700">Delayed</div><strong className="text-rose-800">{p.stats.delayedReels}</strong></div>
@@ -515,7 +534,7 @@ export function ProjectsPage({
               <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Brief, goals, deliverables..." className="field-input text-xs" />
             </div>
 
-            <div className="grid gap-3 rounded-xl border border-[#e3e9ee] bg-[#fafbfc] p-3 sm:grid-cols-3">
+            <div className="grid gap-3 rounded-xl border border-[#e3e9ee] bg-[#fafbfc] p-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Project Start Date *</label>
                 <input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className="field-input text-xs" />
@@ -534,21 +553,41 @@ export function ProjectsPage({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Total Reels / Videos *</label>
+                <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Total Reels / Videos</label>
                 <input
                   type="number"
-                  min={1}
+                  min={0}
                   max={100}
-                  required
                   placeholder="9"
                   value={totalReelsStr}
                   onChange={(e) => setTotalReelsStr(e.target.value.replace(/^0+(?=\d)/, ''))}
                   className="field-input text-xs"
                 />
               </div>
-              <div className="sm:col-span-3 flex flex-wrap gap-4 text-[11.5px] font-semibold text-[#334656]">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Total Posts</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  placeholder="0"
+                  value={totalPostsStr}
+                  onChange={(e) => setTotalPostsStr(e.target.value.replace(/^0+(?=\d)/, ''))}
+                  className="field-input text-xs"
+                />
+              </div>
+              <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] font-semibold text-[#334656]">
                 <span>Production Deadline (Auto): <strong className="text-[#1967d2]">{autoDeadline || '—'}</strong></span>
                 <span>First Publishing Date (Auto): <strong className="text-[#157547]">{autoFirstPublish || '—'}</strong></span>
+                <span>
+                  Total:{' '}
+                  <strong className="text-[#16232e]">
+                    {Math.max(0, Math.floor(Number(totalReelsStr) || 0)) + Math.max(0, Math.floor(Number(totalPostsStr) || 0))}
+                  </strong>{' '}
+                  <span className="text-[#738391]">
+                    ({Math.max(0, Math.floor(Number(totalReelsStr) || 0))} Reels + {Math.max(0, Math.floor(Number(totalPostsStr) || 0))} Posts)
+                  </span>
+                </span>
               </div>
             </div>
 
@@ -614,6 +653,7 @@ export function ProjectsPage({
             </div>
             )}
 
+            {editingProj && (
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Priority</label>
@@ -636,6 +676,7 @@ export function ProjectsPage({
                 </select>
               </div>
             </div>
+            )}
 
             <div className="flex justify-end gap-2 border-t border-[#edf1f4] pt-3">
               <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">Cancel</button>

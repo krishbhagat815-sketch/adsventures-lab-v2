@@ -2926,4 +2926,27 @@ test('Dynamic Dept 40: Floor Plan task requires DMM to name all reels/posts befo
     .filter((e) => e.projectId === pid);
   assert.equal(jrPmProjEvents.length, 3);
   assert.equal(jrPmProjEvents.find((e) => e.reelId === r1.id)?.done, true);
+
+  // Verify creating a project with Reels + Posts initializes exact counts & contentTypes
+  const rpRes = await req('/api/projects', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      name: 'Reels and Posts Mix',
+      clientName: 'Mix Client',
+      startDate: '2027-05-01',
+      productionDurationDays: 15,
+      reelCount: 2,
+      postCount: 2,
+    },
+  });
+  assert.equal(rpRes.status, 201);
+  assert.equal(rpRes.data.project.totalReels, 4);
+  assert.equal(rpRes.data.project.reelCount, 2);
+  assert.equal(rpRes.data.project.postCount, 2);
+  const rpReels = rpRes.data.reels as { contentType: string; title: string }[];
+  assert.equal(rpReels.filter((r) => r.contentType === 'reel').length, 2);
+  assert.equal(rpReels.filter((r) => r.contentType === 'post').length, 2);
+  assert.equal(rpReels[2].title, 'Post 01');
+  assert.equal(rpReels[3].title, 'Post 02');
 });

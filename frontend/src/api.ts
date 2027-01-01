@@ -853,6 +853,8 @@ export const api = {
       startDate: string;
       productionDurationDays: number;
       totalReels: number;
+      reelCount?: number;
+      postCount?: number;
       assignedSrPmUid?: string | null;
       assignedJrPmUid?: string | null;
       assignedDmmUid?: string | null;
@@ -875,6 +877,8 @@ export const api = {
         startDate: string;
         productionDurationDays: number;
         totalReels: number;
+        reelCount?: number;
+        postCount?: number;
         assignedSrPmUid: string | null;
         assignedJrPmUid: string | null;
         assignedDmmUid: string | null;

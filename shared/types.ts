@@ -1338,6 +1338,9 @@ export interface ProjectRecord {
   productionDeadline: string; // auto startDate + (duration - 1) days
   firstPublishingDate: string; // auto productionDeadline + 1 day
   totalReels: number;
+  /** Breakdown of totalReels (deliverables): reels vs posts. Optional for legacy projects. */
+  reelCount?: number;
+  postCount?: number;
   assignedSrPmUid?: string | null;
   assignedJrPmUid?: string | null;
   assignedDmmUid?: string | null;

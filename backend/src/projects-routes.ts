@@ -458,7 +458,9 @@ export function createProjectsRouter(): Router {
       description: z.string().trim().max(4000).default(''),
       startDate: z.string().regex(DATE_RE, 'Valid Project Start Date (YYYY-MM-DD) is required.'),
       productionDurationDays: z.number().int().min(1).max(365).default(15),
-      totalReels: z.number().int().min(1, 'Total Reels must be at least 1.').max(100),
+      totalReels: z.number().int().min(0).max(100).optional(),
+      reelCount: z.number().int().min(0).max(100).optional(),
+      postCount: z.number().int().min(0).max(100).default(0),
       assignedSrPmUid: z.string().nullable().optional(),
       assignedJrPmUid: z.string().nullable().optional(),
       assignedDmmUid: z.string().nullable().optional(),
@@ -474,6 +476,19 @@ export function createProjectsRouter(): Router {
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid project data.' });
+      return;
+    }
+
+    const finalPostCount = parsed.data.postCount ?? 0;
+    const finalReelCount =
+      parsed.data.reelCount !== undefined
+        ? parsed.data.reelCount
+        : parsed.data.totalReels !== undefined
+          ? parsed.data.totalReels
+          : 0;
+    const totalDeliverables = finalReelCount + finalPostCount;
+    if (totalDeliverables < 1 || totalDeliverables > 100) {
+      res.status(400).json({ error: 'Total Reels + Posts must be between 1 and 100.' });
       return;
     }
 
@@ -494,7 +509,9 @@ export function createProjectsRouter(): Router {
       productionDurationDays: dates.productionDurationDays,
       productionDeadline: dates.productionDeadline,
       firstPublishingDate: dates.firstPublishingDate,
-      totalReels: parsed.data.totalReels,
+      totalReels: totalDeliverables,
+      reelCount: finalReelCount,
+      postCount: finalPostCount,
       assignedSrPmUid: parsed.data.assignedSrPmUid || (actor.role === 'sr_pm' ? actor.uid : null),
       assignedJrPmUid: parsed.data.assignedJrPmUid || (actor.role === 'jr_pm' ? actor.uid : null),
       assignedDmmUid: parsed.data.assignedDmmUid || null,
@@ -533,11 +550,16 @@ export function createProjectsRouter(): Router {
       const reelStart = addDaysToKey(project.startDate, offsetDays);
       const reelDeadline = addDaysToKey(project.startDate, reelDeadlineOffset);
       const reelNumStr = String(i).padStart(2, '0');
+      const isPost = i > finalReelCount;
+      const itemLabel = isPost
+        ? `Post ${String(i - finalReelCount).padStart(2, '0')}`
+        : `Reel ${reelNumStr}`;
       const reel: ProjectReelItem = {
         id: `${project.id}_R${reelNumStr}`,
         projectId: project.id,
         reelNumber: i,
-        title: `Reel ${reelNumStr}`,
+        title: itemLabel,
+        contentType: isPost ? 'post' : 'reel',
         stage: 'script_pending',
         scriptStatus: 'Pending',
         shootingStatus: 'Pending',
@@ -558,7 +580,7 @@ export function createProjectsRouter(): Router {
         history: [
           {
             id: `rh_${Date.now()}_${i}`,
-            action: `Reel ${reelNumStr} tracker initialized`,
+            action: `${itemLabel} tracker initialized`,
             stage: 'script_pending',
             actorUid: actor.uid,
             actorName: actor.displayName,
@@ -573,10 +595,12 @@ export function createProjectsRouter(): Router {
       createdReels.push(reel);
     }
 
+    const breakdownLabel =
+      finalPostCount > 0 ? `${finalReelCount} reels + ${finalPostCount} posts` : `${project.totalReels} reels`;
     await store.addProjectActivity({
       projectId: project.id,
       category: 'project',
-      action: `Project created (${project.totalReels} reels, ${project.productionDurationDays}-day cycle)`,
+      action: `Project created (${breakdownLabel}, ${project.productionDurationDays}-day cycle)`,
       details: `Start: ${project.startDate} · Deadline: ${project.productionDeadline} · 1st Publishing: ${project.firstPublishingDate}`,
       actorUid: actor.uid,
       actorName: actor.displayName,
