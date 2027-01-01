@@ -64,7 +64,7 @@ export function SalarySlipLetterhead({
   return (
     <div
       id={id}
-      className="relative mx-auto flex min-h-[1040px] w-full max-w-[794px] flex-col overflow-hidden border border-[#d6dde4] bg-white text-[#1e293b] shadow-lg"
+      className="avl-paper-doc relative mx-auto flex min-h-[1040px] w-full max-w-[794px] flex-col overflow-hidden border border-[#d6dde4] bg-white text-[#1e293b] shadow-lg"
       style={{ printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }}
     >
       {/* Top Letterhead Ribbon (Black left rounded + Orange right) */}

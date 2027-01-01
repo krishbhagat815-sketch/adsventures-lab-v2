@@ -342,3 +342,62 @@ html.dark select option {
 html.dark code {
   color: #9ec5ea;
 }
+
+/* Keep printable A4 Salary Slip letterhead strictly crisp white paper even in Dark Mode */
+html.dark .avl-paper-doc,
+html.dark .avl-paper-doc .bg-white,
+html.dark .avl-paper-doc .bg-white\/80 {
+  background-color: #ffffff !important;
+  color: #1e293b !important;
+}
+html.dark .avl-paper-doc .bg-\[\#eef4fb\],
+html.dark .avl-paper-doc .bg-\[\#eef4fb\]\/90 {
+  background-color: #eef4fb !important;
+}
+html.dark .avl-paper-doc .bg-\[\#eaf1fa\] {
+  background-color: #eaf1fa !important;
+}
+html.dark .avl-paper-doc .bg-\[\#f8fafc\] {
+  background-color: #f8fafc !important;
+}
+html.dark .avl-paper-doc .bg-\[\#1b2936\] {
+  background-color: #1b2936 !important;
+}
+html.dark .avl-paper-doc .text-\[\#334155\] {
+  color: #334155 !important;
+}
+html.dark .avl-paper-doc .text-\[\#64748b\] {
+  color: #64748b !important;
+}
+html.dark .avl-paper-doc .text-\[\#1e293b\] {
+  color: #1e293b !important;
+}
+html.dark .avl-paper-doc .text-\[\#0f172a\] {
+  color: #0f172a !important;
+}
+html.dark .avl-paper-doc .text-\[\#1e3a8a\] {
+  color: #1e3a8a !important;
+}
+html.dark .avl-paper-doc .text-\[\#157547\] {
+  color: #157547 !important;
+}
+html.dark .avl-paper-doc .text-\[\#9b6b12\] {
+  color: #9b6b12 !important;
+}
+html.dark .avl-paper-doc .border-\[\#cbd5e1\],
+html.dark .avl-paper-doc .border-\[\#e2e8f0\],
+html.dark .avl-paper-doc .border-\[\#d6dde4\],
+html.dark .avl-paper-doc .border-\[\#475569\],
+html.dark .avl-paper-doc .border-\[\#1e293b\] {
+  border-color: #cbd5e1 !important;
+}
+html.dark .avl-paper-doc .border-l-2.border-\[\#1e293b\],
+html.dark .avl-paper-doc .rounded-full.border-\[\#1e293b\] {
+  border-color: #1e293b !important;
+}
+html.dark .avl-paper-doc .border-t.border-\[\#475569\] {
+  border-color: #475569 !important;
+}
+html.dark .avl-paper-doc tr:hover {
+  background-color: transparent !important;
+}
