@@ -86,6 +86,57 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
   const [editNote, setEditNote] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // Manual Paid Leave Left modal state (HR & Admin ONLY)
+  const [editingPaidLeave, setEditingPaidLeave] = useState<{
+    uid: string;
+    displayName: string;
+    month: string;
+    currentVal: number;
+    isManual: boolean;
+  } | null>(null);
+  const [paidLeaveInput, setPaidLeaveInput] = useState('0');
+  const [savingPaidLeave, setSavingPaidLeave] = useState(false);
+
+  const openPaidLeaveEdit = (ls: EmployeeLeaveMonthSummary) => {
+    setEditingPaidLeave({
+      uid: ls.uid,
+      displayName: ls.displayName,
+      month: ls.month,
+      currentVal: ls.paidLeaveRemaining,
+      isManual: Boolean(ls.manualPaidLeaveOverride),
+    });
+    setPaidLeaveInput(String(ls.paidLeaveRemaining));
+    setError('');
+  };
+
+  const handleSavePaidLeave = async (paidLeaveLeft: number | null) => {
+    if (!editingPaidLeave) return;
+    setSavingPaidLeave(true);
+    setError('');
+    setMsg('');
+    try {
+      const res = await api.updateEmployeePaidLeave(
+        editingPaidLeave.uid,
+        editingPaidLeave.month,
+        paidLeaveLeft
+      );
+      setMsg(
+        paidLeaveLeft === null
+          ? `Reset Paid Leave Left for ${editingPaidLeave.displayName} (${editingPaidLeave.month}) back to auto (${res.summary.paidLeaveRemaining}).`
+          : `Updated Paid Leave Left for ${editingPaidLeave.displayName} (${editingPaidLeave.month}) to ${res.summary.paidLeaveRemaining}.`
+      );
+      setEditingPaidLeave(null);
+      await load(true);
+      if (sheetView === 'employee' && selectedEmpUid === editingPaidLeave.uid) {
+        await loadEmpRecord(editingPaidLeave.uid, sheetMonth);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update Paid Leave Left.');
+    } finally {
+      setSavingPaidLeave(false);
+    }
+  };
+
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     setError('');
@@ -483,13 +534,26 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                       </td>
                       <td className="px-3 py-3">
                         {ls ? (
-                          ls.isProbation ? (
-                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">0 (Probation)</span>
-                          ) : (
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-extrabold text-emerald-700">
-                              {ls.paidLeaveRemaining} left
-                            </span>
-                          )
+                          <div className="inline-flex items-center gap-1.5">
+                            {ls.isProbation && !ls.manualPaidLeaveOverride ? (
+                              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">0 (Probation)</span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-extrabold text-emerald-700">
+                                {ls.paidLeaveRemaining} left
+                                {ls.manualPaidLeaveOverride && (
+                                  <span className="rounded bg-blue-100 px-1 py-0 text-[9px] font-bold text-blue-700">Manual</span>
+                                )}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              title="Manually add or edit Paid Leave Left"
+                              onClick={() => openPaidLeaveEdit(ls)}
+                              className="rounded-md border border-[#dce3e9] bg-white p-1 text-[#4e6c87] transition hover:bg-[#f4f7f9] hover:text-[#16232e]"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          </div>
                         ) : '—'}
                       </td>
                       <td className="px-3 py-3">
@@ -598,9 +662,22 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                       <td className="px-2.5 py-3 text-center font-bold text-[#16232e]">{s.leavesTakenThisMonth}</td>
                       <td className="px-2.5 py-3 text-center text-[#1967d2] font-bold">{s.paidLeaveUsed}</td>
                       <td className="px-2.5 py-3 text-center">
-                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${s.paidLeaveRemaining > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
-                          {s.paidLeaveRemaining}
-                        </span>
+                        <div className="inline-flex items-center gap-1">
+                          <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${s.paidLeaveRemaining > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                            {s.paidLeaveRemaining}
+                            {s.manualPaidLeaveOverride && (
+                              <span className="rounded bg-blue-100 px-1 py-0 text-[9px] font-bold text-blue-700">M</span>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            title="Manually add or edit Paid Leave Left"
+                            onClick={() => openPaidLeaveEdit(s)}
+                            className="rounded-md border border-[#dce3e9] bg-white p-1 text-[#4e6c87] transition hover:bg-[#f4f7f9] hover:text-[#16232e]"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                        </div>
                       </td>
                       <td className="px-2.5 py-3 text-center">
                         <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${s.unpaidLeaveDays > 0 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-500'}`}>
@@ -676,7 +753,21 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                   <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#3b5973]">Carry Forward In</div><div className="mt-1 text-lg font-extrabold text-[#3b5973]">{empRecord.summary.carryForwardIn}</div></div>
                   <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#157547]">Earned This Month</div><div className="mt-1 text-lg font-extrabold text-[#157547]">+{empRecord.summary.earnedThisMonth}</div></div>
                   <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#556776]">Leaves Taken</div><div className="mt-1 text-lg font-extrabold text-[#16232e]">{empRecord.summary.leavesTakenThisMonth}</div></div>
-                  <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#157547]">Paid Leave Left</div><div className="mt-1 text-lg font-extrabold text-[#157547]">{empRecord.summary.paidLeaveRemaining}</div></div>
+                  <div className="card-surface p-3.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="text-[10.5px] font-semibold text-[#157547]">
+                        Paid Leave Left {empRecord.summary.manualPaidLeaveOverride && <span className="ml-1 rounded bg-blue-100 px-1 py-0 text-[9px] font-bold text-blue-700">Manual</span>}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openPaidLeaveEdit(empRecord.summary)}
+                        className="inline-flex items-center gap-0.5 rounded border border-[#dce3e9] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
+                      >
+                        <Pencil className="h-2.5 w-2.5" /> Edit
+                      </button>
+                    </div>
+                    <div className="mt-1 text-lg font-extrabold text-[#157547]">{empRecord.summary.paidLeaveRemaining}</div>
+                  </div>
                   <div className="card-surface p-3.5"><div className="text-[10.5px] font-semibold text-[#b43c3c]">Unpaid (Extra)</div><div className="mt-1 text-lg font-extrabold text-[#b43c3c]">{empRecord.summary.unpaidLeaveDays}</div></div>
                 </div>
 
@@ -886,6 +977,91 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setEditing(null)} className="btn-secondary">Cancel</button>
                 <button type="submit" disabled={saving || editPreview.invalidRange} className="btn-primary">{saving ? 'Saving…' : 'Save Attendance'}</button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Manual Paid Leave Left Edit Modal (HR & Admin ONLY) */}
+        {editingPaidLeave && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4" onClick={() => setEditingPaidLeave(null)}>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const val = Number(paidLeaveInput);
+                if (!Number.isFinite(val) || val < 0 || val > 365) {
+                  setError('Please enter a valid Paid Leave Left number between 0 and 365.');
+                  return;
+                }
+                void handleSavePaidLeave(val);
+              }}
+              className="card-surface w-full max-w-sm space-y-4 p-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-[#edf1f4] pb-3">
+                <div>
+                  <h3 className="text-[14.5px] font-bold text-[#16232e]">Edit Paid Leave Left</h3>
+                  <p className="text-xs text-[#738391]">{editingPaidLeave.displayName} · {editingPaidLeave.month}</p>
+                </div>
+                <button type="button" onClick={() => setEditingPaidLeave(null)} className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9]">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-[#556776]">
+                  Paid Leave Left Balance {editingPaidLeave.isManual ? '(Currently Manual)' : '(Currently Auto)'}
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaidLeaveInput((v) => String(Math.max(0, Math.round(((Number(v) || 0) - 1) * 10) / 10)))}
+                    className="rounded-lg border border-[#dce3e9] bg-white px-3 py-2 text-xs font-bold text-[#334656] hover:bg-[#f4f7f9]"
+                  >
+                    -1
+                  </button>
+                  <input
+                    type="number"
+                    min={0}
+                    max={365}
+                    step="0.5"
+                    required
+                    value={paidLeaveInput}
+                    onChange={(e) => setPaidLeaveInput(e.target.value)}
+                    className="field-input text-center text-sm font-bold"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPaidLeaveInput((v) => String(Math.min(365, Math.round(((Number(v) || 0) + 1) * 10) / 10)))}
+                    className="rounded-lg border border-[#dce3e9] bg-white px-3 py-2 text-xs font-bold text-[#334656] hover:bg-[#f4f7f9]"
+                  >
+                    +1
+                  </button>
+                </div>
+                <p className="text-[11px] leading-relaxed text-[#738391]">
+                  Is value ko Payroll aur agle mahine ke carry-forward mein automatically sync kiya jayega (1 April FY reset tak).
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {editingPaidLeave.isManual ? (
+                  <button
+                    type="button"
+                    disabled={savingPaidLeave}
+                    onClick={() => void handleSavePaidLeave(null)}
+                    className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    Reset to Auto
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setEditingPaidLeave(null)} className="btn-secondary">Cancel</button>
+                  <button type="submit" disabled={savingPaidLeave} className="btn-primary">
+                    {savingPaidLeave ? 'Saving…' : 'Save Balance'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

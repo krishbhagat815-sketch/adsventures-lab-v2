@@ -163,6 +163,8 @@ export interface UserProfile {
   allowedSidebarKeys?: string[] | null;
   /** HR Policy: employees on probation earn 0 paid leave per month (non-probation earn +1/month with carry-forward). */
   isProbation?: boolean;
+  /** Optional HR/Admin manual override map for Paid Leave Left, keyed by YYYY-MM. */
+  manualPaidLeaveOverrides?: Record<string, number>;
   /** Optional explicit joining date (YYYY-MM-DD) used for paid leave accrual & payroll slips. */
   dateOfJoining?: string;
   /** Optional personal & emergency contact details. */
@@ -281,6 +283,8 @@ export interface EmployeeLeaveMonthSummary {
   paidLeaveUsed: number;
   unpaidLeaveDays: number;
   paidLeaveRemaining: number;
+  /** True when HR/Admin manually edited Paid Leave Left for this month. */
+  manualPaidLeaveOverride?: boolean;
   lateSummary?: LateArrivalMonthSummary;
 }
 

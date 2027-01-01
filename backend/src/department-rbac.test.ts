@@ -2435,3 +2435,53 @@ test('Dynamic Dept 36: Team Chat is recipient-only (Admin does NOT receive emplo
   assert.ok(gdMsgAfter.deliveredToUids.includes('u_jr_ve'));
   assert.ok(gdMsgAfter.readByUids.includes('u_jr_ve'));
 });
+
+test('Dynamic Dept 37: HR/Admin can manually add/edit Paid Leave Left (carries forward, resets on null & 1 April)', async () => {
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Non-HR blocked (403)
+  assert.equal(
+    (await req('/api/attendance/employee/u_jr_gd/paid-leave', {
+      method: 'PUT',
+      token: gdToken,
+      body: { month: '2027-01', paidLeaveLeft: 5 },
+    })).status,
+    403
+  );
+
+  // HR sets Paid Leave Left = 5 for 2027-01
+  const setRes = await req('/api/attendance/employee/u_jr_gd/paid-leave', {
+    method: 'PUT',
+    token: hrToken,
+    body: { month: '2027-01', paidLeaveLeft: 5 },
+  });
+  assert.equal(setRes.status, 200);
+  assert.equal(setRes.data.summary.paidLeaveRemaining, 5);
+  assert.equal(setRes.data.summary.manualPaidLeaveOverride, true);
+
+  // Next month (2027-02) carries forward 5 -> +1 = 6
+  const febRes = await req('/api/attendance/employee/u_jr_gd?month=2027-02', { token: hrToken });
+  assert.equal(febRes.data.summary.carryForwardIn, 5);
+  assert.equal(febRes.data.summary.paidLeaveRemaining, 6);
+
+  // 1 April (2027-04) STILL resets carry-forward to 0 -> +1 = 1
+  const aprRes = await req('/api/attendance/employee/u_jr_gd?month=2027-04', { token: hrToken });
+  assert.equal(aprRes.data.summary.carryForwardIn, 0);
+  assert.equal(aprRes.data.summary.paidLeaveRemaining, 1);
+
+  // Reset back to auto (null) cleanly
+  const resetRes = await req('/api/attendance/employee/u_jr_gd/paid-leave', {
+    method: 'PUT',
+    token: hrToken,
+    body: { month: '2027-01', paidLeaveLeft: null },
+  });
+  assert.equal(resetRes.status, 200);
+  assert.equal(resetRes.data.summary.manualPaidLeaveOverride, false);
+});

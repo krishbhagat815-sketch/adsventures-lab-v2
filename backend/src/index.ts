@@ -4020,6 +4020,8 @@ function computeEmployeeLeaveMonth(
   const monthHistory: EmployeeMonthlyRecordResponse['monthHistory'] = [];
   let targetApprovedMap = new Map<string, string>();
 
+  let targetManualOverride = false;
+
   for (const m of months) {
     // Annual Financial Year Reset (1 April – 31 March):
     // Carry-forward total resets to 0 every 1 April, then starts fresh from +1.
@@ -4033,7 +4035,10 @@ function computeEmployeeLeaveMonth(
     const leavesTaken = dayMap.size;
     const paidUsed = Math.min(available, leavesTaken);
     const unpaid = Math.max(0, leavesTaken - paidUsed);
-    const closingBalance = Math.max(0, available - paidUsed);
+    const rawOverride = emp.manualPaidLeaveOverrides?.[m];
+    const hasOverride = typeof rawOverride === 'number' && Number.isFinite(rawOverride) && rawOverride >= 0;
+    const closingBalance = hasOverride ? Math.max(0, rawOverride) : Math.max(0, available - paidUsed);
+    if (m === targetMonth) targetManualOverride = hasOverride;
     monthHistory.push({
       month: m,
       carryIn,
@@ -4102,10 +4107,71 @@ function computeEmployeeLeaveMonth(
     paidLeaveUsed: last.paidUsed,
     unpaidLeaveDays: last.unpaid,
     paidLeaveRemaining: last.closingBalance,
+    manualPaidLeaveOverride: targetManualOverride,
   };
 
   return { summary, monthHistory, approvedDayMap: targetApprovedMap };
 }
+
+// HR / Admin: manually add, edit, or reset Paid Leave Left balance for an employee & month
+app.put('/api/attendance/employee/:uid/paid-leave', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Department or Admin can edit Paid Leave Left balance.' });
+    return;
+  }
+  const targetUid = String(req.params.uid);
+  const target = await store.getUser(targetUid);
+  if (!target) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  if (target.role === 'admin' && actor.role !== 'admin') {
+    res.status(403).json({ error: 'HR Firewall: Unauthorized.' });
+    return;
+  }
+
+  const schema = z.object({
+    month: z.string().regex(/^\d{4}-\d{2}$/),
+    paidLeaveLeft: z.number().finite().min(0).max(365).nullable(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please provide a valid month (YYYY-MM) and Paid Leave Left value (0–365 or null to reset).' });
+    return;
+  }
+
+  const nextOverrides: Record<string, number> = { ...(target.manualPaidLeaveOverrides || {}) };
+  if (parsed.data.paidLeaveLeft === null) {
+    delete nextOverrides[parsed.data.month];
+  } else {
+    nextOverrides[parsed.data.month] = Math.round(parsed.data.paidLeaveLeft * 10) / 10;
+  }
+
+  const updated = await store.updateUser(target.uid, { manualPaidLeaveOverrides: nextOverrides });
+  const [allHrRequests, allAttendance] = await Promise.all([
+    store.listHrRequests(),
+    store.listAllAttendance(),
+  ]);
+  const computed = computeEmployeeLeaveMonth(updated || { ...target, manualPaidLeaveOverrides: nextOverrides }, parsed.data.month, allHrRequests, allAttendance);
+
+  await store.addAudit({
+    category: 'permission',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: target.uid,
+    message:
+      parsed.data.paidLeaveLeft === null
+        ? `${actor.displayName} reset Paid Leave Left for ${target.displayName} (${parsed.data.month}) back to auto calculation (${computed.summary.paidLeaveRemaining}).`
+        : `${actor.displayName} manually set Paid Leave Left for ${target.displayName} (${parsed.data.month}) to ${nextOverrides[parsed.data.month]}.`,
+  });
+
+  res.json({
+    ok: true,
+    summary: computed.summary,
+    monthHistory: computed.monthHistory,
+  });
+});
 
 // Monthly employee-wise attendance & paid leave carry-forward sheet (HR / Admin only)
 app.get('/api/attendance/monthly', async (req, res) => {

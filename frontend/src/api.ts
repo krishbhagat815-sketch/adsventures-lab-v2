@@ -648,6 +648,15 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ isProbation, dateOfJoining }),
     }),
+  updateEmployeePaidLeave: (uid: string, month: string, paidLeaveLeft: number | null) =>
+    request<{
+      ok: boolean;
+      summary: EmployeeLeaveMonthSummary;
+      monthHistory: EmployeeMonthlyRecordResponse['monthHistory'];
+    }>(`/api/attendance/employee/${encodeURIComponent(uid)}/paid-leave`, {
+      method: 'PUT',
+      body: JSON.stringify({ month, paidLeaveLeft }),
+    }),
   updateAttendance: (
     uid: string,
     date: string,
