@@ -58,7 +58,7 @@ export function StartProjectWizardPage({
   >([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>(initialProjectId || '');
   const [selectedReelId, setSelectedReelId] = useState<string>('');
-  const [taskCategory, setTaskCategory] = useState<string>('Editing');
+  const [taskCategory, setTaskCategory] = useState<string>('Floor Plan');
   const [startDate, setStartDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [referenceFilesText, setReferenceFilesText] = useState<string>('');
   const [additionalInstructions, setAdditionalInstructions] = useState<string>('');
@@ -263,7 +263,8 @@ export function StartProjectWizardPage({
         .join('\n\n');
 
       const selectedProjObj = projectOptions.find((p) => p.id === selectedProjectId) || null;
-      const selectedReelObj = selectedProjObj?.reels.find((r) => r.id === selectedReelId) || null;
+      const selectedReelObj =
+        taskCategory === 'Floor Plan' ? null : selectedProjObj?.reels.find((r) => r.id === selectedReelId) || null;
       const refList = referenceFilesText
         .split(/[\n,]/)
         .map((s) => s.trim())
@@ -507,39 +508,49 @@ export function StartProjectWizardPage({
                     ))}
                   </select>
                 </div>
-                <div>
+                <div className={taskCategory === 'Floor Plan' ? 'sm:col-span-2' : ''}>
                   <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Task Category</label>
-                  <select value={taskCategory} onChange={(e) => setTaskCategory(e.target.value)} className="field-input bg-white text-xs">
+                  <select
+                    value={taskCategory}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTaskCategory(val);
+                      if (val === 'Floor Plan') setSelectedReelId('');
+                    }}
+                    className="field-input bg-white text-xs"
+                  >
+                    <option value="Floor Plan">Floor Plan</option>
                     <option value="Scripting">Scripting</option>
                     <option value="Shooting">Shooting</option>
                     <option value="Editing">Editing</option>
                     <option value="Graphic Design">Graphic Design</option>
                     <option value="Review / QA">Review / QA</option>
                     <option value="Publishing / Upload">Publishing / Upload</option>
-                    <option value="General">General</option>
                   </select>
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Reel Number (if applicable)</label>
-                  <select
-                    value={selectedReelId}
-                    disabled={!selectedProjectId}
-                    onChange={(e) => {
-                      setSelectedReelId(e.target.value);
-                      const proj = projectOptions.find((x) => x.id === selectedProjectId);
-                      const reel = proj?.reels.find((r) => r.id === e.target.value);
-                      if (reel?.deadline) setDueDate(reel.deadline);
-                    }}
-                    className="field-input bg-white text-xs disabled:opacity-60"
-                  >
-                    <option value="">— Select Reel —</option>
-                    {(projectOptions.find((x) => x.id === selectedProjectId)?.reels || []).map((r) => (
-                      <option key={r.id} value={r.id}>
-                        Reel {String(r.reelNumber).padStart(2, '0')} — {r.title} (Due {r.deadline})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {taskCategory !== 'Floor Plan' && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Reel Number (if applicable)</label>
+                    <select
+                      value={selectedReelId}
+                      disabled={!selectedProjectId}
+                      onChange={(e) => {
+                        setSelectedReelId(e.target.value);
+                        const proj = projectOptions.find((x) => x.id === selectedProjectId);
+                        const reel = proj?.reels.find((r) => r.id === e.target.value);
+                        if (reel?.deadline) setDueDate(reel.deadline);
+                      }}
+                      className="field-input bg-white text-xs disabled:opacity-60"
+                    >
+                      <option value="">— Select Reel —</option>
+                      {(projectOptions.find((x) => x.id === selectedProjectId)?.reels || []).map((r) => (
+                        <option key={r.id} value={r.id}>
+                          Reel {String(r.reelNumber).padStart(2, '0')} — {r.title} (Due {r.deadline})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             )}
 
