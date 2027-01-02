@@ -206,10 +206,7 @@ export function canViewProject(
 }
 
 function canUpdateReelStage(actor: UserProfile, reel: ProjectReelItem, nextStage: ReelStage): boolean {
-  if (actor.role === 'admin' || actor.role === 'sr_pm') return true;
-  if (actor.role === 'jr_pm') {
-    return ['review_pending', 'revision_required', 'approved', 'ready_for_publishing', 'delayed'].includes(nextStage);
-  }
+  if (actor.role === 'admin' || actor.role === 'sr_pm' || actor.role === 'jr_pm') return true;
   if (actor.role === 'sr_dmm' || actor.role === 'jr_dmm') {
     return ['script_pending', 'script_in_progress', 'script_completed', 'uploaded', 'completed', 'delayed'].includes(nextStage);
   }

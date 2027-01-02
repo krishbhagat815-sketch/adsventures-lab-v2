@@ -375,6 +375,10 @@ html.dark select option {
   background-color: #162230;
   color: #e6edf3;
 }
+html.dark select option:disabled {
+  background-color: #0f1a24;
+  color: #64748b;
+}
 html.dark code {
   color: #9ec5ea;
 }

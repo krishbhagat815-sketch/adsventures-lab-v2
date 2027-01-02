@@ -207,10 +207,7 @@ export function ProjectDetailsPage({
 
   const canEditReelStage = (nextStage: ReelStage): boolean => {
     if (!user) return false;
-    if (user.role === 'admin' || user.role === 'sr_pm') return true;
-    if (user.role === 'jr_pm') {
-      return ['review_pending', 'revision_required', 'approved', 'ready_for_publishing', 'delayed'].includes(nextStage);
-    }
+    if (user.role === 'admin' || user.role === 'sr_pm' || user.role === 'jr_pm') return true;
     if (user.role === 'sr_dmm' || user.role === 'jr_dmm') {
       return ['script_pending', 'script_in_progress', 'script_completed', 'uploaded', 'completed', 'delayed'].includes(nextStage);
     }
@@ -1504,13 +1501,16 @@ export function ProjectDetailsPage({
               <select
                 value={editStage}
                 onChange={(e) => setEditStage(e.target.value as ReelStage)}
-                className="field-input text-xs"
+                className="field-input cursor-pointer text-xs"
               >
-                {REEL_PRODUCTION_STAGES.map((s) => (
-                  <option key={s.key} value={s.key} disabled={s.key !== editingReel.stage && !canEditReelStage(s.key)}>
-                    {s.label}
-                  </option>
-                ))}
+                {REEL_PRODUCTION_STAGES.map((s) => {
+                  const locked = s.key !== editingReel.stage && !canEditReelStage(s.key);
+                  return (
+                    <option key={s.key} value={s.key} disabled={locked}>
+                      {s.label}{locked ? ' (Locked)' : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
