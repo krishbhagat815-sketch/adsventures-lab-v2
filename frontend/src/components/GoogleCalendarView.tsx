@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Clock,
   Lock,
+  Pencil,
   Plus,
   Share2,
   Trash2,
@@ -158,9 +159,11 @@ export function GoogleCalendarView() {
   const [reelUploads, setReelUploads] = useState<ProjectReelCalendarEvent[]>([]);
   const [holidays, setHolidays] = useState<CompanyHolidayRecord[]>([]);
   const [showHolidayModal, setShowHolidayModal] = useState(false);
+  const [editingHolidayId, setEditingHolidayId] = useState<string | null>(null);
   const [holidayDate, setHolidayDate] = useState(todayKey);
   const [holidayName, setHolidayName] = useState('');
   const [holidayDesc, setHolidayDesc] = useState('');
+  const [holidayColor, setHolidayColor] = useState('#be123c');
   const [savingHoliday, setSavingHoliday] = useState(false);
   const canDeclareHoliday = user?.role === 'admin' || user?.role === 'hr_manager';
   const [personalNotes, setPersonalNotes] = useState<PersonalCalendarNote[]>([]);
@@ -404,7 +407,7 @@ export function GoogleCalendarView() {
         statusLabel: 'company holiday (full day)',
         done: true,
         description: `${h.name}${h.description ? `\n${h.description}` : ''}\nDeclared by: ${h.declaredByName}\nAutomatically counts as Full Day for all employees (no IN/OUT required).`,
-        color: '#be123c',
+        color: h.color || '#be123c',
       });
     }
     return filter === 'all' ? out : out.filter((e) => e.category === filter);
@@ -624,7 +627,28 @@ export function GoogleCalendarView() {
     }
   };
 
-  const handleCreateHoliday = async (e: React.FormEvent) => {
+  const openCreateHolidayModal = () => {
+    setEditingHolidayId(null);
+    setHolidayDate(todayKey);
+    setHolidayName('');
+    setHolidayDesc('');
+    setHolidayColor('#be123c');
+    setShowHolidayModal(true);
+  };
+
+  const openEditHolidayModal = (holidayId: string) => {
+    const h = holidays.find((x) => x.id === holidayId);
+    if (!h) return;
+    setEditingHolidayId(h.id);
+    setHolidayDate(h.date);
+    setHolidayName(h.name);
+    setHolidayDesc(h.description || '');
+    setHolidayColor(h.color || '#be123c');
+    setSelectedEvent(null);
+    setShowHolidayModal(true);
+  };
+
+  const handleSaveHoliday = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!holidayDate || holidayName.trim().length < 2) {
       showToast('Please enter holiday date and name.');
@@ -632,21 +656,52 @@ export function GoogleCalendarView() {
     }
     setSavingHoliday(true);
     try {
-      const res = await api.holidays.create({
-        date: holidayDate,
-        name: holidayName.trim(),
-        description: holidayDesc.trim() || undefined,
-      });
-      setHolidays((prev) => [...prev.filter((h) => h.id !== res.holiday.id), res.holiday].sort((a, b) => a.date.localeCompare(b.date)));
-      setShowHolidayModal(false);
-      setHolidayName('');
-      setHolidayDesc('');
-      broadcastTaskSync();
-      showToast(`Holiday "${res.holiday.name}" declared (${res.holiday.date}) — Auto Full Day for all!`);
+      if (editingHolidayId) {
+        const res = await api.holidays.update(editingHolidayId, {
+          date: holidayDate,
+          name: holidayName.trim(),
+          description: holidayDesc.trim() || null,
+          color: holidayColor || '#be123c',
+        });
+        setHolidays((prev) =>
+          [...prev.filter((h) => h.id !== editingHolidayId && h.id !== res.holiday.id), res.holiday].sort((a, b) =>
+            a.date.localeCompare(b.date)
+          )
+        );
+        setShowHolidayModal(false);
+        setEditingHolidayId(null);
+        broadcastTaskSync();
+        showToast(`Holiday updated: "${res.holiday.name}" (${res.holiday.date})`);
+      } else {
+        const res = await api.holidays.create({
+          date: holidayDate,
+          name: holidayName.trim(),
+          description: holidayDesc.trim() || undefined,
+          color: holidayColor || '#be123c',
+        });
+        setHolidays((prev) => [...prev.filter((h) => h.id !== res.holiday.id), res.holiday].sort((a, b) => a.date.localeCompare(b.date)));
+        setShowHolidayModal(false);
+        setHolidayName('');
+        setHolidayDesc('');
+        broadcastTaskSync();
+        showToast(`Holiday "${res.holiday.name}" declared (${res.holiday.date}) — Auto Full Day for all!`);
+      }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not declare holiday.');
+      showToast(err instanceof Error ? err.message : 'Could not save holiday.');
     } finally {
       setSavingHoliday(false);
+    }
+  };
+
+  const handleUpdateHolidayColor = async (holidayId: string, color: string) => {
+    if (!canDeclareHoliday) return;
+    setHolidays((prev) => prev.map((h) => (h.id === holidayId ? { ...h, color } : h)));
+    setSelectedEvent((cur) => (cur && cur.holidayId === holidayId ? { ...cur, color } : cur));
+    try {
+      await api.holidays.update(holidayId, { color });
+      showToast('Holiday colour updated!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update holiday colour.');
     }
   };
 
@@ -954,12 +1009,7 @@ export function GoogleCalendarView() {
           {canDeclareHoliday && (
             <button
               type="button"
-              onClick={() => {
-                setHolidayDate(todayKey);
-                setHolidayName('');
-                setHolidayDesc('');
-                setShowHolidayModal(true);
-              }}
+              onClick={openCreateHolidayModal}
               className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
             >
               <Plus className="h-3.5 w-3.5" /> Holiday
@@ -1853,19 +1903,63 @@ export function GoogleCalendarView() {
               )}
 
               {selectedEvent.holidayId && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/80 p-3">
-                  <div className="text-[11px] font-semibold text-rose-900">
-                    Automatically counts as <strong>Full Day</strong> for all employees (no IN/OUT required).
+                <div className="space-y-3 border-t border-[#edf1f4] pt-3">
+                  <div className="rounded-xl border border-rose-300/60 bg-rose-50 px-3.5 py-2.5 text-[11.5px] font-medium text-rose-900 dark:border-rose-500/40 dark:bg-[#2a1720] dark:text-rose-100">
+                    Automatically counts as <strong className="font-bold">Full Day</strong> for all employees (no IN/OUT required).
                   </div>
+
                   {canDeclareHoliday && (
-                    <button
-                      type="button"
-                      disabled={deletingEvent}
-                      onClick={() => void handleDeleteHoliday(selectedEvent.holidayId!)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3 w-3" /> Remove Holiday
-                    </button>
+                    <>
+                      <div>
+                        <label className="mb-1.5 block text-[11px] font-semibold text-[#556776]">Holiday Colour</label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {['#be123c', ...COLOR_PRESETS].map((hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              onClick={() => void handleUpdateHolidayColor(selectedEvent.holidayId!, hex)}
+                              style={{ backgroundColor: hex }}
+                              aria-label={`Set holiday colour ${hex}`}
+                              className={`h-6 w-6 rounded-full border-2 transition ${
+                                (selectedEvent.color || '#be123c') === hex
+                                  ? 'scale-110 border-white ring-2 ring-[#60a5fa]'
+                                  : 'border-white/70 shadow-sm'
+                              }`}
+                            />
+                          ))}
+                          <label
+                            title="Pick any custom colour"
+                            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-[#dce3e9] bg-white px-2 text-[10px] font-semibold text-[#334656] hover:bg-[#f4f7f9]"
+                          >
+                            <input
+                              type="color"
+                              value={selectedEvent.color || '#be123c'}
+                              onChange={(e) => void handleUpdateHolidayColor(selectedEvent.holidayId!, e.target.value)}
+                              className="h-3.5 w-3.5 cursor-pointer border-0 bg-transparent p-0"
+                            />
+                            Custom
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditHolidayModal(selectedEvent.holidayId!)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#3b82f6]/40 bg-[#eff6ff] px-3.5 py-1.5 text-xs font-bold text-[#1d4ed8] transition hover:bg-[#dbeafe] dark:border-blue-400/40 dark:bg-[#1e324a] dark:text-blue-200"
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Edit Holiday
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingEvent}
+                          onClick={() => void handleDeleteHoliday(selectedEvent.holidayId!)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-rose-700 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Remove Holiday
+                        </button>
+                      </div>
+                    </>
                   )}
                 </div>
               )}
@@ -2358,22 +2452,37 @@ export function GoogleCalendarView() {
         </div>
       )}
 
-      {/* HR / Admin: Declare Company Holiday Modal */}
+      {/* HR / Admin: Declare or Edit Company Holiday Modal */}
       {showHolidayModal && canDeclareHoliday && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4" onClick={() => setShowHolidayModal(false)}>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4"
+          onClick={() => {
+            setShowHolidayModal(false);
+            setEditingHolidayId(null);
+          }}
+        >
           <form
-            onSubmit={handleCreateHoliday}
+            onSubmit={handleSaveHoliday}
             onClick={(e) => e.stopPropagation()}
             className="card-surface w-full max-w-md space-y-3 p-5"
           >
             <div className="flex items-start justify-between gap-2 border-b border-[#edf1f4] pb-3">
               <div>
-                <h3 className="text-[15px] font-bold text-[#16232e]">Declare Company Holiday</h3>
+                <h3 className="text-[15px] font-bold text-[#16232e]">
+                  {editingHolidayId ? 'Edit Company Holiday' : 'Declare Company Holiday'}
+                </h3>
                 <p className="mt-0.5 text-[11.5px] text-[#738391]">
                   Automatically counts as Full Day for all employees (same as Sunday).
                 </p>
               </div>
-              <button type="button" onClick={() => setShowHolidayModal(false)} className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9]">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHolidayModal(false);
+                  setEditingHolidayId(null);
+                }}
+                className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9]"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -2410,13 +2519,51 @@ export function GoogleCalendarView() {
                 className="field-input text-xs"
               />
             </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[#556776]">Calendar Colour</label>
+              <div className="flex flex-wrap items-center gap-2">
+                {['#be123c', ...COLOR_PRESETS].map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setHolidayColor(hex)}
+                    style={{ backgroundColor: hex }}
+                    aria-label={`Pick holiday colour ${hex}`}
+                    className={`h-6 w-6 rounded-full border-2 transition ${
+                      holidayColor === hex ? 'scale-110 border-white ring-2 ring-[#60a5fa]' : 'border-white/70 shadow-sm'
+                    }`}
+                  />
+                ))}
+                <label className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-[#dce3e9] bg-white px-2 text-[10px] font-semibold text-[#334656] hover:bg-[#f4f7f9]">
+                  <input
+                    type="color"
+                    value={holidayColor}
+                    onChange={(e) => setHolidayColor(e.target.value)}
+                    className="h-3.5 w-3.5 cursor-pointer border-0 bg-transparent p-0"
+                  />
+                  Custom
+                </label>
+              </div>
+            </div>
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" onClick={() => setShowHolidayModal(false)} className="btn-secondary">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHolidayModal(false);
+                  setEditingHolidayId(null);
+                }}
+                className="btn-secondary"
+              >
                 Cancel
               </button>
-              <button type="submit" disabled={savingHoliday} className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50">
-                <Plus className="h-3.5 w-3.5" />
-                {savingHoliday ? 'Declaring…' : 'Declare Holiday'}
+              <button
+                type="submit"
+                disabled={savingHoliday}
+                style={{ backgroundColor: holidayColor }}
+                className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-50"
+              >
+                {editingHolidayId ? <Pencil className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                {savingHoliday ? 'Saving…' : editingHolidayId ? 'Save Changes' : 'Declare Holiday'}
               </button>
             </div>
           </form>

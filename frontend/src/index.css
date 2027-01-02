@@ -170,7 +170,8 @@ html.dark .bg-amber-100 {
 }
 html.dark .bg-\[\#fbeaea\],
 html.dark .bg-\[\#fdf2f2\],
-html.dark .bg-rose-50 {
+html.dark .bg-rose-50,
+html.dark .bg-rose-50\/80 {
   background-color: rgba(185, 28, 28, 0.22) !important;
 }
 html.dark .bg-\[\#f3e8fd\] {

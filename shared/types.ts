@@ -301,6 +301,8 @@ export interface CompanyHolidayRecord {
   date: string; // YYYY-MM-DD
   name: string;
   description?: string | null;
+  /** Optional custom hex colour for Calendar display (default '#be123c'). */
+  color?: string | null;
   declaredByUid: string;
   declaredByName: string;
   createdAt: string;

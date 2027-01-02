@@ -5354,6 +5354,7 @@ app.post('/api/holidays', async (req, res) => {
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid date (YYYY-MM-DD) is required.'),
     name: z.string().trim().min(2, 'Holiday name is required.').max(100),
     description: z.string().trim().max(300).optional(),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -5366,6 +5367,7 @@ app.post('/api/holidays', async (req, res) => {
     date: parsed.data.date,
     name: parsed.data.name,
     description: parsed.data.description || null,
+    color: parsed.data.color || '#be123c',
     declaredByUid: actor.uid,
     declaredByName: actor.displayName,
     createdAt: now,
@@ -5395,6 +5397,53 @@ app.post('/api/holidays', async (req, res) => {
     });
   }
   res.status(201).json({ holiday });
+});
+
+app.patch('/api/holidays/:id', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Manager or Admin can edit company holidays.' });
+    return;
+  }
+  const oldId = String(req.params.id);
+  const allHolidays = await store.listHolidays();
+  const existing = allHolidays.find((h) => h.id === oldId);
+  if (!existing) {
+    res.status(404).json({ error: 'Holiday not found.' });
+    return;
+  }
+  const schema = z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid date (YYYY-MM-DD) is required.').optional(),
+    name: z.string().trim().min(2, 'Holiday name is required.').max(100).optional(),
+    description: z.string().trim().max(300).nullable().optional(),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid holiday update.' });
+    return;
+  }
+  const nextDate = parsed.data.date ?? existing.date;
+  const nextId = `hol_${nextDate}`;
+  const updated: CompanyHolidayRecord = {
+    ...existing,
+    id: nextId,
+    date: nextDate,
+    name: parsed.data.name ?? existing.name,
+    description: parsed.data.description !== undefined ? (parsed.data.description || null) : existing.description,
+    color: parsed.data.color !== undefined ? (parsed.data.color || '#be123c') : (existing.color || '#be123c'),
+  };
+  if (nextId !== oldId) {
+    await store.deleteHoliday(oldId);
+  }
+  await store.saveHoliday(updated);
+  await store.addAudit({
+    category: 'permission',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    message: `${actor.displayName} updated company holiday "${updated.name}" (${updated.date}).`,
+  });
+  res.json({ ok: true, holiday: updated, previousId: oldId });
 });
 
 app.delete('/api/holidays/:id', async (req, res) => {

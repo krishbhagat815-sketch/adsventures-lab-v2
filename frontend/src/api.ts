@@ -949,11 +949,16 @@ export const api = {
   },
   holidays: {
     list: () => request<{ holidays: CompanyHolidayRecord[] }>('/api/holidays'),
-    create: (body: { date: string; name: string; description?: string }) =>
+    create: (body: { date: string; name: string; description?: string; color?: string | null }) =>
       request<{ holiday: CompanyHolidayRecord }>('/api/holidays', {
         method: 'POST',
         body: JSON.stringify(body),
       }),
+    update: (id: string, body: { date?: string; name?: string; description?: string | null; color?: string | null }) =>
+      request<{ ok: boolean; holiday: CompanyHolidayRecord; previousId: string }>(
+        `/api/holidays/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify(body) }
+      ),
     remove: (id: string) =>
       request<{ ok: boolean; deletedId: string }>(`/api/holidays/${encodeURIComponent(id)}`, {
         method: 'DELETE',
