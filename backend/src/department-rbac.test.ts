@@ -3461,4 +3461,16 @@ test('Dynamic Dept 46: Duplicate Process Lock blocks re-assigning Floor Plan & a
     },
   });
   assert.equal(sc1.status, 201);
+
+  // 6. Approving Scripting task automatically syncs Reel 01 scriptStatus & stage in Project Details!
+  const approveRes = await req(`/api/tasks/${sc1.data.task.id}/review`, {
+    method: 'POST',
+    token: srPmToken,
+    body: { decision: 'approve', comment: 'Script approved' },
+  });
+  assert.equal(approveRes.status, 200);
+  const detailsAfter = await req(`/api/projects/${pid}`, { token: srPmToken });
+  const r1After = (detailsAfter.data.reels as { id: string; scriptStatus: string; stage: string }[]).find((x) => x.id === r1.id);
+  assert.equal(r1After?.scriptStatus, 'Completed');
+  assert.equal(r1After?.stage, 'script_completed');
 });

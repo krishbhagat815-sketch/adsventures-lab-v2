@@ -181,7 +181,7 @@ export function FloorPlanTaskEditor({
 
       {/* Progress bar */}
       {total > 0 && (
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#dce7f5]">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#dce7f5] dark:bg-[#233240]">
           <div
             className={`h-full rounded-full transition-all ${allNamed ? 'bg-emerald-500' : 'bg-[#1967d2]'}`}
             style={{ width: `${pct}%` }}
@@ -218,11 +218,13 @@ export function FloorPlanTaskEditor({
               <div
                 key={r.id}
                 className={`space-y-2 rounded-lg border px-2.5 py-2 ${
-                  filled ? 'border-emerald-200 bg-white' : 'border-amber-200 bg-amber-50/40'
+                  filled
+                    ? 'border-emerald-200 bg-white dark:border-emerald-500/35 dark:bg-[#13222b]'
+                    : 'border-amber-200 bg-amber-50/40 dark:border-amber-500/35 dark:bg-[#1f1d16]'
                 }`}
               >
                 <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-                  <span className="inline-flex w-8 shrink-0 items-center justify-center rounded-md bg-[#eef2f6] py-1 font-mono text-[11px] font-bold text-[#334656]">
+                  <span className="inline-flex w-8 shrink-0 items-center justify-center rounded-md bg-[#eef2f6] py-1 font-mono text-[11px] font-bold text-[#334656] dark:bg-[#233240] dark:text-[#e2e8f0]">
                     #{numStr}
                   </span>
 
@@ -237,7 +239,7 @@ export function FloorPlanTaskEditor({
                           [r.id]: { ...row, contentType: nextType },
                         }));
                       }}
-                      className="w-20 shrink-0 rounded-lg border border-[#dce3e9] bg-white px-1.5 py-1.5 text-[11px] font-semibold text-[#2c3f4e]"
+                      className="w-20 shrink-0 rounded-lg border border-[#dce3e9] bg-white px-1.5 py-1.5 text-[11px] font-semibold text-[#2c3f4e] dark:border-[#334a5e] dark:bg-[#0f1a24] dark:text-[#f1f5f9]"
                     >
                       <option value="reel">Reel</option>
                       <option value="post">Post</option>

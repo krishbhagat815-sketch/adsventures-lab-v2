@@ -3002,6 +3002,105 @@ app.post('/api/tasks/:id/review', async (req, res) => {
 
   await store.saveTask(task);
 
+  // Auto-sync Project Reels & Activity Log when a project-linked task is APPROVED!
+  if (parsed.data.decision === 'approve' && task.projectId) {
+    try {
+      const proj = await store.getProject(task.projectId);
+      if (proj) {
+        const normCat = (task.taskCategory || '').trim().toLowerCase();
+        const linkedIds = new Set<string>([
+          ...(task.reelIds || []),
+          ...(task.reelId ? [task.reelId] : []),
+        ]);
+        const linkedNums = new Set<number>([
+          ...(task.reelNumbers || []),
+          ...(typeof task.reelNumber === 'number' ? [task.reelNumber] : []),
+        ]);
+        const allReels = await store.listProjectReels(proj.id);
+        const targetReels =
+          linkedIds.size > 0 || linkedNums.size > 0
+            ? allReels.filter((r) => linkedIds.has(r.id) || linkedNums.has(r.reelNumber))
+            : [];
+
+        const stageRank = (s: string) => {
+          const order = [
+            'script_pending', 'script_in_progress', 'script_completed',
+            'shooting_pending', 'shooting_completed',
+            'editing_in_progress', 'editing_completed',
+            'review_pending', 'revision_required', 'approved',
+            'ready_for_publishing', 'uploaded', 'completed',
+          ];
+          return order.indexOf(s);
+        };
+
+        for (const r of targetReels) {
+          let nextStage = r.stage;
+          const patch: Partial<ProjectReelItem> = {};
+          if (normCat === 'scripting') {
+            patch.scriptStatus = 'Completed';
+            if (stageRank(r.stage) < stageRank('script_completed')) nextStage = 'script_completed';
+          } else if (normCat === 'shooting') {
+            patch.shootingStatus = 'Completed';
+            if (stageRank(r.stage) < stageRank('shooting_completed')) nextStage = 'shooting_completed';
+          } else if (normCat === 'editing' || normCat === 'graphic design') {
+            patch.editingStatus = 'Completed';
+            if (stageRank(r.stage) < stageRank('editing_completed')) nextStage = 'editing_completed';
+          } else if (normCat === 'review / qa') {
+            patch.reviewStatus = 'Approved';
+            patch.finalApprovalStatus = 'Approved';
+            if (stageRank(r.stage) < stageRank('approved')) nextStage = 'approved';
+          } else if (normCat === 'publishing / upload') {
+            patch.uploadStatus = 'Completed';
+            patch.uploadedAt = r.uploadedAt || now;
+            patch.uploadedByUid = r.uploadedByUid || task.assigneeUid;
+            patch.uploadedByName = r.uploadedByName || task.assigneeName;
+            nextStage = 'completed';
+          }
+          await store.saveProjectReel({
+            ...r,
+            ...patch,
+            stage: nextStage,
+            updatedAt: now,
+          });
+        }
+
+        // Check if publishing approval completed all reels in the project -> auto-complete!
+        if (normCat === 'publishing / upload' && allReels.length > 0) {
+          const refreshedReels = await store.listProjectReels(proj.id);
+          const allDone = refreshedReels.every(
+            (r) => r.uploadStatus === 'Completed' && r.stage === 'completed'
+          );
+          if (allDone && proj.status !== 'completed' && proj.status !== 'manually_completed') {
+            await store.saveProject({
+              ...proj,
+              status: 'completed',
+              completionType: 'automatic',
+              completedAt: now,
+              updatedAt: now,
+            });
+          } else if (!allDone && proj.status !== 'completed' && proj.status !== 'manually_completed') {
+            await store.saveProject({ ...proj, updatedAt: now });
+          }
+        } else {
+          await store.saveProject({ ...proj, updatedAt: now });
+        }
+
+        await store.addProjectActivity({
+          projectId: proj.id,
+          category: 'task',
+          action: `${task.taskCategory || task.title} Approved`,
+          details: `${actor.displayName} approved "${task.taskCategory || task.title}"${targetReels.length > 0 ? ` (${targetReels.map((r) => `${r.contentType === 'post' ? 'P' : 'R'}${String(r.reelNumber).padStart(2, '0')}`).join(', ')})` : ''}.`,
+          actorUid: actor.uid,
+          actorName: actor.displayName,
+          actorRole: actor.role,
+          taskId: task.id,
+        });
+      }
+    } catch {
+      // Non-blocking: task approval itself already succeeded
+    }
+  }
+
   if (task.assigneeUid && task.assigneeUid !== actor.uid) {
     await createNotificationSafe({
       recipientUid: task.assigneeUid,

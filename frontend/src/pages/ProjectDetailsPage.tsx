@@ -448,7 +448,282 @@ export function ProjectDetailsPage({
       </div>
 
       {/* TAB 1: OVERVIEW */}
-      {tab === 'overview' && (
+      {tab === 'overview' && (() => {
+        const PROCESS_STEPS = [
+          'Floor Plan',
+          'Scripting',
+          'Shooting',
+          'Editing',
+          'Graphic Design',
+          'Review / QA',
+          'Publishing / Upload',
+        ] as const;
+
+        const isApprovedStatus = (s: string) => s === 'approved' || s === 'completed';
+        const isReviewStatus = (s: string) => s === 'completed_pending_review';
+        const isRevisionStatus = (s: string) => s === 'revision_required' || s === 'rejected';
+
+        const namedReelsCount = reels.filter(
+          (r) =>
+            r.title.trim().length > 0 &&
+            !/^(reel|post)\s*\d+$/i.test(r.title.trim())
+        ).length;
+
+        const stepSummaries = PROCESS_STEPS.map((stepName) => {
+          const norm = stepName.toLowerCase();
+          const stepTasks = tasks.filter(
+            (t) => (t.taskCategory || '').trim().toLowerCase() === norm && t.status !== 'rejected'
+          );
+
+          if (stepName === 'Floor Plan') {
+            const approvedTask = stepTasks.find((t) => isApprovedStatus(t.status));
+            const reviewTask = stepTasks.find((t) => isReviewStatus(t.status));
+            const revTask = tasks.find(
+              (t) => (t.taskCategory || '').trim().toLowerCase() === norm && isRevisionStatus(t.status)
+            );
+            const activeTask = stepTasks[0] || null;
+            const statusKey = approvedTask
+              ? 'approved'
+              : reviewTask
+                ? 'review'
+                : activeTask
+                  ? 'in_progress'
+                  : revTask
+                    ? 'revision'
+                    : 'pending';
+            const latestTask = approvedTask || reviewTask || activeTask || revTask || null;
+            return {
+              stepName,
+              statusKey,
+              approvedCount: approvedTask ? 1 : 0,
+              totalCount: 1,
+              pct: approvedTask ? 100 : reviewTask ? 75 : activeTask ? 35 : 0,
+              assigneeName: latestTask?.assigneeName || null,
+              reviewedByName: approvedTask?.reviewedByName || null,
+              reviewedAt: approvedTask?.reviewedAt || null,
+              subtitle: `${namedReelsCount} / ${reels.length} reels & posts named`,
+              reelBadges: [] as { id: string; label: string; title: string; status: 'approved' | 'review' | 'in_progress' | 'revision' | 'pending'; owner?: string }[],
+            };
+          }
+
+          const reelBadges = reels.map((r) => {
+            const matches = tasks.filter((t) => {
+              if ((t.taskCategory || '').trim().toLowerCase() !== norm) return false;
+              const ids = t.reelIds || [];
+              const nums = t.reelNumbers || [];
+              return (
+                ids.includes(r.id) ||
+                t.reelId === r.id ||
+                nums.includes(r.reelNumber) ||
+                t.reelNumber === r.reelNumber
+              );
+            });
+            const nonRej = matches.filter((t) => t.status !== 'rejected');
+            const latest =
+              nonRej.find((t) => isApprovedStatus(t.status)) ||
+              nonRej.find((t) => isReviewStatus(t.status)) ||
+              nonRej[0] ||
+              matches[0] ||
+              null;
+            let status: 'approved' | 'review' | 'in_progress' | 'revision' | 'pending' = 'pending';
+            if (latest) {
+              if (isApprovedStatus(latest.status)) status = 'approved';
+              else if (isReviewStatus(latest.status)) status = 'review';
+              else if (isRevisionStatus(latest.status)) status = 'revision';
+              else status = 'in_progress';
+            }
+            // Fallback to live reel completion for Publishing / Review when updated via Calendar/Reel Tracker!
+            if (stepName === 'Publishing / Upload' && r.uploadStatus === 'Completed' && r.stage === 'completed') {
+              status = 'approved';
+            }
+            if (stepName === 'Review / QA' && (r.reviewStatus === 'Approved' || r.finalApprovalStatus === 'Approved')) {
+              status = 'approved';
+            }
+            return {
+              id: r.id,
+              label: `${r.contentType === 'post' ? 'P' : 'R'}${String(r.reelNumber).padStart(2, '0')}`,
+              title: r.title,
+              status,
+              owner: latest?.assigneeName || r.assignedEmployeeName || undefined,
+            };
+          });
+
+          const totalCount = reels.length;
+          const approvedCount = reelBadges.filter((b) => b.status === 'approved').length;
+          const reviewCount = reelBadges.filter((b) => b.status === 'review').length;
+          const activeCount = reelBadges.filter((b) => b.status === 'in_progress').length;
+          const revCount = reelBadges.filter((b) => b.status === 'revision').length;
+          const projectWideApproved = stepTasks.some((t) => isApprovedStatus(t.status) && (!t.reelIds || t.reelIds.length === 0) && !t.reelId);
+          const pct =
+            projectWideApproved || (totalCount > 0 && approvedCount === totalCount)
+              ? 100
+              : totalCount > 0
+                ? Math.round(((approvedCount + reviewCount * 0.65 + activeCount * 0.3) / totalCount) * 100)
+                : 0;
+          const statusKey =
+            projectWideApproved || (totalCount > 0 && approvedCount === totalCount)
+              ? 'approved'
+              : reviewCount > 0
+                ? 'review'
+                : revCount > 0
+                  ? 'revision'
+                  : activeCount > 0 || stepTasks.length > 0
+                    ? 'in_progress'
+                    : 'pending';
+          const latestApproved = stepTasks.find((t) => isApprovedStatus(t.status));
+          return {
+            stepName,
+            statusKey,
+            approvedCount: projectWideApproved ? totalCount : approvedCount,
+            totalCount,
+            pct,
+            assigneeName: stepTasks[0]?.assigneeName || null,
+            reviewedByName: latestApproved?.reviewedByName || null,
+            reviewedAt: latestApproved?.reviewedAt || null,
+            subtitle:
+              totalCount > 0
+                ? `${projectWideApproved ? totalCount : approvedCount} / ${totalCount} approved`
+                : stepTasks.length > 0
+                  ? `${stepTasks.length} task(s)`
+                  : 'Not assigned yet',
+            reelBadges,
+          };
+        });
+
+        const approvedStepsCount = stepSummaries.filter((s) => s.statusKey === 'approved').length;
+        const overallPct = Math.round((approvedStepsCount / PROCESS_STEPS.length) * 100);
+
+        const stepBadgeMeta = (key: string) => {
+          if (key === 'approved') return { label: '✓ Approved', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300' };
+          if (key === 'review') return { label: '⏳ Under Review', cls: 'bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-300' };
+          if (key === 'revision') return { label: '✕ Revision', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300' };
+          if (key === 'in_progress') return { label: '● In Progress', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300' };
+          return { label: '○ Not Started', cls: 'bg-[#edf1f4] text-[#6d7f8e] dark:bg-[#233240] dark:text-[#94a3b8]' };
+        };
+
+        return (
+        <div className="space-y-4">
+          {/* Live 7-Step Process Pipeline (auto-updates whenever a task is approved!) */}
+          <div className="card-surface p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[#16232e] dark:text-white">
+                  Project Process Tracker (Live)
+                </h3>
+                <p className="mt-0.5 text-[11px] text-[#738391] dark:text-[#94a3b8]">
+                  Har process task approve hote hi yahan automatically update ho jata hai.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-full bg-[#e8f0fe] px-3 py-1 text-[11px] font-bold text-[#1967d2] dark:bg-blue-500/20 dark:text-blue-300">
+                  {approvedStepsCount} / {PROCESS_STEPS.length} Processes Approved ({overallPct}%)
+                </span>
+              </div>
+            </div>
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#e8edf1] dark:bg-[#233240]">
+              <div
+                className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                style={{ width: `${overallPct}%` }}
+              />
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {stepSummaries.map((st, idx) => {
+                const badge = stepBadgeMeta(st.statusKey);
+                return (
+                  <div
+                    key={st.stepName}
+                    className={`flex flex-col justify-between rounded-xl border p-3.5 transition ${
+                      st.statusKey === 'approved'
+                        ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-500/35 dark:bg-[#11241d]'
+                        : st.statusKey === 'review'
+                          ? 'border-blue-200 bg-blue-50/40 dark:border-blue-500/35 dark:bg-[#132234]'
+                          : st.statusKey === 'revision'
+                            ? 'border-rose-200 bg-rose-50/40 dark:border-rose-500/35 dark:bg-[#26161b]'
+                            : st.statusKey === 'in_progress'
+                              ? 'border-amber-200 bg-amber-50/40 dark:border-amber-500/35 dark:bg-[#231d14]'
+                              : 'border-[#e3e9ee] bg-[#fafbfc] dark:border-[#2a3b4c] dark:bg-[#14222f]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1b2936] text-[10px] font-bold text-white dark:bg-[#334a5e]">
+                            {idx + 1}
+                          </span>
+                          <span className="text-[12.5px] font-bold text-[#16232e] dark:text-white">
+                            {st.stepName}
+                          </span>
+                        </div>
+                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-bold ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 text-[11px] font-semibold text-[#455c70] dark:text-[#cbd5e1]">
+                        {st.subtitle}
+                      </div>
+
+                      {st.assigneeName && (
+                        <div className="mt-0.5 text-[10.5px] text-[#738391] dark:text-[#94a3b8]">
+                          Assigned: <strong className="text-[#334656] dark:text-[#e2e8f0]">{st.assigneeName}</strong>
+                        </div>
+                      )}
+                      {st.reviewedByName && (
+                        <div className="mt-0.5 text-[10.5px] text-emerald-700 dark:text-emerald-300">
+                          Approved by <strong>{st.reviewedByName}</strong>
+                          {st.reviewedAt ? ` · ${new Date(st.reviewedAt).toLocaleDateString('en-GB')}` : ''}
+                        </div>
+                      )}
+
+                      {st.reelBadges.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap gap-1">
+                          {st.reelBadges.map((rb) => {
+                            const rCls =
+                              rb.status === 'approved'
+                                ? 'bg-emerald-600 text-white'
+                                : rb.status === 'review'
+                                  ? 'bg-blue-600 text-white'
+                                  : rb.status === 'revision'
+                                    ? 'bg-rose-600 text-white'
+                                    : rb.status === 'in_progress'
+                                      ? 'bg-amber-500 text-white'
+                                      : 'bg-[#e2e8f0] text-[#475569] dark:bg-[#233240] dark:text-[#94a3b8]';
+                            return (
+                              <span
+                                key={rb.id}
+                                title={`${rb.label}: ${rb.title} (${rb.status.replace('_', ' ')})${rb.owner ? ` · ${rb.owner}` : ''}`}
+                                className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] font-bold ${rCls}`}
+                              >
+                                {rb.label}
+                                {rb.status === 'approved' ? ' ✓' : rb.status === 'review' ? ' ⏳' : rb.status === 'revision' ? ' !' : ''}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          st.statusKey === 'approved'
+                            ? 'bg-emerald-500'
+                            : st.statusKey === 'review'
+                              ? 'bg-blue-500'
+                              : st.statusKey === 'revision'
+                                ? 'bg-rose-500'
+                                : 'bg-amber-500'
+                        }`}
+                        style={{ width: `${st.pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
         <div className="grid gap-4 lg:grid-cols-3">
           <div className="card-surface space-y-3 p-5 lg:col-span-2">
             <h3 className="text-sm font-bold text-[#16232e]">Project Description &amp; Brief</h3>
@@ -481,7 +756,9 @@ export function ProjectDetailsPage({
             <div className="flex justify-between"><span>Created By</span><strong>{project.createdByName}</strong></div>
           </div>
         </div>
-      )}
+        </div>
+        );
+      })()}
 
       {/* TAB 2: TEAM MEMBERS */}
       {tab === 'team' && (

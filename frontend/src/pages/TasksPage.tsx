@@ -1538,12 +1538,12 @@ export function TasksPage({
 
               {/* Employee Return for Review Panel */}
               {canReturn && (
-                <div className="mt-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                <div className="mt-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-500/35 dark:bg-[#231d14]">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-300">
                     <RotateCcw className="h-3.5 w-3.5" /> Return Task for Review
                   </div>
-                  <p className="text-[11.5px] text-amber-900/90">
-                    Need clarification or want <strong>{assignerName}</strong> to review this task before marking it complete? Add your reason below.
+                  <p className="text-[11.5px] text-amber-900/90 dark:text-amber-100/85">
+                    Need clarification or want <strong className="dark:text-white">{assignerName}</strong> to review this task before marking it complete? Add your reason below.
                   </p>
                   <textarea
                     rows={2}
@@ -1580,8 +1580,8 @@ export function TasksPage({
                   isFloorPlanTask(selectedTask) && (floorPlanState.loading || !floorPlanState.allNamed);
                 const remaining = Math.max(0, floorPlanState.total - floorPlanState.namedCount);
                 return (
-                  <div className="mt-4 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
-                    <div className="text-xs font-bold text-[#157547]">Submit Completed Work</div>
+                  <div className="mt-4 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-500/35 dark:bg-[#11241d]">
+                    <div className="text-xs font-bold text-[#157547] dark:text-emerald-300">Submit Completed Work</div>
                     <textarea
                       rows={2}
                       value={completeNote}
