@@ -28,6 +28,8 @@ import {
   EmployeeReportResponse,
   EmployeeReportRow,
   HrRequestRecord,
+  RecordedAttendanceSnapshot,
+  RegularizationBreakEntry,
   ModulePermissionMap,
   NoticePeriodInfo,
   NotificationRecord,
@@ -5545,8 +5547,66 @@ app.get('/api/hr-requests/me', async (req, res) => {
   res.json({ requests: all.filter((r) => r.uid === actor.uid) });
 });
 
+function parseHmToMins(hm?: string | null): number | null {
+  if (!hm) return null;
+  const m = String(hm).trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mm = Number(m[2]);
+  if (h < 0 || h > 23 || mm < 0 || mm > 59) return null;
+  return h * 60 + mm;
+}
+
+function isoToIstHm(iso?: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const hh = parts.find((p) => p.type === 'hour')?.value || '00';
+  const mm = parts.find((p) => p.type === 'minute')?.value || '00';
+  return `${hh === '24' ? '00' : hh}:${mm}`;
+}
+
+function extractBreaksFromPunches(punches?: { action: string; timestamp: string }[]): RegularizationBreakEntry[] {
+  if (!Array.isArray(punches) || punches.length === 0) return [];
+  const out: RegularizationBreakEntry[] = [];
+  let pendingStart: string | null = null;
+  for (const p of punches) {
+    if (p.action === 'break') {
+      pendingStart = isoToIstHm(p.timestamp);
+    } else if (p.action === 'break_end' && pendingStart) {
+      const end = isoToIstHm(p.timestamp);
+      if (end) out.push({ start: pendingStart, end });
+      pendingStart = null;
+    }
+  }
+  return out;
+}
+
+function computeBreakListMinutes(breaks?: RegularizationBreakEntry[]): number {
+  if (!Array.isArray(breaks) || breaks.length === 0) return 0;
+  let total = 0;
+  for (const b of breaks) {
+    const s = parseHmToMins(b.start);
+    const e = parseHmToMins(b.end);
+    if (s !== null && e !== null && e > s) {
+      total += e - s;
+    }
+  }
+  return Math.min(480, total);
+}
+
 app.post('/api/hr-requests', async (req, res) => {
   const actor = req.user!;
+  const breakSchema = z.object({
+    start: z.string().regex(/^\d{2}:\d{2}$/),
+    end: z.string().regex(/^\d{2}:\d{2}$/),
+  });
   const schema = z.object({
     type: z.enum(['regularization', 'leave', 'comp_off']),
     date: z.string().min(4),
@@ -5555,6 +5615,8 @@ app.post('/api/hr-requests', async (req, res) => {
     requestedIn: z.string().max(20).optional(),
     requestedOut: z.string().max(20).optional(),
     requestedBreakMinutes: z.number().int().min(0).max(480).optional(),
+    requestedBreaks: z.array(breakSchema).max(10).optional(),
+    requestedStatus: z.string().max(40).optional(),
     hours: z.number().min(0.5).max(24).optional(),
     reason: z.string().min(3).max(500),
   });
@@ -5564,6 +5626,57 @@ app.post('/api/hr-requests', async (req, res) => {
     return;
   }
   const now = new Date().toISOString();
+
+  let requestedBreakMinutes = parsed.data.requestedBreakMinutes;
+  const cleanBreaks =
+    parsed.data.type === 'regularization' && Array.isArray(parsed.data.requestedBreaks)
+      ? parsed.data.requestedBreaks.filter((b) => {
+          const s = parseHmToMins(b.start);
+          const e = parseHmToMins(b.end);
+          return s !== null && e !== null && e > s;
+        })
+      : undefined;
+  if (parsed.data.type === 'regularization' && cleanBreaks && cleanBreaks.length > 0) {
+    requestedBreakMinutes = computeBreakListMinutes(cleanBreaks);
+  }
+
+  let recordedSnapshot: RecordedAttendanceSnapshot | null = null;
+  if (parsed.data.type === 'regularization') {
+    const existingAtt = await store.getAttendance(actor.uid, parsed.data.date);
+    if (existingAtt) {
+      const ds = existingAtt.dayStatus;
+      const statusLabel =
+        ds === 'full_day'
+          ? 'Full Day'
+          : ds === 'half_day'
+            ? 'Half Day'
+            : ds === 'short_day'
+              ? 'Short Day'
+              : ds === 'in_progress'
+                ? 'Working'
+                : existingAtt.status === 'not_marked'
+                  ? 'Absent · Not marked IN'
+                  : 'Absent';
+      recordedSnapshot = {
+        inTime: isoToIstHm(existingAtt.inTime),
+        outTime: isoToIstHm(existingAtt.outTime),
+        breaks: extractBreaksFromPunches(existingAtt.punches),
+        breakMinutes: existingAtt.breakMinutes || 0,
+        loggedMinutes: existingAtt.loggedMinutes || 0,
+        statusLabel,
+      };
+    } else {
+      recordedSnapshot = {
+        inTime: null,
+        outTime: null,
+        breaks: [],
+        breakMinutes: 0,
+        loggedMinutes: 0,
+        statusLabel: 'Absent · Not marked IN',
+      };
+    }
+  }
+
   const record: HrRequestRecord = {
     id: `hrr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     type: parsed.data.type,
@@ -5577,7 +5690,18 @@ app.post('/api/hr-requests', async (req, res) => {
     subType: parsed.data.subType,
     requestedIn: parsed.data.requestedIn,
     requestedOut: parsed.data.requestedOut,
-    requestedBreakMinutes: parsed.data.requestedBreakMinutes,
+    requestedBreakMinutes,
+    requestedBreaks: cleanBreaks,
+    requestedStatus: parsed.data.requestedStatus || null,
+    recordedSnapshot,
+    history: [
+      {
+        action: 'Submitted',
+        actorName: actor.displayName,
+        note: parsed.data.subType || null,
+        timestamp: now,
+      },
+    ],
     hours: parsed.data.hours,
     reason: parsed.data.reason.trim(),
     createdAt: now,
@@ -5721,7 +5845,70 @@ app.patch('/api/hr-requests/:id/decision', async (req, res) => {
   existing.reviewedByName = actor.displayName;
   existing.reviewedAt = new Date().toISOString();
   existing.updatedAt = existing.reviewedAt;
+  existing.history = [
+    ...(Array.isArray(existing.history) ? existing.history : []),
+    {
+      action: parsed.data.status === 'approved' ? 'Approved' : 'Rejected',
+      actorName: actor.displayName,
+      note: cleanNote || null,
+      timestamp: existing.reviewedAt,
+    },
+  ];
   await store.saveHrRequest(existing);
+
+  // Safely apply approved Regularization correction to attendance while preserving recordedSnapshot & history
+  if (
+    existing.type === 'regularization' &&
+    existing.status === 'approved' &&
+    (existing.requestedIn || existing.requestedOut || existing.requestedStatus)
+  ) {
+    const targetUser = await store.getUser(existing.uid);
+    const prevAtt = await store.getAttendance(existing.uid, existing.date);
+    const breakMins = existing.requestedBreakMinutes ?? prevAtt?.breakMinutes ?? 0;
+    const inHm = existing.requestedIn || isoToIstHm(prevAtt?.inTime);
+    const outHm = existing.requestedOut || isoToIstHm(prevAtt?.outTime);
+    const inIso = inHm && /^\d{2}:\d{2}$/.test(inHm) ? new Date(`${existing.date}T${inHm}:00+05:30`).toISOString() : prevAtt?.inTime ?? null;
+    const outIso = outHm && /^\d{2}:\d{2}$/.test(outHm) ? new Date(`${existing.date}T${outHm}:00+05:30`).toISOString() : prevAtt?.outTime ?? null;
+    const inM = parseHmToMins(inHm);
+    const outM = parseHmToMins(outHm);
+    const loggedMinutes =
+      inM !== null && outM !== null && outM > inM
+        ? Math.max(0, outM - inM - breakMins)
+        : prevAtt?.loggedMinutes || 0;
+    const dayStatus: AttendanceRecord['dayStatus'] =
+      existing.requestedStatus === 'full_day' ||
+      existing.requestedStatus === 'half_day' ||
+      existing.requestedStatus === 'short_day' ||
+      existing.requestedStatus === 'absent'
+        ? existing.requestedStatus
+        : loggedMinutes >= 480
+          ? 'full_day'
+          : loggedMinutes >= 240
+            ? 'half_day'
+            : loggedMinutes > 0
+              ? 'short_day'
+              : prevAtt?.dayStatus;
+    if (prevAtt || targetUser) {
+      const updatedAtt: AttendanceRecord = {
+        id: `${existing.uid}_${existing.date}`,
+        uid: existing.uid,
+        displayName: prevAtt?.displayName || targetUser?.displayName || existing.displayName,
+        role: prevAtt?.role || targetUser?.role || existing.role,
+        department: prevAtt?.department || targetUser?.department || 'creative_production',
+        date: existing.date,
+        status: outIso ? 'out' : inIso ? 'in' : prevAtt?.status || 'not_marked',
+        inTime: inIso,
+        outTime: outIso,
+        breakMinutes: breakMins,
+        loggedMinutes,
+        dayStatus,
+        manualLoggedOverride: true,
+        punches: prevAtt?.punches || [],
+        updatedAt: existing.reviewedAt,
+      };
+      await store.saveAttendance(updatedAtt);
+    }
+  }
 
   // Notify the employee who submitted the request
   if (existing.uid && existing.uid !== actor.uid) {

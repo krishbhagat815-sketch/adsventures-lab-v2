@@ -25,6 +25,7 @@ import type {
   PayrollSlipRecord,
   PersonalCalendarNote,
   PortalType,
+  RegularizationBreakEntry,
   ProjectDetailsBundle,
   ProjectManualCompletionAudit,
   ProjectDelayRecord,
@@ -823,6 +824,8 @@ export const api = {
       requestedIn?: string;
       requestedOut?: string;
       requestedBreakMinutes?: number;
+      requestedBreaks?: RegularizationBreakEntry[];
+      requestedStatus?: string;
       hours?: number;
       reason: string;
     }) => request<{ request: HrRequestRecord }>('/api/hr-requests', { method: 'POST', body: JSON.stringify(body) }),

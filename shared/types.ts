@@ -1102,6 +1102,27 @@ export interface ChatGroup {
 export type HrRequestType = 'regularization' | 'leave' | 'comp_off';
 export type HrRequestStatus = 'pending' | 'approved' | 'rejected';
 
+export interface RegularizationBreakEntry {
+  start: string; // "HH:MM" (24h IST)
+  end: string;   // "HH:MM" (24h IST)
+}
+
+export interface RecordedAttendanceSnapshot {
+  inTime?: string | null;
+  outTime?: string | null;
+  breaks?: RegularizationBreakEntry[];
+  breakMinutes?: number;
+  loggedMinutes?: number;
+  statusLabel?: string;
+}
+
+export interface RegularizationHistoryEntry {
+  action: string;
+  actorName: string;
+  note?: string | null;
+  timestamp: string;
+}
+
 export interface HrRequestRecord {
   id: string;
   type: HrRequestType;
@@ -1112,10 +1133,14 @@ export interface HrRequestRecord {
   status: HrRequestStatus;
   date: string; // Primary date / start date / worked date
   endDate?: string; // Leave end date
-  subType?: string; // e.g., Sick Leave, Casual Leave, Paid Leave
-  requestedIn?: string; // Regularization IN time
-  requestedOut?: string; // Regularization OUT time
+  subType?: string; // e.g., Sick Leave, Casual Leave, Paid Leave, Forgot to mark OUT
+  requestedIn?: string; // Regularization IN time (HH:MM 24h IST)
+  requestedOut?: string; // Regularization OUT time (HH:MM 24h IST)
   requestedBreakMinutes?: number; // Regularization Break duration (minutes)
+  requestedBreaks?: RegularizationBreakEntry[]; // Detailed break intervals (HH:MM - HH:MM)
+  requestedStatus?: string | null; // Optional requested attendance status
+  recordedSnapshot?: RecordedAttendanceSnapshot | null; // Snapshot captured at submission time
+  history?: RegularizationHistoryEntry[]; // Chronological audit trail
   hours?: number; // Comp-off hours
   reason: string;
   reviewedByUid?: string | null;
