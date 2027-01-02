@@ -5198,8 +5198,13 @@ app.patch('/api/hr-requests/:id/decision', async (req, res) => {
     res.status(400).json({ error: 'Invalid decision payload.' });
     return;
   }
+  const cleanNote = parsed.data.reviewNote?.trim() || '';
+  if (parsed.data.status === 'rejected' && cleanNote.length < 2) {
+    res.status(400).json({ error: 'Rejection reason is compulsory and cannot be empty.' });
+    return;
+  }
   existing.status = parsed.data.status;
-  existing.reviewNote = parsed.data.reviewNote?.trim() || null;
+  existing.reviewNote = cleanNote || null;
   existing.reviewedByUid = actor.uid;
   existing.reviewedByName = actor.displayName;
   existing.reviewedAt = new Date().toISOString();
@@ -5220,7 +5225,7 @@ app.patch('/api/hr-requests/:id/decision', async (req, res) => {
       recipientUid: existing.uid,
       type: existing.status === 'approved' ? 'task_approved' : 'task_rejected',
       title: `${label} ${existing.status === 'approved' ? 'Approved' : 'Rejected'}`,
-      message: `Your ${label} (${dateRange}) was ${existing.status} by ${actor.displayName}.${existing.reviewNote ? ` Note: ${existing.reviewNote}` : ''}`,
+      message: `Your ${label} (${dateRange}) was ${existing.status} by ${actor.displayName}.${existing.reviewNote ? ` ${existing.status === 'rejected' ? 'Reason' : 'Note'}: ${existing.reviewNote}` : ''}`,
       taskId: null,
       taskTitle: label,
       departmentSlug: existing.departmentSlug,
@@ -5236,7 +5241,7 @@ app.patch('/api/hr-requests/:id/decision', async (req, res) => {
     actorUid: actor.uid,
     actorRole: actor.role,
     targetUid: existing.uid,
-    message: `${existing.status.toUpperCase()} ${existing.type.replace(/_/g, ' ')} request for ${existing.displayName}.`,
+    message: `${existing.status.toUpperCase()} ${existing.type.replace(/_/g, ' ')} request for ${existing.displayName}.${existing.reviewNote ? ` Reason: ${existing.reviewNote}` : ''}`,
   });
   res.json({ request: existing });
 });

@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Clock, RefreshCw, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, RefreshCw, X, XCircle } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
@@ -188,7 +188,23 @@ export function HrRequestFormPage({ type }: { type: HrRequestType }) {
                       </span>
                     </td>
                     <td className="px-5 py-3 text-[11.5px] text-[#738391]">
-                      {r.reviewedByName ? `${r.reviewedByName}${r.reviewNote ? ` ("${r.reviewNote}")` : ''}` : 'Pending HR'}
+                      {r.reviewedByName ? (
+                        <div>
+                          <div className="font-medium text-[#334656]">{r.reviewedByName}</div>
+                          {r.reviewNote && (
+                            <div
+                              className={`mt-0.5 text-[11px] font-semibold ${
+                                r.status === 'rejected' ? 'text-rose-700' : 'text-[#556776]'
+                              }`}
+                            >
+                              {r.status === 'rejected' ? 'Reason: ' : 'Note: '}
+                              {r.reviewNote}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        'Pending HR'
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -209,6 +225,9 @@ export function HrApprovalsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
+  const [rejectingReq, setRejectingReq] = useState<HrRequestRecord | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectErr, setRejectErr] = useState('');
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -230,21 +249,42 @@ export function HrApprovalsPage() {
     return () => unsub();
   }, [load]);
 
-  const decide = async (id: string, status: 'approved' | 'rejected') => {
+  const decide = async (id: string, status: 'approved' | 'rejected', reviewNote?: string) => {
     setErr('');
     setMsg('');
+    if (status === 'rejected') {
+      const clean = (reviewNote || '').trim();
+      if (clean.length < 2) {
+        setRejectErr('Rejection reason is compulsory. Please enter why this request is rejected.');
+        return;
+      }
+    }
     setBusyId(id);
     try {
-      await api.hrRequests.decide(id, status);
+      await api.hrRequests.decide(id, status, reviewNote?.trim() || undefined);
       setMsg(`Request ${status}. Employee has been notified.`);
+      setRejectingReq(null);
+      setRejectReason('');
+      setRejectErr('');
       broadcastTaskSync();
       await load(true);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Action blocked.');
+      const text = e instanceof Error ? e.message : 'Action blocked.';
+      if (status === 'rejected') setRejectErr(text);
+      else setErr(text);
     } finally {
       setBusyId(null);
     }
   };
+
+  useEffect(() => {
+    if (!rejectingReq) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRejectingReq(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [rejectingReq]);
 
   const pendingCount = requests.filter((r) => r.status === 'pending').length;
   const filtered = requests.filter((r) => {
@@ -367,14 +407,30 @@ export function HrApprovalsPage() {
                           <button
                             type="button"
                             disabled={busyId === r.id}
-                            onClick={() => decide(r.id, 'rejected')}
+                            onClick={() => {
+                              setRejectingReq(r);
+                              setRejectReason('');
+                              setRejectErr('');
+                            }}
                             className="inline-flex items-center gap-1 rounded-full bg-[#c95959] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#a93b3b] disabled:opacity-50"
                           >
                             <XCircle className="h-3 w-3" /> Reject
                           </button>
                         </div>
                       ) : (
-                        <span className="text-[11px] text-[#738391]">{r.reviewedByName || (r.status === 'pending' ? 'Pending HR' : '—')}</span>
+                        <div className="text-[11px] text-[#738391]">
+                          <div>{r.reviewedByName || (r.status === 'pending' ? 'Pending HR' : '—')}</div>
+                          {r.reviewNote && (
+                            <div
+                              className={`mt-0.5 max-w-[200px] text-[10.5px] font-semibold ${
+                                r.status === 'rejected' ? 'text-rose-700' : 'text-[#556776]'
+                              }`}
+                            >
+                              {r.status === 'rejected' ? 'Reason: ' : 'Note: '}
+                              {r.reviewNote}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -384,6 +440,84 @@ export function HrApprovalsPage() {
           </div>
         )}
       </div>
+
+      {/* Compulsory Rejection Reason Modal */}
+      {rejectingReq && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4"
+          onClick={() => setRejectingReq(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void decide(rejectingReq.id, 'rejected', rejectReason);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="card-surface w-full max-w-md space-y-3 p-5"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[#edf1f4] pb-3">
+              <div>
+                <h3 className="text-[14.5px] font-bold text-[#16232e]">Reject Request — Reason Required</h3>
+                <p className="mt-0.5 text-[11.5px] text-[#738391]">
+                  <strong>{rejectingReq.displayName}</strong> ·{' '}
+                  <span className="capitalize">{rejectingReq.type.replace(/_/g, ' ')}</span> ({rejectingReq.date}
+                  {rejectingReq.endDate && rejectingReq.endDate !== rejectingReq.date ? ` → ${rejectingReq.endDate}` : ''})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRejectingReq(null)}
+                aria-label="Close"
+                className="rounded-lg p-1 text-[#738391] hover:bg-[#f1f5f9]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {rejectErr && (
+              <div role="alert" className="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {rejectErr}
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">
+                Rejection Reason <span className="text-rose-500">*</span>
+              </label>
+              <textarea
+                rows={3}
+                autoFocus
+                required
+                maxLength={400}
+                value={rejectReason}
+                onChange={(e) => {
+                  setRejectReason(e.target.value);
+                  if (rejectErr) setRejectErr('');
+                }}
+                placeholder="Enter compulsory reason for rejecting this request..."
+                className="field-input text-xs"
+              />
+              <p className="mt-1 text-[10.5px] text-[#738391]">
+                Employee ko notification aur request history mein ye reason dikhega.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setRejectingReq(null)} className="btn-secondary">
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === rejectingReq.id || rejectReason.trim().length < 2}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#c95959] px-4 py-2 text-xs font-bold text-white hover:bg-[#a93b3b] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                {busyId === rejectingReq.id ? 'Rejecting…' : 'Confirm Reject'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
