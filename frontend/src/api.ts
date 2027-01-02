@@ -950,10 +950,12 @@ export const api = {
       reelId: string,
       body: Partial<{
         title: string;
+        contentType: 'reel' | 'post';
         stage: ReelStage;
         assignedEmployeeUid: string | null;
         startDate: string;
         deadline: string;
+        scheduledUploadDate: string | null;
         note: string;
       }>
     ) =>

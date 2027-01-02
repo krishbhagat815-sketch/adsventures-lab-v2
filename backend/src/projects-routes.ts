@@ -845,6 +845,7 @@ export function createProjectsRouter(): Router {
     const stageKeys = REEL_PRODUCTION_STAGES.map((s) => s.key) as [ReelStage, ...ReelStage[]];
     const schema = z.object({
       title: z.string().trim().min(1).max(160).optional(),
+      contentType: z.enum(['reel', 'post']).optional(),
       stage: z.enum(stageKeys).optional(),
       assignedEmployeeUid: z.string().nullable().optional(),
       startDate: z.string().regex(DATE_RE).optional(),
@@ -877,6 +878,7 @@ export function createProjectsRouter(): Router {
     const updatedReel: ProjectReelItem = {
       ...reel,
       title: parsed.data.title ?? reel.title,
+      contentType: parsed.data.contentType ?? reel.contentType,
       floorPlanNamed:
         parsed.data.title !== undefined
           ? parsed.data.title.trim().length > 0 && !/^(reel|post)\s*0*\d+$/i.test(parsed.data.title.trim())

@@ -10,6 +10,7 @@ import {
   FileBarChart2,
   Film,
   Lock,
+  Pencil,
   Plus,
   ShieldAlert,
   Upload,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
+import { DateInputDMY } from '../components/DateInputDMY';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { ProductionSheetTracker } from '../components/ProductionSheetTracker';
 import { RoleBadge } from '../components/RoleBadge';
@@ -110,6 +112,66 @@ export function ProjectDetailsPage({
   const [manualConfirmed, setManualConfirmed] = useState(false);
   const [manualError, setManualError] = useState('');
   const [submittingManual, setSubmittingManual] = useState(false);
+
+  // Edit Reel / Post Modal State (opened from pencil icon next to Done!)
+  const [editingReel, setEditingReel] = useState<ProjectReelItem | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editType, setEditType] = useState<'reel' | 'post'>('reel');
+  const [editStage, setEditStage] = useState<ReelStage>('script_pending');
+  const [editAssignee, setEditAssignee] = useState('');
+  const [editDeadline, setEditDeadline] = useState('');
+  const [editUploadDate, setEditUploadDate] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+
+  const openEditReelModal = (r: ProjectReelItem) => {
+    setEditingReel(r);
+    setEditTitle(r.title);
+    setEditType(r.contentType === 'post' ? 'post' : 'reel');
+    setEditStage(r.stage);
+    setEditAssignee(r.assignedEmployeeUid || '');
+    setEditDeadline(r.deadline || '');
+    setEditUploadDate(r.scheduledUploadDate || '');
+    setEditError('');
+  };
+
+  const handleSaveReelEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingReel || !bundle) return;
+    if (!editTitle.trim()) {
+      setEditError('Title / Name is required.');
+      return;
+    }
+    setEditSaving(true);
+    setEditError('');
+    try {
+      const payload: Parameters<typeof api.projects.updateReel>[2] = {
+        title: editTitle.trim(),
+        contentType: editType,
+        scheduledUploadDate: editUploadDate || null,
+      };
+      if (editStage !== editingReel.stage && canEditReelStage(editStage)) {
+        payload.stage = editStage;
+      }
+      if (canManage) {
+        if (editAssignee !== (editingReel.assignedEmployeeUid || '')) {
+          payload.assignedEmployeeUid = editAssignee || null;
+        }
+        if (editDeadline && editDeadline !== editingReel.deadline) {
+          payload.deadline = editDeadline;
+        }
+      }
+      await api.projects.updateReel(bundle.project.id, editingReel.id, payload);
+      setEditingReel(null);
+      setFeedback({ kind: 'ok', text: `${editType === 'post' ? 'Post' : 'Reel'} updated successfully!` });
+      broadcastTaskSync();
+      await load(true);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Could not update item.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -860,70 +922,250 @@ export function ProjectDetailsPage({
             }}
           />
           <div className="card-surface overflow-hidden">
-          <div className="border-b border-[#e8edf1] px-5 py-3 text-xs font-bold text-[#16232e]">
-            Reel-Wise Production Tracker ({reels.length} Reels · 14 Stages)
+          <div className="border-b border-[#e8edf1] px-5 py-3 text-xs font-bold text-[#16232e] dark:border-[#2a3b4c] dark:text-white">
+            Reel-Wise Production Tracker ({reels.length} Reels · All 7 Processes Live)
+          </div>
+          {/* Live Process Summary Strip (Graphic Designer merged into Editing / Designer) */}
+          <div className="flex flex-wrap gap-1.5 border-b border-[#edf1f4] bg-[#f8fafc] px-5 py-2.5 dark:border-[#2a3b4c] dark:bg-[#13202c]">
+            {(
+              [
+                { label: 'Floor Plan', cats: ['floor plan'] },
+                { label: 'Scripting / Sub Content', cats: ['scripting'] },
+                { label: 'Shooting', cats: ['shooting'] },
+                { label: 'Editing / Designer', cats: ['editing', 'graphic design'] },
+                { label: 'Review / QA', cats: ['review / qa'] },
+                { label: 'Publishing / Upload', cats: ['publishing / upload'] },
+              ] as const
+            ).map(({ label, cats }) => {
+              const isApproved = (s: string) => s === 'approved' || s === 'completed';
+              const stepTasks = tasks.filter(
+                (t) => cats.includes((t.taskCategory || '').trim().toLowerCase() as never) && t.status !== 'rejected'
+              );
+              const approvedCount =
+                label === 'Floor Plan'
+                  ? stepTasks.some((t) => isApproved(t.status))
+                    ? 1
+                    : 0
+                  : reels.filter((r) => {
+                      const taskOk = stepTasks.some(
+                        (t) =>
+                          isApproved(t.status) &&
+                          ((t.reelIds || []).includes(r.id) ||
+                            t.reelId === r.id ||
+                            (t.reelNumbers || []).includes(r.reelNumber) ||
+                            t.reelNumber === r.reelNumber)
+                      );
+                      if (taskOk) return true;
+                      if (label === 'Publishing / Upload') return r.uploadStatus === 'Completed' && r.stage === 'completed';
+                      if (label === 'Review / QA') return r.reviewStatus === 'Approved' || r.finalApprovalStatus === 'Approved';
+                      if (label === 'Scripting / Sub Content') return r.scriptStatus === 'Completed';
+                      if (label === 'Shooting') return r.shootingStatus === 'Completed';
+                      if (label === 'Editing / Designer') return r.editingStatus === 'Completed';
+                      return false;
+                    }).length;
+              const total = label === 'Floor Plan' ? 1 : reels.length;
+              const allDone = total > 0 && approvedCount >= total;
+              const inProgress = !allDone && stepTasks.length > 0;
+              return (
+                <span
+                  key={label}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-bold ${
+                    allDone
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : inProgress
+                        ? 'bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-300'
+                        : 'bg-[#e8edf1] text-[#556776] dark:bg-[#233240] dark:text-[#94a3b8]'
+                  }`}
+                >
+                  {allDone ? '✓' : inProgress ? '●' : '○'} {label}: {approvedCount}/{total}
+                </span>
+              );
+            })}
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-[11.5px]">
-              <thead className="bg-[#fafbfc] text-[10px] font-semibold text-[#6d7f8e]">
-                <tr>
-                  <th className="px-3 py-2.5">Reel</th>
-                  <th className="px-3 py-2.5">Stage</th>
-                  <th className="px-2 py-2.5">Script / Shoot / Edit</th>
-                  <th className="px-2 py-2.5">Review / Upload</th>
-                  <th className="px-3 py-2.5">Assigned To</th>
-                  <th className="px-3 py-2.5">Deadline</th>
-                  <th className="px-3 py-2.5 text-right">Actions</th>
+            <table className="w-full min-w-[1220px] border-collapse text-left text-[11.5px]">
+              <thead>
+                <tr className="bg-[#163052] text-[11px] font-bold text-white dark:bg-[#0f233d]">
+                  <th className="border-r border-white/10 px-3 py-3 text-center">Type</th>
+                  <th className="border-r border-white/10 px-3 py-3">Name</th>
+                  <th className="border-r border-white/10 px-2.5 py-3 text-center">Floor Plan</th>
+                  <th className="border-r border-white/10 px-2.5 py-3 text-center">Scripting /<br />Sub Content</th>
+                  <th className="border-r border-white/10 px-2.5 py-3 text-center">Shooting</th>
+                  <th className="border-r border-white/10 px-2.5 py-3 text-center">Editing /<br />Designer</th>
+                  <th className="border-r border-white/10 px-2.5 py-3 text-center">Review / QA</th>
+                  <th className="border-r border-white/10 px-2.5 py-3 text-center">Publishing /<br />Upload</th>
+                  <th className="border-r border-white/10 px-3 py-3 text-center">Assigned To</th>
+                  <th className="border-r border-white/10 px-3 py-3 text-center">Deadline</th>
+                  <th className="px-3 py-3 text-center">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#edf1f4]">
+              <tbody className="divide-y divide-[#e3e9ee] bg-white dark:divide-[#243442] dark:bg-[#111c26]">
                 {reels.map((r) => {
                   const done = r.uploadStatus === 'Completed' && r.stage === 'completed';
                   const delayed = r.stage === 'delayed';
+                  const isPost = r.contentType === 'post';
+
+                  const fmtDmyDash = (iso?: string | null): string => {
+                    if (!iso) return '-';
+                    const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+                    if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+                    const d = new Date(iso);
+                    if (Number.isNaN(d.getTime())) return '-';
+                    return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+                  };
+
+                  const resolveCell = (cats: string[], fallbackStatus?: string | null, fallbackDate?: string | null) => {
+                    const normCats = cats.map((c) => c.toLowerCase());
+                    const match = tasks.filter(
+                      (t) =>
+                        normCats.includes((t.taskCategory || '').trim().toLowerCase()) &&
+                        t.status !== 'rejected' &&
+                        (normCats.includes('floor plan') ||
+                          (t.reelIds || []).includes(r.id) ||
+                          t.reelId === r.id ||
+                          (t.reelNumbers || []).includes(r.reelNumber) ||
+                          t.reelNumber === r.reelNumber)
+                    );
+                    const approvedTask = match.find((t) => t.status === 'approved' || t.status === 'completed');
+                    if (approvedTask) {
+                      return {
+                        label: normCats.includes('floor plan') || normCats.includes('review / qa') ? 'Approved' : 'Completed',
+                        tone: 'done' as const,
+                        date: fmtDmyDash(approvedTask.reviewedAt || approvedTask.completedAt || approvedTask.updatedAt),
+                      };
+                    }
+                    const reviewTask = match.find((t) => t.status === 'completed_pending_review');
+                    if (reviewTask) {
+                      return {
+                        label: 'Under Review',
+                        tone: 'active' as const,
+                        date: fmtDmyDash(reviewTask.completedAt || reviewTask.updatedAt),
+                      };
+                    }
+                    const revTask = match.find((t) => t.status === 'revision_required');
+                    if (revTask) {
+                      return {
+                        label: 'Revision',
+                        tone: 'delayed' as const,
+                        date: fmtDmyDash(revTask.updatedAt),
+                      };
+                    }
+                    if (match.length > 0) {
+                      return {
+                        label: 'In Progress',
+                        tone: 'active' as const,
+                        date: fmtDmyDash(match[0].startDate || match[0].createdAt),
+                      };
+                    }
+                    const fb = (fallbackStatus || '').trim();
+                    if (/approved/i.test(fb)) return { label: 'Approved', tone: 'done' as const, date: fmtDmyDash(fallbackDate) };
+                    if (/completed|uploaded/i.test(fb)) return { label: 'Completed', tone: 'done' as const, date: fmtDmyDash(fallbackDate) };
+                    if (/delay/i.test(fb)) return { label: 'Delayed', tone: 'delayed' as const, date: fmtDmyDash(fallbackDate) };
+                    if (/progress|review/i.test(fb)) return { label: 'In Progress', tone: 'active' as const, date: fmtDmyDash(fallbackDate) };
+                    return { label: 'Pending', tone: 'pending' as const, date: '-' };
+                  };
+
+                  const isNamed = Boolean(r.title && !/^(reel|post)\s*\d+$/i.test(r.title.trim()));
+                  const cFloor = resolveCell(['Floor Plan'], isNamed ? 'Approved' : 'Pending', project.startDate);
+                  const cScript = resolveCell(['Scripting'], r.scriptStatus, r.updatedAt);
+                  const cShoot = resolveCell(['Shooting'], r.shootingStatus, r.updatedAt);
+                  const cEditDesign = resolveCell(['Editing', 'Graphic Design'], r.editingStatus, r.updatedAt);
+                  const cReview = resolveCell(['Review / QA'], r.reviewStatus, r.updatedAt);
+                  const cPublish = delayed && !done
+                    ? { label: 'Delayed', tone: 'delayed' as const, date: '-' }
+                    : done
+                      ? { label: 'Completed', tone: 'done' as const, date: fmtDmyDash(r.uploadedAt || r.updatedAt) }
+                      : resolveCell(['Publishing / Upload'], r.uploadStatus, r.scheduledUploadDate || r.uploadedAt);
+
+                  const renderStatusPill = (cell: { label: string; tone: 'done' | 'active' | 'delayed' | 'pending'; date: string }) => {
+                    const cls =
+                      cell.tone === 'done'
+                        ? 'bg-[#e6f7ed] text-[#15803d] border-[#bbf7d0] dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/35'
+                        : cell.tone === 'active'
+                          ? 'bg-[#e8f0fe] text-[#1d4ed8] border-[#bfdbfe] dark:bg-blue-500/20 dark:text-blue-300 dark:border-blue-500/35'
+                          : cell.tone === 'delayed'
+                            ? 'bg-[#fdecec] text-[#b91c1c] border-[#fecaca] dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/35'
+                            : 'bg-[#f1f5f9] text-[#475569] border-[#e2e8f0] dark:bg-[#1e2d3b] dark:text-[#94a3b8] dark:border-[#334155]';
+                    const Icon = cell.tone === 'done' || cell.tone === 'active' ? CheckCircle2 : Clock;
+                    return (
+                      <div className={`inline-flex min-w-[92px] flex-col items-center rounded-xl border px-2 py-1.5 ${cls}`}>
+                        <div className="flex items-center gap-1 text-[10.5px] font-bold leading-none">
+                          <Icon className="h-3 w-3 shrink-0" />
+                          <span className="whitespace-nowrap">{cell.label}</span>
+                        </div>
+                        <span className="mt-1 text-[9.5px] font-medium tabular-nums opacity-85">
+                          {cell.date}
+                        </span>
+                      </div>
+                    );
+                  };
+
                   return (
-                    <tr key={r.id} className={delayed ? 'bg-rose-50/40' : done ? 'bg-emerald-50/30' : ''}>
-                      <td className="px-3 py-2.5">
-                        <div className="font-bold text-[#16232e]">{r.contentType === 'post' ? 'Post' : 'Reel'} {String(r.reelNumber).padStart(2, '0')}</div>
-                        <div className="text-[10.5px] text-[#738391]">{r.title}</div>
+                    <tr
+                      key={r.id}
+                      className="transition hover:bg-[#f8fbff] dark:hover:bg-[#162634]"
+                    >
+                      {/* Type */}
+                      <td className="border-r border-[#edf1f4] px-2.5 py-3 text-center dark:border-[#223241]">
+                        <span
+                          className={`inline-flex rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
+                            isPost
+                              ? 'bg-[#efe8ff] text-[#6d28d9] dark:bg-purple-500/20 dark:text-purple-300'
+                              : 'bg-[#e6f0ff] text-[#1d4ed8] dark:bg-blue-500/20 dark:text-blue-300'
+                          }`}
+                        >
+                          {isPost ? 'Post' : 'Reel'}
+                        </span>
+                      </td>
+
+                      {/* Name */}
+                      <td className="min-w-[155px] border-r border-[#edf1f4] px-3 py-3 dark:border-[#223241]">
+                        {isPost && (() => {
+                          const gdApproved =
+                            tasks.some(
+                              (t) =>
+                                (t.taskCategory || '').trim().toLowerCase() === 'graphic design' &&
+                                (t.status === 'approved' || t.status === 'completed') &&
+                                ((t.reelIds || []).includes(r.id) ||
+                                  t.reelId === r.id ||
+                                  (t.reelNumbers || []).includes(r.reelNumber) ||
+                                  t.reelNumber === r.reelNumber)
+                            ) || r.editingStatus === 'Completed';
+                          return gdApproved ? (
+                            <div className="mb-1 inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300">
+                              <CheckCircle2 className="h-2.5 w-2.5 shrink-0" /> Graphic Complete
+                            </div>
+                          ) : null;
+                        })()}
+                        <div className="font-bold text-[#16232e] dark:text-white">
+                          {isPost ? 'Post' : 'Reel'} {String(r.reelNumber).padStart(2, '0')}
+                        </div>
+                        <div className="mt-0.5 text-[11px] leading-snug text-[#475569] dark:text-[#cbd5e1]">
+                          {r.title}
+                        </div>
                         {r.scheduledUploadDate && (
-                          <div className="mt-0.5 inline-flex items-center gap-1 rounded bg-[#f3e8fd] px-1.5 py-0.5 text-[10px] font-bold text-[#7627bb]">
-                            Upload: {r.scheduledUploadDate}
+                          <div className="mt-1 inline-flex items-center gap-1 rounded bg-[#f3e8fd] px-1.5 py-0.5 text-[9.5px] font-bold text-[#7627bb] dark:bg-purple-500/20 dark:text-purple-300">
+                            Upload: {fmtDmyDash(r.scheduledUploadDate)}
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-2.5">
-                        <select
-                          disabled={busyId === r.id}
-                          value={r.stage}
-                          onChange={(e) => void handleStageChange(r, e.target.value as ReelStage)}
-                          className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${reelStageBadge(r.stage)}`}
-                        >
-                          {REEL_PRODUCTION_STAGES.map((s) => (
-                            <option
-                              key={s.key}
-                              value={s.key}
-                              disabled={s.key !== r.stage && !canEditReelStage(s.key)}
-                            >
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-2 py-2.5 text-[10.5px] text-[#455c70]">
-                        <div>Script: <strong>{r.scriptStatus}</strong></div>
-                        <div>Shoot: <strong>{r.shootingStatus}</strong> · Edit: <strong>{r.editingStatus}</strong></div>
-                      </td>
-                      <td className="px-2 py-2.5 text-[10.5px] text-[#455c70]">
-                        <div>Review: <strong>{r.reviewStatus}</strong></div>
-                        <div>Upload: <strong className={done ? 'text-emerald-700' : ''}>{r.uploadStatus}</strong></div>
-                      </td>
-                      <td className="px-3 py-2.5">
+
+                      {/* 6 Process Columns (Graphic Designer merged into Editing / Designer) */}
+                      <td className="border-r border-[#edf1f4] px-1.5 py-3 text-center dark:border-[#223241]">{renderStatusPill(cFloor)}</td>
+                      <td className="border-r border-[#edf1f4] px-1.5 py-3 text-center dark:border-[#223241]">{renderStatusPill(cScript)}</td>
+                      <td className="border-r border-[#edf1f4] px-1.5 py-3 text-center dark:border-[#223241]">{renderStatusPill(cShoot)}</td>
+                      <td className="border-r border-[#edf1f4] px-1.5 py-3 text-center dark:border-[#223241]">{renderStatusPill(cEditDesign)}</td>
+                      <td className="border-r border-[#edf1f4] px-1.5 py-3 text-center dark:border-[#223241]">{renderStatusPill(cReview)}</td>
+                      <td className="border-r border-[#edf1f4] px-1.5 py-3 text-center dark:border-[#223241]">{renderStatusPill(cPublish)}</td>
+
+                      {/* Assigned To */}
+                      <td className="border-r border-[#edf1f4] px-2.5 py-3 text-center dark:border-[#223241]">
                         {canManage ? (
                           <select
                             disabled={busyId === r.id}
                             value={r.assignedEmployeeUid || ''}
                             onChange={(e) => void handleReassignReel(r, e.target.value)}
-                            className="rounded-lg border border-[#dce3e9] bg-white px-2 py-1 text-[11px]"
+                            className="max-w-[130px] rounded-lg border border-[#dce3e9] bg-white px-2 py-1 text-[11px] font-semibold text-[#16232e] dark:border-[#334a5e] dark:bg-[#0f1a24] dark:text-[#f1f5f9]"
                           >
                             <option value="">Unassigned</option>
                             {nonHrUsers.map((u) => (
@@ -933,40 +1175,64 @@ export function ProjectDetailsPage({
                             ))}
                           </select>
                         ) : (
-                          <span>{r.assignedEmployeeName || 'Unassigned'}</span>
+                          <div className="inline-flex items-center gap-1.5 font-semibold text-[#16232e] dark:text-[#f1f5f9]">
+                            <UserAvatar name={r.assignedEmployeeName || 'U'} size="xs" />
+                            <span className="max-w-[95px] truncate">{r.assignedEmployeeName || 'Unassigned'}</span>
+                          </div>
                         )}
                       </td>
-                      <td className="px-3 py-2.5">
-                        <div className="font-semibold text-[#16232e]">{r.deadline}</div>
+
+                      {/* Deadline (DD-MM-YYYY) */}
+                      <td className="whitespace-nowrap border-r border-[#edf1f4] px-2.5 py-3 text-center dark:border-[#223241]">
+                        <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold tabular-nums text-[#16232e] dark:text-[#f1f5f9]">
+                          <Calendar className="h-3.5 w-3.5 text-[#1e3a5f] dark:text-[#93c5fd]" />
+                          <span>{fmtDmyDash(r.deadline)}</span>
+                        </div>
                         {r.expectedCompletionDate && (
-                          <div className="text-[10px] font-bold text-rose-700">Rev: {r.expectedCompletionDate}</div>
+                          <div className="mt-0.5 text-[9.5px] font-bold text-rose-600 dark:text-rose-400">
+                            Rev: {fmtDmyDash(r.expectedCompletionDate)}
+                          </div>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-right">
-                        <div className="flex flex-wrap justify-end gap-1.5">
+
+                      {/* Actions */}
+                      <td className="px-2.5 py-3 text-center">
+                        <div className="flex flex-col items-center gap-1.5">
+                          <div className="flex items-center gap-1.5">
+                            {done ? (
+                              <span className="inline-flex min-w-[78px] items-center justify-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Done
+                              </span>
+                            ) : (
+                              canDmmDone && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === r.id}
+                                  onClick={() => void handleUploadDone(r)}
+                                  className="inline-flex min-w-[78px] items-center justify-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Done
+                                </button>
+                              )
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openEditReelModal(r)}
+                              title={`Edit ${isPost ? 'Post' : 'Reel'} ${String(r.reelNumber).padStart(2, '0')}`}
+                              aria-label={`Edit ${isPost ? 'Post' : 'Reel'} ${String(r.reelNumber).padStart(2, '0')}`}
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#dce3e9] bg-white text-[#475569] transition hover:border-[#60a5fa] hover:bg-[#eff6ff] hover:text-[#1d4ed8] dark:border-[#334a5e] dark:bg-[#1b2936] dark:text-[#cbd5e1] dark:hover:border-[#60a5fa] dark:hover:text-[#93c5fd]"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                           {!done && (
                             <button
                               type="button"
                               onClick={() => openDelayModal(r)}
-                              className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[10.5px] font-bold text-rose-700 hover:bg-rose-100"
+                              className="inline-flex min-w-[108px] items-center justify-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-300"
                             >
-                              <AlertTriangle className="h-3 w-3" /> Report Delay
+                              <AlertTriangle className="h-3.5 w-3.5" /> Report Delay
                             </button>
-                          )}
-                          {canDmmDone && !done && (
-                            <button
-                              type="button"
-                              disabled={busyId === r.id}
-                              onClick={() => void handleUploadDone(r)}
-                              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                            >
-                              <CheckCircle2 className="h-3 w-3" /> Done
-                            </button>
-                          )}
-                          {done && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-1 text-[10.5px] font-bold text-emerald-800">
-                              <CheckCircle2 className="h-3 w-3" /> Done
-                            </span>
                           )}
                         </div>
                       </td>
@@ -1172,6 +1438,127 @@ export function ProjectDetailsPage({
               ))
             )}
           </div>
+        </div>
+      )}
+
+      {/* EDIT REEL / POST MODAL (Pencil Icon) */}
+      {editingReel && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/55 p-4"
+          onClick={() => setEditingReel(null)}
+        >
+          <form
+            onSubmit={handleSaveReelEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="card-surface max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto p-5"
+          >
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5 dark:border-[#2a3b4c]">
+              <div>
+                <h3 className="text-sm font-bold text-[#16232e] dark:text-white">
+                  Edit {editingReel.contentType === 'post' ? 'Post' : 'Reel'} {String(editingReel.reelNumber).padStart(2, '0')}
+                </h3>
+                <p className="text-[11px] text-[#738391] dark:text-[#94a3b8]">Update title, type, stage, assignee &amp; dates.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingReel(null)}
+                aria-label="Close"
+                className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9] dark:hover:bg-[#233240]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {editError && (
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200">
+                {editError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#556776] dark:text-[#cbd5e1]">Type</label>
+                <select
+                  value={editType}
+                  onChange={(e) => setEditType(e.target.value === 'post' ? 'post' : 'reel')}
+                  className="field-input text-xs"
+                >
+                  <option value="reel">Reel</option>
+                  <option value="post">Post</option>
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="mb-1 block text-[11px] font-semibold text-[#556776] dark:text-[#cbd5e1]">Name / Topic *</label>
+                <input
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  placeholder="Enter reel or post name..."
+                  className="field-input text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776] dark:text-[#cbd5e1]">Stage</label>
+              <select
+                value={editStage}
+                onChange={(e) => setEditStage(e.target.value as ReelStage)}
+                className="field-input text-xs"
+              >
+                {REEL_PRODUCTION_STAGES.map((s) => (
+                  <option key={s.key} value={s.key} disabled={s.key !== editingReel.stage && !canEditReelStage(s.key)}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {canManage && (
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#556776] dark:text-[#cbd5e1]">Assigned To</label>
+                <select
+                  value={editAssignee}
+                  onChange={(e) => setEditAssignee(e.target.value)}
+                  className="field-input text-xs"
+                >
+                  <option value="">Unassigned</option>
+                  {nonHrUsers.map((u) => (
+                    <option key={u.uid} value={u.uid}>
+                      {u.displayName} ({ROLE_META[u.role].short})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#556776] dark:text-[#cbd5e1]">Deadline</label>
+                <DateInputDMY
+                  disabled={!canManage}
+                  value={editDeadline}
+                  onChange={setEditDeadline}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#556776] dark:text-[#cbd5e1]">Upload Date (Calendar)</label>
+                <DateInputDMY
+                  value={editUploadDate}
+                  onChange={setEditUploadDate}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-[#edf1f4] pt-3 dark:border-[#2a3b4c]">
+              <button type="button" onClick={() => setEditingReel(null)} className="btn-secondary">
+                Cancel
+              </button>
+              <button type="submit" disabled={editSaving} className="btn-primary">
+                {editSaving ? 'Saving…' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
