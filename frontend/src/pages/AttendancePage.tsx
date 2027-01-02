@@ -87,6 +87,7 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
   const [saving, setSaving] = useState(false);
 
   // Manual Paid Leave Left modal state (HR & Admin ONLY)
+  const [kpiModalKey, setKpiModalKey] = useState<'total' | 'fullDay' | 'halfDay' | 'absent' | 'in' | 'onBreak' | 'out' | null>(null);
   const [editingPaidLeave, setEditingPaidLeave] = useState<{
     uid: string;
     displayName: string;
@@ -341,6 +342,15 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
     }
   };
 
+  useEffect(() => {
+    if (!kpiModalKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setKpiModalKey(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [kpiModalKey]);
+
   const summary = useMemo(() => {
     const recs = overview?.records || [];
     return {
@@ -463,15 +473,33 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
           ))}
         </div>
 
-        {/* Summary KPI Chips */}
+        {/* Summary KPI Chips — Click any card to view employee details */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-          <div className="card-surface p-3.5"><div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#738391]"><Users className="h-3.5 w-3.5" /> Total</div><div className="mt-1 text-xl font-bold text-[#16232e]">{summary.total}</div></div>
-          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#157547]">Full Day</div><div className="mt-1 text-xl font-bold text-[#157547]">{summary.fullDay}</div></div>
-          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#946200]">Half Day</div><div className="mt-1 text-xl font-bold text-[#946200]">{summary.halfDay}</div></div>
-          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#a93b3b]">Short / Absent</div><div className="mt-1 text-xl font-bold text-[#a93b3b]">{summary.absent}</div></div>
-          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#157547]">Marked IN</div><div className="mt-1 text-xl font-bold text-[#157547]">{summary.in}</div></div>
-          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#a05a2c]">On Break</div><div className="mt-1 text-xl font-bold text-[#a05a2c]">{summary.onBreak}</div></div>
-          <div className="card-surface p-3.5"><div className="text-[11px] font-semibold text-[#3b5973]">Marked OUT</div><div className="mt-1 text-xl font-bold text-[#3b5973]">{summary.out}</div></div>
+          {([
+            { key: 'total', label: 'Total', value: summary.total, cls: 'text-[#16232e]', labelCls: 'text-[#738391]', icon: <Users className="h-3.5 w-3.5" /> },
+            { key: 'fullDay', label: 'Full Day', value: summary.fullDay, cls: 'text-[#157547]', labelCls: 'text-[#157547]' },
+            { key: 'halfDay', label: 'Half Day', value: summary.halfDay, cls: 'text-[#946200]', labelCls: 'text-[#946200]' },
+            { key: 'absent', label: 'Short / Absent', value: summary.absent, cls: 'text-[#a93b3b]', labelCls: 'text-[#a93b3b]' },
+            { key: 'in', label: 'Marked IN', value: summary.in, cls: 'text-[#157547]', labelCls: 'text-[#157547]' },
+            { key: 'onBreak', label: 'On Break', value: summary.onBreak, cls: 'text-[#a05a2c]', labelCls: 'text-[#a05a2c]' },
+            { key: 'out', label: 'Marked OUT', value: summary.out, cls: 'text-[#3b5973]', labelCls: 'text-[#3b5973]' },
+          ] as const).map((card) => (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => setKpiModalKey(card.key)}
+              title={`Click to view ${card.label} employees`}
+              className={`card-surface cursor-pointer p-3.5 text-left transition hover:border-[#4e6c87] hover:shadow-sm ${
+                kpiModalKey === card.key ? 'ring-2 ring-[#4e6c87]/40 border-[#4e6c87]' : ''
+              }`}
+            >
+              <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${card.labelCls}`}>
+                {'icon' in card ? card.icon : null}
+                {card.label}
+              </div>
+              <div className={`mt-1 text-xl font-bold ${card.cls}`}>{card.value}</div>
+            </button>
+          ))}
         </div>
 
         {error && (
@@ -1089,6 +1117,148 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
             </form>
           </div>
         )}
+
+        {/* KPI Card Details Modal */}
+        {kpiModalKey && (() => {
+          const allRecs = overview?.records || [];
+          const metaMap: Record<NonNullable<typeof kpiModalKey>, { title: string; list: AttendanceRecord[] }> = {
+            total: { title: 'All Employees', list: allRecs },
+            fullDay: { title: 'Full Day Employees', list: allRecs.filter((r) => getDayStatus(r) === 'full_day') },
+            halfDay: { title: 'Half Day Employees', list: allRecs.filter((r) => getDayStatus(r) === 'half_day') },
+            absent: { title: 'Short / Absent Employees', list: allRecs.filter((r) => ['absent', 'short_day'].includes(getDayStatus(r))) },
+            in: { title: 'Marked IN Employees', list: allRecs.filter((r) => r.status === 'in') },
+            onBreak: { title: 'On Break Employees', list: allRecs.filter((r) => r.status === 'on_break') },
+            out: { title: 'Marked OUT Employees', list: allRecs.filter((r) => r.status === 'out') },
+          };
+          const active = metaMap[kpiModalKey];
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4"
+              onClick={() => setKpiModalKey(null)}
+            >
+              <div
+                className="card-surface flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-[#edf1f4] px-5 py-4">
+                  <div>
+                    <h3 className="text-[15px] font-bold text-[#16232e]">
+                      {active.title}{' '}
+                      <span className="ml-1.5 rounded-full bg-[#eef2f6] px-2 py-0.5 text-xs font-bold text-[#334656]">
+                        {active.list.length}
+                      </span>
+                    </h3>
+                    <p className="mt-0.5 text-[11.5px] text-[#738391]">
+                      Date: <strong>{overview?.date || sheetDate}</strong>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setKpiModalKey(null)}
+                    aria-label="Close"
+                    className="rounded-lg p-1.5 text-[#738391] hover:bg-[#f1f5f9]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto">
+                  {active.list.length === 0 ? (
+                    <div className="p-10 text-center text-xs text-[#738391]">
+                      No employees in this category for {overview?.date || sheetDate}.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 bg-[#f7f9fb] text-[10.5px] font-bold uppercase tracking-wider text-[#6a7b89]">
+                        <tr>
+                          <th className="px-4 py-2.5">Employee</th>
+                          <th className="px-3 py-2.5">Status</th>
+                          <th className="px-3 py-2.5">Day Type</th>
+                          <th className="px-3 py-2.5">IN / OUT</th>
+                          <th className="px-3 py-2.5">Logged</th>
+                          <th className="px-3 py-2.5">Paid Leave</th>
+                          <th className="px-4 py-2.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#edf1f4]">
+                        {active.list.map((r) => {
+                          const sMeta = STATUS_BADGE[r.status] || STATUS_BADGE.not_marked;
+                          const dMeta = DAY_STATUS_META[getDayStatus(r)];
+                          const ls = overview?.leaveSummaries?.[r.uid];
+                          return (
+                            <tr key={r.uid} className="hover:bg-[#f8fafc]">
+                              <td className="px-4 py-3">
+                                <div className="font-bold text-[#16232e]">{r.displayName}</div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                  <RoleBadge role={r.role} />
+                                  {r.note && (
+                                    <span className="truncate text-[10.5px] text-[#738391] max-w-[160px]" title={r.note}>
+                                      · {r.note}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-3 py-3">
+                                <span className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${sMeta.cls}`}>
+                                  {sMeta.label}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3">
+                                <span className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${dMeta.cls}`}>
+                                  {dMeta.label}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 whitespace-nowrap text-[#334656]">
+                                <div>IN: <strong>{fmtTime(r.inTime)}</strong></div>
+                                <div>OUT: <strong>{fmtTime(r.outTime)}</strong></div>
+                              </td>
+                              <td className="px-3 py-3 whitespace-nowrap">
+                                <div className="font-bold text-[#16232e]">{fmtMins(r.loggedMinutes || 0)}</div>
+                                {(r.breakMinutes || 0) > 0 && (
+                                  <div className="text-[10px] text-[#738391]">Break: {fmtMins(r.breakMinutes || 0)}</div>
+                                )}
+                              </td>
+                              <td className="px-3 py-3 font-semibold text-[#157547]">
+                                {ls ? `${ls.paidLeaveRemaining}` : '—'}
+                              </td>
+                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedEmpUid(r.uid);
+                                      setSheetView('employee');
+                                      setKpiModalKey(null);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[10.5px] font-bold text-[#334656] hover:bg-[#f4f7f9]"
+                                  >
+                                    <Eye className="h-3 w-3" /> Record
+                                  </button>
+                                  {canEditAttendance && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setKpiModalKey(null);
+                                        openEdit(r);
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-[#dce3e9] bg-white px-2.5 py-1 text-[10.5px] font-bold text-[#1967d2] hover:bg-[#f4f8ff]"
+                                    >
+                                      <Pencil className="h-3 w-3" /> Edit
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     );
   }
