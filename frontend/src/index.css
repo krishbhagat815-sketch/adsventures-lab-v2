@@ -175,11 +175,21 @@ html.dark .bg-rose-50\/80 {
   background-color: rgba(185, 28, 28, 0.22) !important;
 }
 
-/* Keep native date/time picker icons crisp & visible in Dark Mode */
+/* Keep native date/time/month picker icons, popups & scrollbars crisp in Dark Mode */
+html.dark {
+  color-scheme: dark;
+}
+html.dark input[type="date"],
+html.dark input[type="time"],
+html.dark input[type="month"],
+html.dark input[type="datetime-local"] {
+  color-scheme: dark;
+}
 html.dark input[type="date"]::-webkit-calendar-picker-indicator,
 html.dark input[type="time"]::-webkit-calendar-picker-indicator,
-html.dark input[type="month"]::-webkit-calendar-picker-indicator {
-  filter: invert(0.85);
+html.dark input[type="month"]::-webkit-calendar-picker-indicator,
+html.dark input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  opacity: 0.9;
   cursor: pointer;
 }
 html.dark .bg-\[\#f3e8fd\] {

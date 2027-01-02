@@ -60,7 +60,7 @@ export function DateInputDMY({
       <span className={`tabular-nums ${display ? 'text-inherit' : 'text-[#8c9aa6]'}`}>
         {display || placeholder}
       </span>
-      <Calendar className="h-3.5 w-3.5 shrink-0 text-[#738391]" />
+      <Calendar className="h-3.5 w-3.5 shrink-0 text-[#64748b] dark:text-[#cbd5e1]" />
       <input
         ref={inputRef}
         type="date"
