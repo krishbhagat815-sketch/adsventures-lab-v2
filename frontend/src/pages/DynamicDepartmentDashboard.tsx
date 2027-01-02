@@ -41,6 +41,7 @@ import {
   NotificationsPanel,
   NotificationUnreadBadge,
   ProjectsUnreadBadge,
+  dismissApprovalsBadge,
   markSectionNotificationsRead,
   setActiveBadgeSection,
 } from '../components/NotificationBell';
@@ -126,6 +127,7 @@ export function DynamicDepartmentDashboard({
   useEffect(() => {
     if (activeKey === 'projects_tracker') setActiveBadgeSection('projects');
     else if (activeKey === 'projects_new') setActiveBadgeSection('assign_task');
+    else if (activeKey === 'hr_approvals') setActiveBadgeSection('approvals');
     else if (activeKey === 'tasks' || activeKey.startsWith('tasks')) setActiveBadgeSection('dept_tasks');
     else setActiveBadgeSection(null);
   }, [activeKey]);
@@ -481,6 +483,7 @@ export function DynamicDepartmentDashboard({
                     onClick={() => {
                       setActiveKey('hr_approvals');
                       setMobileOpen(false);
+                      dismissApprovalsBadge();
                     }}
                     className={sideBtnCls(activeKey === 'hr_approvals')}
                   >

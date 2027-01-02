@@ -30,6 +30,7 @@ import {
   DeptTasksUnreadBadge,
   NotificationBell,
   ProjectsUnreadBadge,
+  dismissApprovalsBadge,
   markSectionNotificationsRead,
   setActiveBadgeSection,
 } from './NotificationBell';
@@ -49,7 +50,7 @@ export const ADMIN_NAV: { path: string; accessKey: string; label: string; icon: 
   { path: '/admin/chat', accessKey: 'admin_chat', label: 'Team Chat', icon: MessageSquare },
   { path: '/admin/tasks', accessKey: 'admin_tasks', label: 'Tasks', icon: CheckSquare },
   { path: '/admin/attendance', accessKey: 'admin_attendance', label: 'Attendance Sheet', icon: CalendarCheck },
-  { path: '/admin/approvals', accessKey: 'admin_approvals', label: 'HR Approvals', icon: CheckCircle2 },
+  { path: '/admin/approvals', accessKey: 'admin_approvals', label: 'Admin Approval', icon: CheckCircle2 },
   { path: '/admin/payroll', accessKey: 'admin_payroll', label: 'Payroll & Slips', icon: Wallet },
   { path: '/admin/reports', accessKey: 'admin_reports', label: 'Employee Reports', icon: FileBarChart2 },
   { path: '/admin/access', accessKey: 'admin_access', label: 'Access Control', icon: KeyRound },
@@ -90,6 +91,7 @@ export function AdminLayout({
   useEffect(() => {
     if (pathname === '/admin/projects') setActiveBadgeSection('projects');
     else if (pathname === '/admin/projects/new') setActiveBadgeSection('assign_task');
+    else if (pathname === '/admin/approvals') setActiveBadgeSection('approvals');
     else if (pathname === '/admin/projects/department-tasks' || pathname === '/admin/tasks') {
       setActiveBadgeSection('dept_tasks');
     } else {
@@ -158,6 +160,8 @@ export function AdminLayout({
                 onClick={() => {
                   onNavigate(item.path);
                   setMobileOpen(false);
+                  if (item.path === '/admin/approvals') dismissApprovalsBadge();
+                  if (item.path === '/admin/tasks') void markSectionNotificationsRead('dept_tasks');
                 }}
                 className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition ${
                   active

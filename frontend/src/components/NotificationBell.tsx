@@ -202,18 +202,24 @@ function isDeptTaskSectionNotif(n: NotificationRecord): boolean {
 }
 
 let latestNotificationItems: NotificationRecord[] = [];
+let latestPendingApprovalIds: string[] = [];
 let latestActiveUserUid = '';
 let dismissedSectionIds = new Set<string>();
-let activeOpenSection: 'projects' | 'assign_task' | 'dept_tasks' | null = null;
+let dismissedApprovalIds = new Set<string>();
+let activeOpenSection: 'projects' | 'assign_task' | 'dept_tasks' | 'approvals' | null = null;
 
 function dismissedStorageKey(uid: string): string {
   return `avl_seen_sec_notifs_${uid}`;
 }
 
-function loadDismissedSectionIds(uid: string): Set<string> {
-  if (!uid || typeof window === 'undefined') return new Set();
+function dismissedApprovalsStorageKey(uid: string): string {
+  return `avl_seen_approvals_${uid}`;
+}
+
+function loadIdSetFromStorage(key: string): Set<string> {
+  if (typeof window === 'undefined') return new Set();
   try {
-    const raw = localStorage.getItem(dismissedStorageKey(uid));
+    const raw = localStorage.getItem(key);
     if (!raw) return new Set();
     const arr = JSON.parse(raw) as unknown;
     return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === 'string')) : new Set();
@@ -222,19 +228,38 @@ function loadDismissedSectionIds(uid: string): Set<string> {
   }
 }
 
-function saveDismissedSectionIds(uid: string, set: Set<string>): void {
-  if (!uid || typeof window === 'undefined') return;
+function saveIdSetToStorage(key: string, set: Set<string>): void {
+  if (typeof window === 'undefined') return;
   try {
     const trimmed = Array.from(set).slice(-400);
-    localStorage.setItem(dismissedStorageKey(uid), JSON.stringify(trimmed));
+    localStorage.setItem(key, JSON.stringify(trimmed));
   } catch {
     // ignore storage quota errors
   }
 }
 
-export function setActiveBadgeSection(section: 'projects' | 'assign_task' | 'dept_tasks' | null): void {
+function loadDismissedSectionIds(uid: string): Set<string> {
+  return uid ? loadIdSetFromStorage(dismissedStorageKey(uid)) : new Set();
+}
+
+function saveDismissedSectionIds(uid: string, set: Set<string>): void {
+  if (uid) saveIdSetToStorage(dismissedStorageKey(uid), set);
+}
+
+export function dismissApprovalsBadge(): void {
+  broadcastApprovalsPendingCount(0);
+  if (latestPendingApprovalIds.length === 0) return;
+  for (const id of latestPendingApprovalIds) dismissedApprovalIds.add(id);
+  if (latestActiveUserUid) {
+    saveIdSetToStorage(dismissedApprovalsStorageKey(latestActiveUserUid), dismissedApprovalIds);
+  }
+}
+
+export function setActiveBadgeSection(section: 'projects' | 'assign_task' | 'dept_tasks' | 'approvals' | null): void {
   activeOpenSection = section;
-  if (section) {
+  if (section === 'approvals') {
+    dismissApprovalsBadge();
+  } else if (section) {
     void markSectionNotificationsRead(section);
   }
 }
@@ -500,28 +525,38 @@ export function NotificationBell({
       setUnreadCount(res.unreadCount);
       broadcastNotificationUnreadCount(res.unreadCount);
 
-      // Real-time pending count for Approvals (Leave / Regularization / Comp-Off)
+      if (latestActiveUserUid !== activeUser.uid) {
+        latestActiveUserUid = activeUser.uid;
+        dismissedSectionIds = loadDismissedSectionIds(activeUser.uid);
+        dismissedApprovalIds = loadIdSetFromStorage(dismissedApprovalsStorageKey(activeUser.uid));
+      }
+
+      // Real-time pending count for Approvals / Admin Approval (clears on click, re-lights on brand-new requests!)
       if (hrRes && Array.isArray(hrRes.requests)) {
-        const pendingHr = hrRes.requests.filter((r) => {
-          if (r.status !== 'pending') return false;
-          if (activeUser.role === 'admin') return true;
-          const needsAdmin =
-            Boolean(r.requiresAdminApproval) ||
-            r.role === 'hr_manager' ||
-            r.role === 'sr_pm' ||
-            r.role === 'jr_pm' ||
-            r.departmentSlug === 'hr';
-          return !needsAdmin && r.uid !== activeUser.uid;
-        }).length;
-        broadcastApprovalsPendingCount(pendingHr);
+        const actionableIds = hrRes.requests
+          .filter((r) => {
+            if (r.status !== 'pending') return false;
+            if (activeUser.role === 'admin') return true;
+            const needsAdmin =
+              Boolean(r.requiresAdminApproval) ||
+              r.role === 'hr_manager' ||
+              r.role === 'sr_pm' ||
+              r.role === 'jr_pm' ||
+              r.departmentSlug === 'hr';
+            return !needsAdmin && r.uid !== activeUser.uid;
+          })
+          .map((r) => r.id);
+        latestPendingApprovalIds = actionableIds;
+        if (activeOpenSection === 'approvals') {
+          dismissApprovalsBadge();
+        } else {
+          const unseen = actionableIds.filter((id) => !dismissedApprovalIds.has(id)).length;
+          broadcastApprovalsPendingCount(unseen);
+        }
       }
 
       // Real-time unread counts for All Projects, Assign New Task & Department Tasks
       latestNotificationItems = next;
-      if (latestActiveUserUid !== activeUser.uid) {
-        latestActiveUserUid = activeUser.uid;
-        dismissedSectionIds = loadDismissedSectionIds(activeUser.uid);
-      }
 
       if (activeOpenSection === 'projects') {
         void markSectionNotificationsRead('projects');
@@ -553,8 +588,10 @@ export function NotificationBell({
     broadcastAssignTaskUnreadCount(0);
     broadcastDeptTasksUnreadCount(0);
     latestNotificationItems = [];
+    latestPendingApprovalIds = [];
     latestActiveUserUid = activeUser?.uid || '';
     dismissedSectionIds = activeUser?.uid ? loadDismissedSectionIds(activeUser.uid) : new Set();
+    dismissedApprovalIds = activeUser?.uid ? loadIdSetFromStorage(dismissedApprovalsStorageKey(activeUser.uid)) : new Set();
   }, [activeUser?.uid]);
 
   useEffect(() => {
