@@ -66,7 +66,11 @@ export async function sendWebPushToUser(uid: string, payload: WebPushPayload): P
             endpoint: sub.endpoint,
             keys: sub.keys,
           },
-          json
+          json,
+          {
+            urgency: 'high',
+            TTL: 60 * 60 * 24,
+          }
         );
         sent += 1;
       } catch (err: unknown) {

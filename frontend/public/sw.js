@@ -42,6 +42,9 @@ self.addEventListener('push', (event) => {
       badge: '/brand/logo.png',
       tag: payload.tag,
       renotify: true,
+      silent: false,
+      vibrate: [200, 100, 200, 100, 250],
+      timestamp: Date.now(),
       data: { url: payload.url },
     })
   );
