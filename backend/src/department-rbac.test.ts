@@ -3157,3 +3157,131 @@ test('Dynamic Dept 43: HR & Project Manager Leave/Regularization requests requir
     200
   );
 });
+
+test('Dynamic Dept 44: WhatsApp-style Chat actions (reply, react, pin, star, forward, broadcast, report, delete)', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const pmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  await req('/api/chat/members/u_jr_gd', { method: 'PUT', token: hrToken, body: { chatEnabled: true } });
+  await req('/api/chat/members/u_jr_ve', { method: 'PUT', token: hrToken, body: { chatEnabled: true } });
+  await req('/api/chat/members/u_sr_pm', { method: 'PUT', token: hrToken, body: { chatEnabled: true } });
+
+  // Create group with GD, VE, PM
+  const grpRes = await req('/api/chat/groups', {
+    method: 'POST',
+    token: gdToken,
+    body: { name: 'WA Actions Group', memberUids: ['u_jr_ve', 'u_sr_pm'] },
+  });
+  assert.equal(grpRes.status, 201);
+  const gid = grpRes.data.group.id as string;
+
+  // 1. Send message + Reply
+  const m1Res = await req('/api/chat/messages', {
+    method: 'POST',
+    token: gdToken,
+    body: { threadId: gid, text: 'Original brief ready' },
+  });
+  assert.equal(m1Res.status, 201);
+  const m1Id = m1Res.data.message.id as string;
+
+  const replyRes = await req('/api/chat/messages', {
+    method: 'POST',
+    token: veToken,
+    body: {
+      threadId: gid,
+      text: 'Got it, starting edit',
+      replyTo: { id: m1Id, senderUid: 'u_jr_gd', senderName: 'Jr. GD', text: 'Original brief ready' },
+    },
+  });
+  assert.equal(replyRes.status, 201);
+  assert.equal(replyRes.data.message.replyTo.id, m1Id);
+
+  // 2. React (toggle on & off)
+  const rOn = await req(`/api/chat/messages/${m1Id}/react`, { method: 'POST', token: veToken, body: { emoji: '👍' } });
+  assert.equal(rOn.status, 200);
+  assert.deepEqual(rOn.data.message.reactions['👍'], ['u_jr_ve']);
+  const rOff = await req(`/api/chat/messages/${m1Id}/react`, { method: 'POST', token: veToken, body: { emoji: '👍' } });
+  assert.equal(rOff.status, 200);
+  assert.equal(rOff.data.message.reactions['👍'], undefined);
+
+  // 3. Pin & Unpin
+  const pinOn = await req(`/api/chat/messages/${m1Id}/pin`, { method: 'POST', token: pmToken });
+  assert.equal(pinOn.status, 200);
+  assert.equal(pinOn.data.pinned, true);
+  assert.ok(pinOn.data.message.pinnedAt);
+  const pinOff = await req(`/api/chat/messages/${m1Id}/pin`, { method: 'POST', token: pmToken });
+  assert.equal(pinOff.status, 200);
+  assert.equal(pinOff.data.pinned, false);
+
+  // 4. Star (per-user)
+  const starOn = await req(`/api/chat/messages/${m1Id}/star`, { method: 'POST', token: veToken });
+  assert.equal(starOn.status, 200);
+  assert.equal(starOn.data.starred, true);
+  assert.ok(starOn.data.message.starredByUids.includes('u_jr_ve'));
+  assert.equal(starOn.data.message.starredByUids.includes('u_sr_pm'), false);
+
+  // 5. Forward to DM
+  const dmId = `dm_${['u_jr_ve', 'u_sr_pm'].sort().join('__')}`;
+  const fwdRes = await req(`/api/chat/messages/${m1Id}/forward`, {
+    method: 'POST',
+    token: veToken,
+    body: { targetThreadIds: [dmId] },
+  });
+  assert.equal(fwdRes.status, 201);
+  assert.equal(fwdRes.data.count, 1);
+  assert.equal(fwdRes.data.messages[0].forwarded, true);
+  assert.equal(fwdRes.data.messages[0].text, 'Original brief ready');
+
+  // 6. Broadcast to multiple colleagues
+  const bcRes = await req('/api/chat/broadcast', {
+    method: 'POST',
+    token: pmToken,
+    body: { recipientUids: ['u_jr_gd', 'u_jr_ve'], text: 'Meeting at 4 PM today' },
+  });
+  assert.equal(bcRes.status, 201);
+  assert.equal(bcRes.data.count, 2);
+  assert.equal(bcRes.data.messages[0].broadcast, true);
+
+  // 7. Report requires reason (400 empty, 200 valid + Admin notified)
+  assert.equal((await req(`/api/chat/messages/${m1Id}/report`, { method: 'POST', token: veToken, body: { reason: ' ' } })).status, 400);
+  const repOk = await req(`/api/chat/messages/${m1Id}/report`, {
+    method: 'POST',
+    token: veToken,
+    body: { reason: 'Contains outdated client instructions' },
+  });
+  assert.equal(repOk.status, 200);
+  const adminNotifs = (await req('/api/notifications', { token: adminToken })).data.notifications;
+  assert.ok(adminNotifs.some((n: any) => String(n.title).includes('Chat Message Reported')));
+
+  // 8. Delete for me vs Delete for everyone RBAC
+  // Non-sender non-admin CANNOT delete for everyone (403)
+  assert.equal((await req(`/api/chat/messages/${m1Id}?scope=everyone`, { method: 'DELETE', token: veToken })).status, 403);
+  // Delete for me hides ONLY for VE, still visible to GD
+  const delMe = await req(`/api/chat/messages/${m1Id}?scope=me`, { method: 'DELETE', token: veToken });
+  assert.equal(delMe.status, 200);
+  assert.equal((await req('/api/chat', { token: veToken })).data.messages.some((m: any) => m.id === m1Id), false);
+  assert.equal((await req('/api/chat', { token: gdToken })).data.messages.some((m: any) => m.id === m1Id), true);
+  // Sender CAN delete for everyone
+  const delAll = await req(`/api/chat/messages/${m1Id}?scope=everyone`, { method: 'DELETE', token: gdToken });
+  assert.equal(delAll.status, 200);
+  assert.equal(delAll.data.message.deletedForEveryone, true);
+  assert.equal(delAll.data.message.text, '');
+});

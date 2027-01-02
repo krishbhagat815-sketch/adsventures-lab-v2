@@ -1038,6 +1038,21 @@ export interface ClientRecord {
   createdAt: string;
 }
 
+export interface ChatMessageReply {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  text: string;
+  fromGroupName?: string | null;
+}
+
+export interface ChatMessageReport {
+  reportedByUid: string;
+  reportedByName: string;
+  reason: string;
+  createdAt: string;
+}
+
 export interface ChatMessage {
   id: string;
   threadId: string;
@@ -1052,6 +1067,28 @@ export interface ChatMessage {
   /** UIDs of recipients who have opened/read this thread (double blue tick). */
   readByUids?: string[];
   readAt?: string | null;
+  /** Quoted message when replying (or replying privately from a group). */
+  replyTo?: ChatMessageReply | null;
+  /** True when forwarded from another conversation. */
+  forwarded?: boolean;
+  /** True when sent via Broadcast. */
+  broadcast?: boolean;
+  /** Emoji -> array of user UIDs who reacted. */
+  reactions?: Record<string, string[]>;
+  /** Pinned state inside the thread. */
+  pinnedAt?: string | null;
+  pinnedByUid?: string | null;
+  pinnedByName?: string | null;
+  /** Per-user starred message list. */
+  starredByUids?: string[];
+  /** Per-user "Delete for me" list. */
+  deletedForUids?: string[];
+  /** True when deleted for everyone by sender or Admin. */
+  deletedForEveryone?: boolean;
+  deletedAt?: string | null;
+  deletedByName?: string | null;
+  /** Moderation reports submitted by users (Admin notified). */
+  reports?: ChatMessageReport[];
 }
 
 export interface ChatGroup {

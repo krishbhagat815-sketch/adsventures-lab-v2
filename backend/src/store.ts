@@ -717,6 +717,19 @@ export const store = {
     return items.slice().sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   },
 
+  async getChatMessage(id: string): Promise<ChatMessage | null> {
+    if (useFirestore && db) {
+      const doc = await db.collection('chatMessages').doc(id).get();
+      return doc.exists ? (doc.data() as ChatMessage) : null;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const doc = await mdb.collection('chatMessages').findOne({ _id: id as any });
+      return doc ? stripId<ChatMessage>(doc as any) : null;
+    }
+    return mem.chatMessages.find((m) => m.id === id) || null;
+  },
+
   async saveChatMessage(m: ChatMessage): Promise<ChatMessage> {
     if (useFirestore && db) {
       await db.collection('chatMessages').doc(m.id).set(m);
@@ -727,7 +740,9 @@ export const store = {
         { upsert: true }
       );
     } else {
-      mem.chatMessages.push(m);
+      const idx = mem.chatMessages.findIndex((x) => x.id === m.id);
+      if (idx >= 0) mem.chatMessages[idx] = m;
+      else mem.chatMessages.push(m);
     }
     return m;
   },

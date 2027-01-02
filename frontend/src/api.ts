@@ -6,6 +6,7 @@ import type {
   CalendarSharingInfo,
   ChatGroup,
   ChatMessage,
+  ChatMessageReply,
   ClientRecord,
   CompanyHolidayRecord,
   CustomRoleRecord,
@@ -762,8 +763,47 @@ export const api = {
     }),
   createChatGroup: (body: { name: string; memberUids: string[] }) =>
     request<{ group: ChatGroup }>('/api/chat/groups', { method: 'POST', body: JSON.stringify(body) }),
-  sendChatMessage: (body: { threadId: string; text: string }) =>
+  sendChatMessage: (body: {
+    threadId: string;
+    text: string;
+    replyTo?: ChatMessageReply | null;
+    forwarded?: boolean;
+    broadcast?: boolean;
+  }) =>
     request<{ message: ChatMessage }>('/api/chat/messages', { method: 'POST', body: JSON.stringify(body) }),
+  reactChatMessage: (id: string, emoji: string) =>
+    request<{ message: ChatMessage }>(`/api/chat/messages/${encodeURIComponent(id)}/react`, {
+      method: 'POST',
+      body: JSON.stringify({ emoji }),
+    }),
+  pinChatMessage: (id: string) =>
+    request<{ message: ChatMessage; pinned: boolean }>(`/api/chat/messages/${encodeURIComponent(id)}/pin`, {
+      method: 'POST',
+    }),
+  starChatMessage: (id: string) =>
+    request<{ message: ChatMessage; starred: boolean }>(`/api/chat/messages/${encodeURIComponent(id)}/star`, {
+      method: 'POST',
+    }),
+  forwardChatMessage: (id: string, targetThreadIds: string[]) =>
+    request<{ messages: ChatMessage[]; count: number }>(`/api/chat/messages/${encodeURIComponent(id)}/forward`, {
+      method: 'POST',
+      body: JSON.stringify({ targetThreadIds }),
+    }),
+  sendChatBroadcast: (body: { recipientUids: string[]; text: string }) =>
+    request<{ messages: ChatMessage[]; count: number }>('/api/chat/broadcast', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  reportChatMessage: (id: string, reason: string) =>
+    request<{ ok: boolean; message: ChatMessage }>(`/api/chat/messages/${encodeURIComponent(id)}/report`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  deleteChatMessage: (id: string, scope: 'me' | 'everyone') =>
+    request<{ ok: boolean; scope: 'me' | 'everyone'; message?: ChatMessage; deletedId?: string }>(
+      `/api/chat/messages/${encodeURIComponent(id)}?scope=${scope}`,
+      { method: 'DELETE' }
+    ),
   markChatRead: (threadId: string) =>
     request<{ ok: boolean; updatedCount: number }>('/api/chat/read', {
       method: 'POST',

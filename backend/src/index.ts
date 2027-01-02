@@ -4949,6 +4949,7 @@ app.get('/api/chat', async (req, res) => {
   const groups = allGroups.filter((g) => g.memberUids.includes(actor.uid));
   const allowedGroupIds = new Set(groups.map((g) => g.id));
   const messages = allMessages.filter((m) => {
+    if (Array.isArray(m.deletedForUids) && m.deletedForUids.includes(actor.uid)) return false;
     if (m.threadId.startsWith('dm_')) {
       return m.threadId.slice(3).split('__').includes(actor.uid);
     }
@@ -5041,6 +5042,29 @@ app.post('/api/chat/groups', async (req, res) => {
   res.status(201).json({ group });
 });
 
+async function canAccessChatThread(actor: UserProfile, threadId: string): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  if (threadId.startsWith('dm_')) {
+    const pair = threadId.slice(3).split('__');
+    if (pair.length !== 2 || !pair.includes(actor.uid)) {
+      return { ok: false, status: 403, error: 'You cannot access another pair\'s private conversation.' };
+    }
+    const otherUid = pair.find((id) => id !== actor.uid);
+    if (otherUid) {
+      const other = await store.getUser(otherUid);
+      if (!other || !isChatEnabled(other)) {
+        return { ok: false, status: 403, error: 'This colleague has not been added to Team Chat by HR yet.' };
+      }
+    }
+    return { ok: true };
+  }
+  const allGroups = await store.listChatGroups();
+  const grp = allGroups.find((g) => g.id === threadId);
+  if (!grp || !grp.memberUids.includes(actor.uid)) {
+    return { ok: false, status: 403, error: 'You are not a member of this chat group.' };
+  }
+  return { ok: true };
+}
+
 app.post('/api/chat/messages', async (req, res) => {
   const actor = req.user!;
   if (!isChatEnabled(actor)) {
@@ -5053,35 +5077,33 @@ app.post('/api/chat/messages', async (req, res) => {
     res.status(403).json({ error: 'Team Chat access is locked. Please ask HR Manager to add you first.' });
     return;
   }
-  const schema = z.object({ threadId: z.string().min(1), text: z.string().min(1).max(2000) });
+  const replySchema = z
+    .object({
+      id: z.string().min(1),
+      senderUid: z.string().min(1),
+      senderName: z.string().min(1).max(120),
+      text: z.string().max(2000),
+      fromGroupName: z.string().max(120).nullable().optional(),
+    })
+    .nullable()
+    .optional();
+  const schema = z.object({
+    threadId: z.string().min(1),
+    text: z.string().min(1).max(2000),
+    replyTo: replySchema,
+    forwarded: z.boolean().optional(),
+    broadcast: z.boolean().optional(),
+  });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Message text is required.' });
     return;
   }
 
-  // For direct messages (dm_uidA__uidB), sender must belong to the pair and recipient must be enabled!
-  if (parsed.data.threadId.startsWith('dm_')) {
-    const pair = parsed.data.threadId.slice(3).split('__');
-    if (!pair.includes(actor.uid)) {
-      res.status(403).json({ error: 'You cannot post into another pair\'s private conversation.' });
-      return;
-    }
-    const otherUid = pair.find((id) => id !== actor.uid);
-    if (otherUid) {
-      const other = await store.getUser(otherUid);
-      if (!other || !isChatEnabled(other)) {
-        res.status(403).json({ error: 'This colleague has not been added to Team Chat by HR yet.' });
-        return;
-      }
-    }
-  } else {
-    const allGroups = await store.listChatGroups();
-    const grp = allGroups.find((g) => g.id === parsed.data.threadId);
-    if (!grp || !grp.memberUids.includes(actor.uid)) {
-      res.status(403).json({ error: 'You are not a member of this chat group.' });
-      return;
-    }
+  const access = await canAccessChatThread(actor, parsed.data.threadId);
+  if (!access.ok) {
+    res.status(access.status).json({ error: access.error });
+    return;
   }
 
   const message: ChatMessage = {
@@ -5096,9 +5118,315 @@ app.post('/api/chat/messages', async (req, res) => {
     deliveredAt: null,
     readByUids: [],
     readAt: null,
+    replyTo: parsed.data.replyTo || null,
+    forwarded: parsed.data.forwarded === true,
+    broadcast: parsed.data.broadcast === true,
+    reactions: {},
+    starredByUids: [],
+    deletedForUids: [],
+    deletedForEveryone: false,
   };
   await store.saveChatMessage(message);
   res.status(201).json({ message });
+});
+
+app.post('/api/chat/messages/:id/react', async (req, res) => {
+  const actor = req.user!;
+  if (!isChatEnabled(actor)) {
+    res.status(403).json({ error: 'Team Chat access is locked.' });
+    return;
+  }
+  const schema = z.object({ emoji: z.string().min(1).max(16) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Emoji is required.' });
+    return;
+  }
+  const msg = await store.getChatMessage(req.params.id);
+  if (!msg) {
+    res.status(404).json({ error: 'Message not found.' });
+    return;
+  }
+  const access = await canAccessChatThread(actor, msg.threadId);
+  if (!access.ok) {
+    res.status(access.status).json({ error: access.error });
+    return;
+  }
+  if (msg.deletedForEveryone) {
+    res.status(400).json({ error: 'Cannot react to a deleted message.' });
+    return;
+  }
+  const emoji = parsed.data.emoji.trim();
+  const reactions: Record<string, string[]> = { ...(msg.reactions || {}) };
+  const current = Array.isArray(reactions[emoji]) ? [...reactions[emoji]] : [];
+  if (current.includes(actor.uid)) {
+    const next = current.filter((u) => u !== actor.uid);
+    if (next.length > 0) reactions[emoji] = next;
+    else delete reactions[emoji];
+  } else {
+    reactions[emoji] = [...current, actor.uid];
+  }
+  const updated: ChatMessage = { ...msg, reactions };
+  await store.saveChatMessage(updated);
+  res.json({ message: updated });
+});
+
+app.post('/api/chat/messages/:id/pin', async (req, res) => {
+  const actor = req.user!;
+  if (!isChatEnabled(actor)) {
+    res.status(403).json({ error: 'Team Chat access is locked.' });
+    return;
+  }
+  const msg = await store.getChatMessage(req.params.id);
+  if (!msg) {
+    res.status(404).json({ error: 'Message not found.' });
+    return;
+  }
+  const access = await canAccessChatThread(actor, msg.threadId);
+  if (!access.ok) {
+    res.status(access.status).json({ error: access.error });
+    return;
+  }
+  if (msg.deletedForEveryone) {
+    res.status(400).json({ error: 'Cannot pin a deleted message.' });
+    return;
+  }
+  const isPinned = Boolean(msg.pinnedAt);
+  const updated: ChatMessage = isPinned
+    ? { ...msg, pinnedAt: null, pinnedByUid: null, pinnedByName: null }
+    : { ...msg, pinnedAt: new Date().toISOString(), pinnedByUid: actor.uid, pinnedByName: actor.displayName };
+  await store.saveChatMessage(updated);
+  res.json({ message: updated, pinned: !isPinned });
+});
+
+app.post('/api/chat/messages/:id/star', async (req, res) => {
+  const actor = req.user!;
+  if (!isChatEnabled(actor)) {
+    res.status(403).json({ error: 'Team Chat access is locked.' });
+    return;
+  }
+  const msg = await store.getChatMessage(req.params.id);
+  if (!msg) {
+    res.status(404).json({ error: 'Message not found.' });
+    return;
+  }
+  const access = await canAccessChatThread(actor, msg.threadId);
+  if (!access.ok) {
+    res.status(access.status).json({ error: access.error });
+    return;
+  }
+  const starred = Array.isArray(msg.starredByUids) ? [...msg.starredByUids] : [];
+  const exists = starred.includes(actor.uid);
+  const nextStarred = exists ? starred.filter((u) => u !== actor.uid) : [...starred, actor.uid];
+  const updated: ChatMessage = { ...msg, starredByUids: nextStarred };
+  await store.saveChatMessage(updated);
+  res.json({ message: updated, starred: !exists });
+});
+
+app.post('/api/chat/messages/:id/forward', async (req, res) => {
+  const actor = req.user!;
+  if (!isChatEnabled(actor)) {
+    res.status(403).json({ error: 'Team Chat access is locked.' });
+    return;
+  }
+  const schema = z.object({ targetThreadIds: z.array(z.string().min(1)).min(1).max(30) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Select at least one chat to forward to.' });
+    return;
+  }
+  const source = await store.getChatMessage(req.params.id);
+  if (!source || source.deletedForEveryone) {
+    res.status(404).json({ error: 'Message not found or already deleted.' });
+    return;
+  }
+  const srcAccess = await canAccessChatThread(actor, source.threadId);
+  if (!srcAccess.ok) {
+    res.status(srcAccess.status).json({ error: srcAccess.error });
+    return;
+  }
+  const uniqueTargets = Array.from(new Set(parsed.data.targetThreadIds));
+  const created: ChatMessage[] = [];
+  for (const targetThreadId of uniqueTargets) {
+    const access = await canAccessChatThread(actor, targetThreadId);
+    if (!access.ok) continue;
+    const msg: ChatMessage = {
+      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      threadId: targetThreadId,
+      senderUid: actor.uid,
+      senderName: actor.displayName,
+      senderRole: actor.role,
+      text: source.text,
+      timestamp: new Date().toISOString(),
+      deliveredToUids: [],
+      deliveredAt: null,
+      readByUids: [],
+      readAt: null,
+      forwarded: true,
+      reactions: {},
+      starredByUids: [],
+      deletedForUids: [],
+      deletedForEveryone: false,
+    };
+    await store.saveChatMessage(msg);
+    created.push(msg);
+  }
+  if (created.length === 0) {
+    res.status(403).json({ error: 'No authorized chats selected.' });
+    return;
+  }
+  res.status(201).json({ messages: created, count: created.length });
+});
+
+app.post('/api/chat/broadcast', async (req, res) => {
+  const actor = req.user!;
+  if (!isChatEnabled(actor)) {
+    res.status(403).json({ error: 'Team Chat access is locked.' });
+    return;
+  }
+  const schema = z.object({
+    recipientUids: z.array(z.string().min(1)).min(1).max(100),
+    text: z.string().min(1).max(2000),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Select recipients and enter a message.' });
+    return;
+  }
+  const uniqueRecipients = Array.from(new Set(parsed.data.recipientUids.filter((u) => u !== actor.uid)));
+  const created: ChatMessage[] = [];
+  for (const recipientUid of uniqueRecipients) {
+    const recipient = await store.getUser(recipientUid);
+    if (!recipient || !recipient.active || !isChatEnabled(recipient)) continue;
+    const threadId = `dm_${[actor.uid, recipientUid].sort().join('__')}`;
+    const msg: ChatMessage = {
+      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      threadId,
+      senderUid: actor.uid,
+      senderName: actor.displayName,
+      senderRole: actor.role,
+      text: parsed.data.text.trim(),
+      timestamp: new Date().toISOString(),
+      deliveredToUids: [],
+      deliveredAt: null,
+      readByUids: [],
+      readAt: null,
+      broadcast: true,
+      reactions: {},
+      starredByUids: [],
+      deletedForUids: [],
+      deletedForEveryone: false,
+    };
+    await store.saveChatMessage(msg);
+    created.push(msg);
+  }
+  if (created.length === 0) {
+    res.status(400).json({ error: 'No chat-enabled recipients selected.' });
+    return;
+  }
+  res.status(201).json({ messages: created, count: created.length });
+});
+
+app.post('/api/chat/messages/:id/report', async (req, res) => {
+  const actor = req.user!;
+  if (!isChatEnabled(actor)) {
+    res.status(403).json({ error: 'Team Chat access is locked.' });
+    return;
+  }
+  const schema = z.object({ reason: z.string().trim().min(3, 'Please provide a reason (at least 3 characters).').max(500) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Report reason is required (minimum 3 characters).' });
+    return;
+  }
+  const msg = await store.getChatMessage(req.params.id);
+  if (!msg) {
+    res.status(404).json({ error: 'Message not found.' });
+    return;
+  }
+  const access = await canAccessChatThread(actor, msg.threadId);
+  if (!access.ok) {
+    res.status(access.status).json({ error: access.error });
+    return;
+  }
+  const reportEntry = {
+    reportedByUid: actor.uid,
+    reportedByName: actor.displayName,
+    reason: parsed.data.reason,
+    createdAt: new Date().toISOString(),
+  };
+  const updated: ChatMessage = {
+    ...msg,
+    reports: [...(Array.isArray(msg.reports) ? msg.reports : []), reportEntry],
+  };
+  await store.saveChatMessage(updated);
+  await store.addAudit({
+    category: 'security',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    targetUid: msg.senderUid,
+    message: `CHAT MESSAGE REPORTED by ${actor.displayName} (from ${msg.senderName}): "${parsed.data.reason}"`,
+  });
+  const allUsers = await store.listUsers();
+  const admins = allUsers.filter((u) => u.active && u.role === 'admin' && u.uid !== actor.uid);
+  const snippet = msg.text.length > 90 ? `${msg.text.slice(0, 90)}…` : msg.text;
+  await Promise.all(
+    admins.map((adm) =>
+      createNotificationSafe({
+        recipientUid: adm.uid,
+        type: 'task_rejected',
+        title: `Chat Message Reported by ${actor.displayName}`,
+        message: `Sender: ${msg.senderName} · Reason: ${parsed.data.reason} · Message: "${snippet}"`,
+        dedupeKey: `chat_report_${msg.id}_${actor.uid}_${Date.now()}`,
+      })
+    )
+  );
+  res.json({ ok: true, message: updated });
+});
+
+app.delete('/api/chat/messages/:id', async (req, res) => {
+  const actor = req.user!;
+  if (!isChatEnabled(actor)) {
+    res.status(403).json({ error: 'Team Chat access is locked.' });
+    return;
+  }
+  const scope = req.query.scope === 'everyone' ? 'everyone' : 'me';
+  const msg = await store.getChatMessage(req.params.id);
+  if (!msg) {
+    res.status(404).json({ error: 'Message not found.' });
+    return;
+  }
+  const access = await canAccessChatThread(actor, msg.threadId);
+  if (!access.ok) {
+    res.status(access.status).json({ error: access.error });
+    return;
+  }
+  if (scope === 'everyone') {
+    if (msg.senderUid !== actor.uid && actor.role !== 'admin') {
+      res.status(403).json({ error: 'Only the sender or Admin can delete a message for everyone.' });
+      return;
+    }
+    const updated: ChatMessage = {
+      ...msg,
+      text: '',
+      deletedForEveryone: true,
+      deletedAt: new Date().toISOString(),
+      deletedByName: actor.displayName,
+      reactions: {},
+      pinnedAt: null,
+      pinnedByUid: null,
+      pinnedByName: null,
+      replyTo: null,
+    };
+    await store.saveChatMessage(updated);
+    res.json({ ok: true, scope: 'everyone', message: updated });
+    return;
+  }
+  const deletedFor = Array.isArray(msg.deletedForUids) ? [...msg.deletedForUids] : [];
+  if (!deletedFor.includes(actor.uid)) deletedFor.push(actor.uid);
+  const updated: ChatMessage = { ...msg, deletedForUids: deletedFor };
+  await store.saveChatMessage(updated);
+  res.json({ ok: true, scope: 'me', deletedId: msg.id });
 });
 
 app.post('/api/chat/read', async (req, res) => {

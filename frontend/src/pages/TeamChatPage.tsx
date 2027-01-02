@@ -1,11 +1,38 @@
-import { AlertCircle, Check, CheckCheck, Lock, MessageSquare, RefreshCw, Send, UserCheck, Users, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Ban,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  Copy,
+  CornerUpLeft,
+  Forward,
+  Lock,
+  MessageSquare,
+  MessageSquareText,
+  Pin,
+  PinOff,
+  Radio,
+  RefreshCw,
+  Reply,
+  Send,
+  Smile,
+  Star,
+  ThumbsDown,
+  Trash2,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { subscribeTaskSync } from '../components/liveSync';
 import { broadcastChatUnreadCount, markChatMessagesSeen, playNotificationRingtone } from '../components/NotificationBell';
 import { UserAvatar } from '../components/UserAvatar';
 import { useAuth } from '../context/AuthContext';
-import { ROLE_META, type ChatGroup, type ChatMessage } from '../types';
+import { ROLE_META, type ChatGroup, type ChatMessage, type ChatMessageReply } from '../types';
+
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
 function dmThreadId(a: string, b: string) {
   return `dm_${[a, b].sort().join('__')}`;
@@ -34,9 +61,45 @@ export function TeamChatPage() {
   const [groupName, setGroupName] = useState('');
   const [groupMembers, setGroupMembers] = useState<string[]>([]);
 
+  // WhatsApp-style message actions state
+  const [contextMenu, setContextMenu] = useState<{ msg: ChatMessage; x: number; y: number } | null>(null);
+  const [showReactRow, setShowReactRow] = useState(false);
+  const [replyingByThread, setReplyingByThread] = useState<Record<string, ChatMessageReply | null>>({});
+  const [pinnedIdx, setPinnedIdx] = useState(0);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
+  const [forwardTargets, setForwardTargets] = useState<string[]>([]);
+  const [forwardSearch, setForwardSearch] = useState('');
+  const [forwardBusy, setForwardBusy] = useState(false);
+  const [showBroadcast, setShowBroadcast] = useState(false);
+  const [broadcastText, setBroadcastText] = useState('');
+  const [broadcastRecipients, setBroadcastRecipients] = useState<string[]>([]);
+  const [broadcastSearch, setBroadcastSearch] = useState('');
+  const [broadcastBusy, setBroadcastBusy] = useState(false);
+  const [reportMsg, setReportMsg] = useState<ChatMessage | null>(null);
+  const [reportReason, setReportReason] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
+  const [deleteMsg, setDeleteMsg] = useState<ChatMessage | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [showStarred, setShowStarred] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
   const msgEndRef = useRef<HTMLDivElement>(null);
+  const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const toastTimerRef = useRef<number | null>(null);
   const prevMsgCountRef = useRef<number>(0);
   const userDismissedThreadRef = useRef<boolean>(false);
+
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2400);
+  }, []);
+
+  const replyingTo = selectedThread ? replyingByThread[selectedThread.id] || null : null;
+  const setReplyingForThread = useCallback((threadId: string, reply: ChatMessageReply | null) => {
+    setReplyingByThread((prev) => ({ ...prev, [threadId]: reply }));
+  }, []);
 
   const lastChatStorageKey = user ? `avl_last_chat_thread_${user.uid}` : '';
   const draftsStorageKey = user ? `avl_chat_drafts_${user.uid}` : '';
@@ -101,10 +164,35 @@ export function TeamChatPage() {
     [lastChatStorageKey]
   );
 
-  // Close open chat (or open modal) on Escape key — just like WhatsApp Web (keeps unsent draft safely saved!)
+  // Close context menu / modals / reply bar / open chat on Escape key — just like WhatsApp Web!
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (contextMenu) {
+        setContextMenu(null);
+        setShowReactRow(false);
+        return;
+      }
+      if (forwardMsg) {
+        setForwardMsg(null);
+        return;
+      }
+      if (showBroadcast) {
+        setShowBroadcast(false);
+        return;
+      }
+      if (reportMsg) {
+        setReportMsg(null);
+        return;
+      }
+      if (deleteMsg) {
+        setDeleteMsg(null);
+        return;
+      }
+      if (showStarred) {
+        setShowStarred(false);
+        return;
+      }
       if (showNewGroup) {
         setShowNewGroup(false);
         return;
@@ -113,14 +201,39 @@ export function TeamChatPage() {
         setShowManageMembers(false);
         return;
       }
+      if (selectedThread && replyingByThread[selectedThread.id]) {
+        setReplyingForThread(selectedThread.id, null);
+        return;
+      }
       if (selectedThread) {
         e.preventDefault();
         selectThread(null);
       }
     };
+    const onGlobalClick = () => {
+      setContextMenu(null);
+      setShowReactRow(false);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showNewGroup, showManageMembers, selectedThread, selectThread]);
+    window.addEventListener('click', onGlobalClick);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('click', onGlobalClick);
+    };
+  }, [
+    contextMenu,
+    forwardMsg,
+    showBroadcast,
+    reportMsg,
+    deleteMsg,
+    showStarred,
+    showNewGroup,
+    showManageMembers,
+    selectedThread,
+    replyingByThread,
+    setReplyingForThread,
+    selectThread,
+  ]);
 
   // Silent real-time loader — NEVER flashes full-screen loading spinner on background updates!
   const loadChat = useCallback(async (opts: { initial?: boolean; manual?: boolean } = {}) => {
@@ -237,6 +350,208 @@ export function TeamChatPage() {
     [messages, selectedThread]
   );
 
+  const pinnedMessages = useMemo(
+    () => activeMessages.filter((m) => Boolean(m.pinnedAt) && !m.deletedForEveryone),
+    [activeMessages]
+  );
+
+  const starredMessages = useMemo(
+    () => (user ? messages.filter((m) => !m.deletedForEveryone && (m.starredByUids || []).includes(user.uid)) : []),
+    [messages, user]
+  );
+
+  const isActiveGroup = Boolean(selectedThread && !selectedThread.id.startsWith('dm_'));
+
+  const threadTitleFor = useCallback(
+    (threadId: string) => {
+      if (!threadId.startsWith('dm_')) {
+        return groups.find((g) => g.id === threadId)?.name || 'Group Chat';
+      }
+      const otherUid = threadId.slice(3).split('__').find((id) => id !== user?.uid);
+      const other = enabledMembers.find((u) => u.uid === otherUid) || users.find((u) => u.uid === otherUid);
+      return other?.displayName || 'Direct Message';
+    },
+    [groups, enabledMembers, users, user?.uid]
+  );
+
+  const scrollToMessage = useCallback((msgId: string) => {
+    const el = msgRefs.current[msgId];
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMsgId(msgId);
+    window.setTimeout(() => setHighlightedMsgId((cur) => (cur === msgId ? null : cur)), 1800);
+  }, []);
+
+  const openMessageMenu = (e: React.MouseEvent, msg: ChatMessage) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuW = 248;
+    const menuH = 420;
+    const x = Math.min(Math.max(8, e.clientX), Math.max(8, window.innerWidth - menuW - 8));
+    const y = Math.min(Math.max(8, e.clientY), Math.max(8, window.innerHeight - menuH - 8));
+    setShowReactRow(false);
+    setContextMenu({ msg, x, y });
+  };
+
+  const replaceMessageInState = useCallback((updated: ChatMessage) => {
+    setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+  }, []);
+
+  const handleCopyMessage = async (msg: ChatMessage) => {
+    setContextMenu(null);
+    if (!msg.text) return;
+    try {
+      await navigator.clipboard.writeText(msg.text);
+      showToast('Message copied');
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = msg.text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('Message copied');
+    }
+  };
+
+  const handleReactMessage = async (msg: ChatMessage, emoji: string) => {
+    setContextMenu(null);
+    setShowReactRow(false);
+    try {
+      const res = await api.reactChatMessage(msg.id, emoji);
+      replaceMessageInState(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update reaction.');
+    }
+  };
+
+  const handleTogglePin = async (msg: ChatMessage) => {
+    setContextMenu(null);
+    try {
+      const res = await api.pinChatMessage(msg.id);
+      replaceMessageInState(res.message);
+      showToast(res.pinned ? 'Message pinned' : 'Message unpinned');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not pin message.');
+    }
+  };
+
+  const handleToggleStar = async (msg: ChatMessage) => {
+    setContextMenu(null);
+    try {
+      const res = await api.starChatMessage(msg.id);
+      replaceMessageInState(res.message);
+      showToast(res.starred ? 'Message starred' : 'Removed from starred');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not star message.');
+    }
+  };
+
+  const handleOpenDmWithSender = (msg: ChatMessage, includeReply: boolean) => {
+    if (!user) return;
+    setContextMenu(null);
+    const tId = dmThreadId(user.uid, msg.senderUid);
+    const peer = enabledMembers.find((u) => u.uid === msg.senderUid) || users.find((u) => u.uid === msg.senderUid);
+    const roleLabel = peer?.designation || ROLE_META[(peer?.role || msg.senderRole) as keyof typeof ROLE_META]?.label || msg.senderRole;
+    const fromGroupName = selectedThread && !selectedThread.id.startsWith('dm_') ? selectedThread.title : null;
+    if (includeReply) {
+      setReplyingForThread(tId, {
+        id: msg.id,
+        senderUid: msg.senderUid,
+        senderName: msg.senderName,
+        text: msg.text,
+        fromGroupName,
+      });
+    }
+    selectThread({ id: tId, title: msg.senderName, subtitle: roleLabel });
+  };
+
+  const handleConfirmForward = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forwardMsg || forwardTargets.length === 0 || forwardBusy) return;
+    setForwardBusy(true);
+    setError('');
+    try {
+      const res = await api.forwardChatMessage(forwardMsg.id, forwardTargets);
+      setMessages((prev) => {
+        const ids = new Set(prev.map((m) => m.id));
+        const additions = res.messages.filter((m) => !ids.has(m.id));
+        return [...prev, ...additions];
+      });
+      showToast(`Forwarded to ${res.count} chat${res.count === 1 ? '' : 's'}`);
+      setForwardMsg(null);
+      setForwardTargets([]);
+      setForwardSearch('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not forward message.');
+    } finally {
+      setForwardBusy(false);
+    }
+  };
+
+  const handleConfirmBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!broadcastText.trim() || broadcastRecipients.length === 0 || broadcastBusy) return;
+    setBroadcastBusy(true);
+    setError('');
+    try {
+      const res = await api.sendChatBroadcast({ recipientUids: broadcastRecipients, text: broadcastText.trim() });
+      setMessages((prev) => {
+        const ids = new Set(prev.map((m) => m.id));
+        const additions = res.messages.filter((m) => !ids.has(m.id));
+        return [...prev, ...additions];
+      });
+      showToast(`Broadcast sent to ${res.count} colleague${res.count === 1 ? '' : 's'}`);
+      setShowBroadcast(false);
+      setBroadcastText('');
+      setBroadcastRecipients([]);
+      setBroadcastSearch('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send broadcast.');
+    } finally {
+      setBroadcastBusy(false);
+    }
+  };
+
+  const handleConfirmReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportMsg || reportReason.trim().length < 3 || reportBusy) return;
+    setReportBusy(true);
+    setError('');
+    try {
+      const res = await api.reportChatMessage(reportMsg.id, reportReason.trim());
+      replaceMessageInState(res.message);
+      showToast('Reported to Admin');
+      setReportMsg(null);
+      setReportReason('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not report message.');
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
+  const handleDeleteMessage = async (scope: 'me' | 'everyone') => {
+    if (!deleteMsg || deleteBusy) return;
+    setDeleteBusy(true);
+    setError('');
+    try {
+      const res = await api.deleteChatMessage(deleteMsg.id, scope);
+      if (scope === 'me') {
+        setMessages((prev) => prev.filter((m) => m.id !== deleteMsg.id));
+        showToast('Deleted for you');
+      } else if (res.message) {
+        replaceMessageInState(res.message);
+        showToast('Deleted for everyone');
+      }
+      setDeleteMsg(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete message.');
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   // Smooth auto-scroll to newest message whenever a message arrives or thread changes
   useEffect(() => {
     if (activeMessages.length !== prevMsgCountRef.current) {
@@ -308,6 +623,8 @@ export function TeamChatPage() {
     return list[list.length - 1] || null;
   };
 
+  const messagePreviewText = (m: ChatMessage) => (m.deletedForEveryone ? 'This message was deleted' : m.text);
+
   const unreadCountFor = (threadId: string) => {
     if (!user) return 0;
     return messages.filter(
@@ -358,10 +675,15 @@ export function TeamChatPage() {
     setSending(true);
     setError('');
     try {
-      const res = await api.sendChatMessage({ threadId, text });
+      const res = await api.sendChatMessage({
+        threadId,
+        text,
+        replyTo: replyingByThread[threadId] || null,
+      });
       markChatMessagesSeen([res.message.id]);
       setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
       updateDraftForThread(threadId, '');
+      setReplyingForThread(threadId, null);
       msgEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send message.');
@@ -455,7 +777,26 @@ export function TeamChatPage() {
             Live real-time chat · Access stays permanently enabled until <strong>HR</strong> removes you.
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowStarred(true)}
+            className="btn-secondary py-1.5 text-[11px]"
+          >
+            <Star className="h-3 w-3 text-amber-500" /> Starred{starredMessages.length > 0 ? ` (${starredMessages.length})` : ''}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setBroadcastText('');
+              setBroadcastRecipients([]);
+              setBroadcastSearch('');
+              setShowBroadcast(true);
+            }}
+            className="btn-secondary py-1.5 text-[11px]"
+          >
+            <Radio className="h-3 w-3 text-[#4e6c87]" /> Broadcast
+          </button>
           <button
             type="button"
             onClick={() => void loadChat({ manual: true })}
@@ -537,8 +878,10 @@ export function TeamChatPage() {
                           </span>
                         ) : last ? (
                           <>
-                            {renderMessageTicks(last, false)}
-                            <span className={`truncate ${unread > 0 ? 'font-semibold text-[#16232e]' : ''}`}>{last.text}</span>
+                            {!last.deletedForEveryone && renderMessageTicks(last, false)}
+                            <span className={`truncate ${last.deletedForEveryone ? 'italic text-[#8c9aa6]' : unread > 0 ? 'font-semibold text-[#16232e]' : ''}`}>
+                              {messagePreviewText(last)}
+                            </span>
                           </>
                         ) : (
                           <span className="truncate">{g.memberUids.length} members</span>
@@ -599,8 +942,10 @@ export function TeamChatPage() {
                             </span>
                           ) : last ? (
                             <>
-                              {renderMessageTicks(last, false)}
-                              <span className={`truncate ${unread > 0 ? 'font-semibold text-[#16232e]' : 'italic'}`}>{last.text}</span>
+                              {!last.deletedForEveryone && renderMessageTicks(last, false)}
+                              <span className={`truncate ${last.deletedForEveryone ? 'italic text-[#8c9aa6]' : unread > 0 ? 'font-semibold text-[#16232e]' : 'italic'}`}>
+                                {messagePreviewText(last)}
+                              </span>
                             </>
                           ) : (
                             <span className="truncate italic">No messages yet</span>
@@ -658,34 +1003,170 @@ export function TeamChatPage() {
             </div>
           ) : (
             <>
-              <div className="flex-1 space-y-2.5 overflow-y-auto p-5 max-h-[520px]">
+              {/* WhatsApp-style Pinned Message Banner */}
+              {pinnedMessages.length > 0 && (() => {
+                const safeIdx = pinnedIdx % pinnedMessages.length;
+                const pinned = pinnedMessages[safeIdx];
+                return (
+                  <div className="flex items-center justify-between gap-3 border-b border-[#e3e9ee] bg-[#f1f6fa] px-4 py-2 text-xs dark:border-[#2a3b4c] dark:bg-[#13202c]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        scrollToMessage(pinned.id);
+                        if (pinnedMessages.length > 1) setPinnedIdx((i) => i + 1);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      <Pin className="h-3.5 w-3.5 shrink-0 text-[#4e6c87] dark:text-[#7fb2e5]" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10px] font-bold text-[#4e6c87] dark:text-[#93c5fd]">
+                          Pinned message{pinnedMessages.length > 1 ? ` (${safeIdx + 1}/${pinnedMessages.length})` : ''}
+                        </div>
+                        <div className="truncate text-[11.5px] text-[#16232e] dark:text-[#e2e8f0]">{pinned.text}</div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePin(pinned)}
+                      title="Unpin message"
+                      className="rounded-md p-1 text-[#738391] hover:bg-[#e2e9ef] hover:text-[#16232e] dark:hover:bg-[#233240] dark:hover:text-white"
+                    >
+                      <PinOff className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })()}
+
+              <div className="flex-1 space-y-3 overflow-y-auto p-5 max-h-[520px]">
                 {activeMessages.length === 0 ? (
                   <div className="py-12 text-center text-xs text-[#738391]">No messages yet. Say hello!</div>
                 ) : (
                   activeMessages.map((m) => {
                     const mine = m.senderUid === user.uid;
+                    const isDeleted = Boolean(m.deletedForEveryone);
+                    const isStarred = (m.starredByUids || []).includes(user.uid);
+                    const isPinned = Boolean(m.pinnedAt) && !isDeleted;
+                    const reactionEntries = Object.entries(m.reactions || {}).filter(([, uids]) => Array.isArray(uids) && uids.length > 0);
+                    const isHighlighted = highlightedMsgId === m.id;
                     return (
-                      <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-                        <div
-                          className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-[12.5px] ${
-                            mine
-                              ? 'bg-[#4e6c87] text-white'
-                              : 'border border-[#e3e9ee] bg-white text-[#16232e]'
-                          }`}
-                        >
-                          {!mine && <div className="mb-0.5 text-[10px] font-bold text-[#4e6c87]">{m.senderName}</div>}
-                          <div className="whitespace-pre-wrap break-words">{m.text}</div>
-                          <div className={`mt-1 flex items-center justify-end gap-1 text-[9.5px] ${mine ? 'text-white/75' : 'text-[#8c9aa6]'}`}>
-                            <span>
-                              {new Date(m.timestamp).toLocaleString([], {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </span>
-                            {mine && renderMessageTicks(m, true)}
+                      <div
+                        key={m.id}
+                        ref={(el) => {
+                          msgRefs.current[m.id] = el;
+                        }}
+                        className={`flex transition-colors ${mine ? 'justify-end' : 'justify-start'} ${
+                          isHighlighted ? 'rounded-2xl bg-[#60a5fa]/15 p-1 -m-1' : ''
+                        }`}
+                      >
+                        <div className={`group relative max-w-[75%] ${mine ? 'items-end' : 'items-start'} flex flex-col`}>
+                          <div
+                            onContextMenu={(e) => openMessageMenu(e, m)}
+                            className={`relative rounded-2xl px-3.5 py-2 text-[12.5px] ${
+                              isDeleted
+                                ? 'border border-[#dce3e9] bg-[#f4f7f9] italic text-[#7c8c99] dark:border-[#2a3b4c] dark:bg-[#1a2733] dark:text-[#94a3b8]'
+                                : mine
+                                  ? 'bg-[#4e6c87] text-white'
+                                  : 'border border-[#e3e9ee] bg-white text-[#16232e] dark:border-[#2a3b4c] dark:bg-[#1b2936] dark:text-[#f1f5f9]'
+                            }`}
+                          >
+                            {/* Hover chevron trigger matching WhatsApp Web */}
+                            <button
+                              type="button"
+                              onClick={(e) => openMessageMenu(e, m)}
+                              title="Message options"
+                              aria-label="Message options"
+                              className={`absolute right-1.5 top-1.5 rounded-full p-0.5 opacity-0 transition group-hover:opacity-100 focus:opacity-100 ${
+                                mine && !isDeleted
+                                  ? 'bg-[#3f586e]/90 text-white hover:bg-[#314557]'
+                                  : 'bg-[#edf1f4] text-[#4c5e6d] hover:bg-[#dce3e9] dark:bg-[#243442] dark:text-[#cbd5e1]'
+                              }`}
+                            >
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            </button>
+
+                            {!mine && !isDeleted && (
+                              <div className="mb-0.5 pr-5 text-[10px] font-bold text-[#4e6c87] dark:text-[#7fb2e5]">
+                                {m.senderName}
+                              </div>
+                            )}
+
+                            {!isDeleted && m.forwarded && (
+                              <div className={`mb-1 flex items-center gap-1 pr-5 text-[10px] italic ${mine ? 'text-white/75' : 'text-[#7c8c99]'}`}>
+                                <Forward className="h-3 w-3" /> Forwarded
+                              </div>
+                            )}
+
+                            {!isDeleted && m.broadcast && (
+                              <div className={`mb-1 flex items-center gap-1 pr-5 text-[10px] italic ${mine ? 'text-white/75' : 'text-[#7c8c99]'}`}>
+                                <Radio className="h-3 w-3" /> Broadcast
+                              </div>
+                            )}
+
+                            {!isDeleted && m.replyTo && (
+                              <button
+                                type="button"
+                                onClick={() => scrollToMessage(m.replyTo!.id)}
+                                className={`mb-1.5 block w-full rounded-lg border-l-2 px-2.5 py-1.5 text-left text-[11px] ${
+                                  mine
+                                    ? 'border-[#93c5fd] bg-black/15 text-white/90 hover:bg-black/20'
+                                    : 'border-[#4e6c87] bg-[#f1f5f9] text-[#334155] hover:bg-[#e5ecf3] dark:border-[#60a5fa] dark:bg-[#101a24] dark:text-[#cbd5e1]'
+                                }`}
+                              >
+                                <div className={`text-[10px] font-bold ${mine ? 'text-[#bae6fd]' : 'text-[#4e6c87] dark:text-[#93c5fd]'}`}>
+                                  {m.replyTo.senderName}
+                                  {m.replyTo.fromGroupName ? ` · ${m.replyTo.fromGroupName}` : ''}
+                                </div>
+                                <div className="truncate">{m.replyTo.text}</div>
+                              </button>
+                            )}
+
+                            {isDeleted ? (
+                              <div className="flex items-center gap-1.5 pr-5">
+                                <Ban className="h-3.5 w-3.5 shrink-0" />
+                                <span>This message was deleted</span>
+                              </div>
+                            ) : (
+                              <div className="whitespace-pre-wrap break-words pr-4">{m.text}</div>
+                            )}
+
+                            <div className={`mt-1 flex items-center justify-end gap-1 text-[9.5px] ${mine && !isDeleted ? 'text-white/75' : 'text-[#8c9aa6]'}`}>
+                              {isPinned && <Pin className="h-2.5 w-2.5" />}
+                              {isStarred && !isDeleted && <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />}
+                              <span>
+                                {new Date(m.timestamp).toLocaleString([], {
+                                  month: 'short',
+                                  day: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                              {mine && !isDeleted && renderMessageTicks(m, true)}
+                            </div>
                           </div>
+
+                          {/* Reaction pills below bubble */}
+                          {reactionEntries.length > 0 && !isDeleted && (
+                            <div className={`mt-1 flex flex-wrap gap-1 ${mine ? 'justify-end' : 'justify-start'}`}>
+                              {reactionEntries.map(([emoji, uids]) => {
+                                const reactedByMe = uids.includes(user.uid);
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => void handleReactMessage(m, emoji)}
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] shadow-sm transition ${
+                                      reactedByMe
+                                        ? 'border-[#60a5fa] bg-[#eff6ff] text-[#1d4ed8] dark:border-[#60a5fa] dark:bg-[#1e3a5f] dark:text-[#e0f2fe]'
+                                        : 'border-[#e3e9ee] bg-white text-[#334155] hover:bg-[#f4f7f9] dark:border-[#2a3b4c] dark:bg-[#1b2936] dark:text-[#e2e8f0]'
+                                    }`}
+                                  >
+                                    <span>{emoji}</span>
+                                    <span className="text-[10px] font-bold">{uids.length}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -694,7 +1175,28 @@ export function TeamChatPage() {
                 <div ref={msgEndRef} />
               </div>
 
-              <form onSubmit={handleSend} className="flex items-center gap-2 border-t border-[#e3e9ee] bg-white p-3">
+              {/* Composer reply preview strip */}
+              {replyingTo && (
+                <div className="flex items-center justify-between gap-2 border-t border-[#e3e9ee] bg-[#f1f6fa] px-4 py-2 text-xs dark:border-[#2a3b4c] dark:bg-[#13202c]">
+                  <div className="min-w-0 flex-1 border-l-2 border-[#4e6c87] pl-2.5 dark:border-[#60a5fa]">
+                    <div className="text-[10.5px] font-bold text-[#4e6c87] dark:text-[#93c5fd]">
+                      Replying to {replyingTo.senderName}
+                      {replyingTo.fromGroupName ? ` (${replyingTo.fromGroupName})` : ''}
+                    </div>
+                    <div className="truncate text-[11.5px] text-[#334155] dark:text-[#cbd5e1]">{replyingTo.text}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => selectedThread && setReplyingForThread(selectedThread.id, null)}
+                    className="rounded p-1 text-[#738391] hover:bg-[#e2e9ef] hover:text-[#16232e] dark:hover:bg-[#233240] dark:hover:text-white"
+                    aria-label="Cancel reply"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleSend} className="flex items-center gap-2 border-t border-[#e3e9ee] bg-white p-3 dark:border-[#2a3b4c] dark:bg-[#16232e]">
                 <input
                   value={draft}
                   onChange={(e) => {
@@ -711,6 +1213,459 @@ export function TeamChatPage() {
           )}
         </section>
       </div>
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-full bg-[#16232e] px-4 py-2 text-xs font-semibold text-white shadow-lg dark:bg-[#223447]">
+          {toast}
+        </div>
+      )}
+
+      {/* WhatsApp-Style Message Context Menu */}
+      {contextMenu && (() => {
+        const m = contextMenu.msg;
+        const mine = m.senderUid === user.uid;
+        const isDeleted = Boolean(m.deletedForEveryone);
+        const isStarred = (m.starredByUids || []).includes(user.uid);
+        const isPinned = Boolean(m.pinnedAt) && !isDeleted;
+        const showGroupSenderActions = isActiveGroup && !mine && !isDeleted;
+        return (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            className="fixed z-[65] w-[248px] overflow-hidden rounded-2xl border border-[#dce3e9] bg-white py-1.5 text-[12.5px] font-medium text-[#16232e] shadow-2xl dark:border-[#2e4052] dark:bg-[#1e272e] dark:text-[#f1f5f9]"
+          >
+            {!isDeleted && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedThread) {
+                      setReplyingForThread(selectedThread.id, {
+                        id: m.id,
+                        senderUid: m.senderUid,
+                        senderName: m.senderName,
+                        text: m.text,
+                      });
+                    }
+                    setContextMenu(null);
+                  }}
+                  className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-[#f1f5f9] dark:hover:bg-white/10"
+                >
+                  <Reply className="h-4 w-4 text-[#64748b] dark:text-[#cbd5e1]" /> Reply
+                </button>
+
+                {showGroupSenderActions && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenDmWithSender(m, true)}
+                      className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-[#f1f5f9] dark:hover:bg-white/10"
+                    >
+                      <CornerUpLeft className="h-4 w-4 text-[#64748b] dark:text-[#cbd5e1]" /> Reply privately
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenDmWithSender(m, false)}
+                      className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-[#f1f5f9] dark:hover:bg-white/10"
+                    >
+                      <MessageSquareText className="h-4 w-4 shrink-0 text-[#64748b] dark:text-[#cbd5e1]" />
+                      <span className="truncate">Message {m.senderName}</span>
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMessage(m)}
+                  className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-[#f1f5f9] dark:hover:bg-white/10"
+                >
+                  <Copy className="h-4 w-4 text-[#64748b] dark:text-[#cbd5e1]" /> Copy
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowReactRow((v) => !v)}
+                  className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-[#f1f5f9] dark:hover:bg-white/10"
+                >
+                  <Smile className="h-4 w-4 text-[#64748b] dark:text-[#cbd5e1]" /> React
+                </button>
+
+                {showReactRow && (
+                  <div className="mx-2 my-1 flex items-center justify-between rounded-full bg-[#f1f5f9] px-2 py-1 dark:bg-[#131a20]">
+                    {QUICK_REACTIONS.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() => void handleReactMessage(m, em)}
+                        className="rounded-full p-1 text-[16px] transition hover:scale-125"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForwardMsg(m);
+                    setForwardTargets([]);
+                    setForwardSearch('');
+                    setContextMenu(null);
+                  }}
+                  className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-[#f1f5f9] dark:hover:bg-white/10"
+                >
+                  <Forward className="h-4 w-4 text-[#64748b] dark:text-[#cbd5e1]" /> Forward
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBroadcastText(m.text);
+                    setBroadcastRecipients([]);
+                    setBroadcastSearch('');
+                    setShowBroadcast(true);
+                    setContextMenu(null);
+                  }}
+                  className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-[#f1f5f9] dark:hover:bg-white/10"
+                >
+                  <Radio className="h-4 w-4 text-[#64748b] dark:text-[#cbd5e1]" /> New business broadcast
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePin(m)}
+                  className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-[#f1f5f9] dark:hover:bg-white/10"
+                >
+                  {isPinned ? (
+                    <PinOff className="h-4 w-4 text-[#64748b] dark:text-[#cbd5e1]" />
+                  ) : (
+                    <Pin className="h-4 w-4 text-[#64748b] dark:text-[#cbd5e1]" />
+                  )}
+                  {isPinned ? 'Unpin' : 'Pin'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleStar(m)}
+                  className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-[#f1f5f9] dark:hover:bg-white/10"
+                >
+                  <Star className={`h-4 w-4 ${isStarred ? 'fill-amber-400 text-amber-400' : 'text-[#64748b] dark:text-[#cbd5e1]'}`} />
+                  {isStarred ? 'Unstar' : 'Star'}
+                </button>
+
+                <div className="my-1 border-t border-[#e3e9ee] dark:border-white/10" />
+
+                {!mine && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportMsg(m);
+                      setReportReason('');
+                      setContextMenu(null);
+                    }}
+                    className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-[#f1f5f9] dark:hover:bg-white/10"
+                  >
+                    <ThumbsDown className="h-4 w-4 text-[#64748b] dark:text-[#cbd5e1]" /> Report
+                  </button>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteMsg(m);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-3 px-4 py-2 text-left text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
+            >
+              <Trash2 className="h-4 w-4" /> Delete
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Forward Message Modal */}
+      {forwardMsg && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4">
+          <form onSubmit={handleConfirmForward} className="card-surface w-full max-w-md space-y-3 p-5">
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
+              <h3 className="text-sm font-bold text-[#16232e]">Forward Message</h3>
+              <button type="button" onClick={() => setForwardMsg(null)} className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="rounded-xl border border-[#e3e9ee] bg-[#f8fafb] px-3 py-2 text-[11.5px] text-[#334155] dark:border-[#2a3b4c] dark:bg-[#13202c] dark:text-[#cbd5e1]">
+              <div className="truncate">{forwardMsg.text}</div>
+            </div>
+            <input
+              type="text"
+              value={forwardSearch}
+              onChange={(e) => setForwardSearch(e.target.value)}
+              placeholder="Search colleagues or groups..."
+              className="field-input"
+            />
+            <div className="max-h-56 divide-y divide-[#edf1f4] overflow-y-auto rounded-xl border border-[#e8edf1]">
+              {groups
+                .filter((g) => !forwardSearch.trim() || g.name.toLowerCase().includes(forwardSearch.toLowerCase()))
+                .map((g) => (
+                  <label key={g.id} className="flex cursor-pointer items-center justify-between px-3 py-2 text-xs hover:bg-[#f8fafb]">
+                    <span className="font-semibold text-[#16232e]">{g.name} <span className="font-normal text-[#738391]">(Group)</span></span>
+                    <input
+                      type="checkbox"
+                      checked={forwardTargets.includes(g.id)}
+                      onChange={(e) =>
+                        setForwardTargets((prev) =>
+                          e.target.checked ? [...prev, g.id] : prev.filter((id) => id !== g.id)
+                        )
+                      }
+                    />
+                  </label>
+                ))}
+              {colleagues
+                .filter((c) => !forwardSearch.trim() || c.displayName.toLowerCase().includes(forwardSearch.toLowerCase()))
+                .map((c) => {
+                  const tid = dmThreadId(user.uid, c.uid);
+                  return (
+                    <label key={c.uid} className="flex cursor-pointer items-center justify-between px-3 py-2 text-xs hover:bg-[#f8fafb]">
+                      <span className="font-semibold text-[#16232e]">{c.displayName}</span>
+                      <input
+                        type="checkbox"
+                        checked={forwardTargets.includes(tid)}
+                        onChange={(e) =>
+                          setForwardTargets((prev) =>
+                            e.target.checked ? [...prev, tid] : prev.filter((id) => id !== tid)
+                          )
+                        }
+                      />
+                    </label>
+                  );
+                })}
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setForwardMsg(null)} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={forwardBusy || forwardTargets.length === 0} className="btn-primary">
+                <Forward className="h-3.5 w-3.5" /> {forwardBusy ? 'Sending…' : `Forward (${forwardTargets.length})`}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* New Business Broadcast Modal */}
+      {showBroadcast && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4">
+          <form onSubmit={handleConfirmBroadcast} className="card-surface w-full max-w-md space-y-3 p-5">
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
+              <div>
+                <h3 className="text-sm font-bold text-[#16232e]">New Business Broadcast</h3>
+                <p className="text-[11px] text-[#738391]">Sends this message separately to each selected colleague.</p>
+              </div>
+              <button type="button" onClick={() => setShowBroadcast(false)} className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <textarea
+              required
+              rows={3}
+              value={broadcastText}
+              onChange={(e) => setBroadcastText(e.target.value)}
+              placeholder="Write broadcast message..."
+              className="field-input"
+            />
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={broadcastSearch}
+                onChange={(e) => setBroadcastSearch(e.target.value)}
+                placeholder="Search colleagues..."
+                className="field-input flex-1"
+              />
+              <button
+                type="button"
+                onClick={() => setBroadcastRecipients(colleagues.map((c) => c.uid))}
+                className="btn-secondary py-1.5 text-[10.5px]"
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setBroadcastRecipients([])}
+                className="btn-secondary py-1.5 text-[10.5px]"
+              >
+                Clear
+              </button>
+            </div>
+            <div className="max-h-48 divide-y divide-[#edf1f4] overflow-y-auto rounded-xl border border-[#e8edf1]">
+              {colleagues
+                .filter((c) => !broadcastSearch.trim() || c.displayName.toLowerCase().includes(broadcastSearch.toLowerCase()))
+                .map((c) => (
+                  <label key={c.uid} className="flex cursor-pointer items-center justify-between px-3 py-2 text-xs hover:bg-[#f8fafb]">
+                    <span className="font-semibold text-[#16232e]">{c.displayName}</span>
+                    <input
+                      type="checkbox"
+                      checked={broadcastRecipients.includes(c.uid)}
+                      onChange={(e) =>
+                        setBroadcastRecipients((prev) =>
+                          e.target.checked ? [...prev, c.uid] : prev.filter((id) => id !== c.uid)
+                        )
+                      }
+                    />
+                  </label>
+                ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setShowBroadcast(false)} className="btn-secondary">Cancel</button>
+              <button
+                type="submit"
+                disabled={broadcastBusy || !broadcastText.trim() || broadcastRecipients.length === 0}
+                className="btn-primary"
+              >
+                <Radio className="h-3.5 w-3.5" /> {broadcastBusy ? 'Sending…' : `Send (${broadcastRecipients.length})`}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Report Message Modal (Compulsory Reason -> Admin notified) */}
+      {reportMsg && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4">
+          <form onSubmit={handleConfirmReport} className="card-surface w-full max-w-md space-y-3 p-5">
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
+              <div>
+                <h3 className="text-sm font-bold text-[#16232e]">Report Message</h3>
+                <p className="text-[11px] text-[#738391]">Admin will be notified with your reason.</p>
+              </div>
+              <button type="button" onClick={() => setReportMsg(null)} className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="rounded-xl border border-[#e3e9ee] bg-[#f8fafb] px-3 py-2 text-[11.5px] dark:border-[#2a3b4c] dark:bg-[#13202c]">
+              <div className="font-bold text-[#4e6c87] dark:text-[#93c5fd]">{reportMsg.senderName}</div>
+              <div className="mt-0.5 text-[#334155] dark:text-[#cbd5e1]">{reportMsg.text}</div>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Reason (required)</label>
+              <textarea
+                required
+                minLength={3}
+                rows={3}
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                placeholder="Explain why you are reporting this message..."
+                className="field-input"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setReportMsg(null)} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={reportBusy || reportReason.trim().length < 3} className="rounded-full bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50">
+                {reportBusy ? 'Reporting…' : 'Report to Admin'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Message Modal */}
+      {deleteMsg && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4">
+          <div className="card-surface w-full max-w-sm space-y-3 p-5">
+            <h3 className="text-sm font-bold text-[#16232e]">Delete message?</h3>
+            <p className="text-xs text-[#738391]">
+              Choose whether to hide this message only for you or delete it for everyone in this chat.
+            </p>
+            <div className="flex flex-col gap-2 pt-1">
+              {!deleteMsg.deletedForEveryone && (deleteMsg.senderUid === user.uid || user.role === 'admin') && (
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => void handleDeleteMessage('everyone')}
+                  className="w-full rounded-full bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  Delete for everyone
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => void handleDeleteMessage('me')}
+                className="w-full rounded-full border border-[#dce3e9] bg-white px-4 py-2 text-xs font-semibold text-[#16232e] hover:bg-[#f4f7f9] disabled:opacity-50 dark:border-[#334a5e] dark:bg-[#1b2936] dark:text-[#f1f5f9]"
+              >
+                Delete for me
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setDeleteMsg(null)}
+                className="w-full rounded-full px-4 py-1.5 text-xs font-semibold text-[#738391] hover:bg-[#f4f7f9] dark:hover:bg-white/10"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Starred Messages Modal */}
+      {showStarred && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4">
+          <div className="card-surface w-full max-w-lg space-y-3 p-5">
+            <div className="flex items-center justify-between border-b border-[#edf1f4] pb-2.5">
+              <div className="flex items-center gap-2">
+                <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+                <h3 className="text-sm font-bold text-[#16232e]">Starred Messages ({starredMessages.length})</h3>
+              </div>
+              <button type="button" onClick={() => setShowStarred(false)} className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="max-h-80 space-y-2 overflow-y-auto">
+              {starredMessages.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[#738391]">
+                  No starred messages yet. Right-click any message and choose Star.
+                </div>
+              ) : (
+                starredMessages.map((sm) => (
+                  <div
+                    key={sm.id}
+                    className="flex items-start justify-between gap-2 rounded-xl border border-[#e8edf1] bg-[#fafbfc] p-3 text-xs dark:border-[#2a3b4c] dark:bg-[#13202c]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const title = threadTitleFor(sm.threadId);
+                        const subtitle = sm.threadId.startsWith('dm_')
+                          ? 'Direct Message'
+                          : `${groups.find((g) => g.id === sm.threadId)?.memberUids.length || 0} members`;
+                        selectThread({ id: sm.threadId, title, subtitle });
+                        setShowStarred(false);
+                        window.setTimeout(() => scrollToMessage(sm.id), 180);
+                      }}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="text-[10.5px] font-bold text-[#4e6c87] dark:text-[#93c5fd]">
+                        {sm.senderName} · {threadTitleFor(sm.threadId)}
+                      </div>
+                      <div className="mt-1 whitespace-pre-wrap break-words text-[#16232e] dark:text-[#e2e8f0]">{sm.text}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleStar(sm)}
+                      title="Unstar"
+                      className="rounded p-1 text-amber-500 hover:bg-amber-50 dark:hover:bg-white/10"
+                    >
+                      <Star className="h-3.5 w-3.5 fill-amber-400" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* HR Manage Chat Members Modal */}
       {showManageMembers && canManageChat && (
