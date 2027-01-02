@@ -3344,3 +3344,121 @@ test('Dynamic Dept 45: Background Web Push config, subscribe & unsubscribe lifec
   assert.equal(unsubRes.status, 200);
   assert.equal(unsubRes.data.ok, true);
 });
+
+test('Dynamic Dept 46: Duplicate Process Lock blocks re-assigning Floor Plan & already-assigned Reel processes', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  const projRes = await req('/api/projects', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      name: 'No Duplicate Process Project',
+      clientName: 'Unique Client',
+      startDate: '2027-06-01',
+      productionDurationDays: 15,
+      reelCount: 2,
+      postCount: 0,
+    },
+  });
+  assert.equal(projRes.status, 201);
+  const pid = projRes.data.project.id as string;
+  const [r1, r2] = projRes.data.reels as { id: string; reelNumber: number }[];
+
+  // 1. First Floor Plan succeeds (201)
+  const fp1 = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Floor Plan for Unique Client',
+      assigneeUid: 'u_sr_dmm',
+      dueDate: '2027-06-03',
+      projectId: pid,
+      taskCategory: 'Floor Plan',
+    },
+  });
+  assert.equal(fp1.status, 201);
+
+  // 2. Second Floor Plan for same project MUST be blocked (409)
+  const fp2 = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Duplicate Floor Plan',
+      assigneeUid: 'u_sr_dmm',
+      dueDate: '2027-06-04',
+      projectId: pid,
+      taskCategory: 'Floor Plan',
+    },
+  });
+  assert.equal(fp2.status, 409);
+
+  // 3. Editing on Reel 01 succeeds (201); duplicate Editing on Reel 01 blocked (409)
+  const ed1 = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Edit Reel 01',
+      assigneeUid: 'u_sr_ve',
+      dueDate: '2027-06-08',
+      projectId: pid,
+      reelIds: [r1.id],
+      reelNumbers: [r1.reelNumber],
+      taskCategory: 'Editing',
+    },
+  });
+  assert.equal(ed1.status, 201);
+
+  const ed1Dup = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Edit Reel 01 Again',
+      assigneeUid: 'u_sr_ve',
+      dueDate: '2027-06-09',
+      projectId: pid,
+      reelIds: [r1.id],
+      reelNumbers: [r1.reelNumber],
+      taskCategory: 'Editing',
+    },
+  });
+  assert.equal(ed1Dup.status, 409);
+
+  // 4. Editing on Reel 02 (different reel!) still succeeds (201)
+  const ed2 = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Edit Reel 02',
+      assigneeUid: 'u_sr_ve',
+      dueDate: '2027-06-09',
+      projectId: pid,
+      reelIds: [r2.id],
+      reelNumbers: [r2.reelNumber],
+      taskCategory: 'Editing',
+    },
+  });
+  assert.equal(ed2.status, 201);
+
+  // 5. Same Reel 01 on a DIFFERENT process (Scripting) still succeeds (201)
+  const sc1 = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Script Reel 01',
+      assigneeUid: 'u_sr_dmm',
+      dueDate: '2027-06-05',
+      projectId: pid,
+      reelIds: [r1.id],
+      reelNumbers: [r1.reelNumber],
+      taskCategory: 'Scripting',
+    },
+  });
+  assert.equal(sc1.status, 201);
+});

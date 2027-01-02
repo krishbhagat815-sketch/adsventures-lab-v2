@@ -14,6 +14,16 @@ import {
   type WorkflowItem,
 } from '../types';
 
+const PROCESS_CATEGORIES = [
+  'Floor Plan',
+  'Scripting',
+  'Shooting',
+  'Editing',
+  'Graphic Design',
+  'Review / QA',
+  'Publishing / Upload',
+] as const;
+
 const STEPS = [
   { num: 1, label: 'Client' },
   { num: 2, label: 'Assign New Task' },
@@ -211,6 +221,93 @@ export function StartProjectWizardPage({
 
   const visiblePreviewTasks =
     previewTab === 'match' ? exactMatchTasks : previewTab === 'by_date' ? byDateTasks : byDeptTasks;
+
+  // Track which process categories & reels are ALREADY assigned/submitted/completed (not rejected)
+  // for the currently selected project so duplicate tasks cannot be created!
+  const activeProjectForLock = useMemo(
+    () => projectOptions.find((p) => p.id === selectedProjectId) || null,
+    [projectOptions, selectedProjectId]
+  );
+
+  const getProcessLockInfo = useCallback(
+    (projectId: string, category: string) => {
+      const normCat = category.trim().toLowerCase();
+      const proj = projectOptions.find((p) => p.id === projectId);
+      const matchingTasks = allTasks.filter(
+        (t) =>
+          t.projectId === projectId &&
+          t.status !== 'rejected' &&
+          (t.taskCategory || '').trim().toLowerCase() === normCat
+      );
+      if (normCat === 'floor plan') {
+        const t = matchingTasks[0];
+        const submitted = Boolean(
+          t &&
+            (t.status === 'completed' ||
+              t.status === 'approved' ||
+              t.status === 'completed_pending_review')
+        );
+        return {
+          fullyLocked: matchingTasks.length > 0,
+          statusLabel: submitted ? 'Already Submitted' : matchingTasks.length > 0 ? 'Already Assigned' : '',
+          lockedReelIds: new Set<string>(),
+          lockedReelNumbers: new Set<number>(),
+          reelStatusById: new Map<string, string>(),
+        };
+      }
+      const lockedReelIds = new Set<string>();
+      const lockedReelNumbers = new Set<number>();
+      const reelStatusById = new Map<string, string>();
+      const isSubmittedStatus = (s: string) =>
+        s === 'completed' || s === 'approved' || s === 'completed_pending_review';
+      for (const t of matchingTasks) {
+        const lbl = isSubmittedStatus(t.status) ? 'Submitted' : 'Assigned';
+        for (const rid of t.reelIds || []) {
+          lockedReelIds.add(rid);
+          reelStatusById.set(rid, lbl);
+        }
+        if (t.reelId) {
+          lockedReelIds.add(t.reelId);
+          reelStatusById.set(t.reelId, lbl);
+        }
+        for (const num of t.reelNumbers || []) lockedReelNumbers.add(num);
+        if (typeof t.reelNumber === 'number') lockedReelNumbers.add(t.reelNumber);
+      }
+      const projReels = proj?.reels || [];
+      const hasProjectWide = matchingTasks.some(
+        (t) => (!t.reelIds || t.reelIds.length === 0) && !t.reelId && !t.reelNumber
+      );
+      const allReelsLocked =
+        projReels.length > 0 &&
+        projReels.every((r) => lockedReelIds.has(r.id) || lockedReelNumbers.has(r.reelNumber));
+      const fullyLocked = projReels.length > 0 ? allReelsLocked : hasProjectWide;
+      const allSubmitted =
+        matchingTasks.length > 0 && matchingTasks.every((t) => isSubmittedStatus(t.status));
+      return {
+        fullyLocked,
+        statusLabel: fullyLocked ? (allSubmitted ? 'All Submitted' : 'All Assigned') : '',
+        lockedReelIds,
+        lockedReelNumbers,
+        reelStatusById,
+      };
+    },
+    [allTasks, projectOptions]
+  );
+
+  // Auto-advance category away from an already-locked process when switching projects or after assigning
+  useEffect(() => {
+    if (hrMode || taskMode === 'extra' || !selectedProjectId) return;
+    const curLock = getProcessLockInfo(selectedProjectId, taskCategory);
+    if (curLock.fullyLocked) {
+      const nextOpen = PROCESS_CATEGORIES.find(
+        (cat) => !getProcessLockInfo(selectedProjectId, cat).fullyLocked
+      );
+      if (nextOpen && nextOpen !== taskCategory) {
+        setTaskCategory(nextOpen);
+        setSelectedReelIds([]);
+      }
+    }
+  }, [hrMode, taskMode, selectedProjectId, taskCategory, getProcessLockInfo]);
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -566,16 +663,48 @@ export function StartProjectWizardPage({
                     }}
                     className="field-input bg-white text-xs"
                   >
-                    <option value="Floor Plan">Floor Plan</option>
-                    <option value="Scripting">Scripting</option>
-                    <option value="Shooting">Shooting</option>
-                    <option value="Editing">Editing</option>
-                    <option value="Graphic Design">Graphic Design</option>
-                    <option value="Review / QA">Review / QA</option>
-                    <option value="Publishing / Upload">Publishing / Upload</option>
+                    {PROCESS_CATEGORIES.map((cat) => {
+                      const lock = activeProj ? getProcessLockInfo(activeProj.id, cat) : null;
+                      return (
+                        <option key={cat} value={cat} disabled={Boolean(lock?.fullyLocked)}>
+                          {cat}
+                          {lock?.fullyLocked ? ` — ✓ ${lock.statusLabel}` : ''}
+                        </option>
+                      );
+                    })}
                   </select>
+                  {activeProj && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {PROCESS_CATEGORIES.map((cat) => {
+                        const lock = getProcessLockInfo(activeProj.id, cat);
+                        if (!lock.fullyLocked && lock.lockedReelIds.size === 0 && lock.lockedReelNumbers.size === 0) return null;
+                        return (
+                          <span
+                            key={cat}
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              lock.fullyLocked
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                            }`}
+                          >
+                            {lock.fullyLocked ? `✓ ${cat} (${lock.statusLabel})` : `⏳ ${cat}: ${Math.max(lock.lockedReelIds.size, lock.lockedReelNumbers.size)}/${projReels.length}`}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {activeProj && getProcessLockInfo(activeProj.id, taskCategory).fullyLocked && (
+                    <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-200">
+                      ✓ All process tasks for this project are already submitted/assigned.
+                    </div>
+                  )}
                 </div>
-                {taskCategory !== 'Floor Plan' && (
+                {taskCategory !== 'Floor Plan' && (() => {
+                  const catLock = activeProj ? getProcessLockInfo(activeProj.id, taskCategory) : null;
+                  const availableReels = activeProj && catLock
+                    ? projReels.filter((r) => !catLock.lockedReelIds.has(r.id) && !catLock.lockedReelNumbers.has(r.reelNumber))
+                    : projReels;
+                  return (
                   <div className="sm:col-span-2">
                     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                       <label className="text-[11px] font-semibold text-[#556776]">
@@ -585,18 +714,18 @@ export function StartProjectWizardPage({
                           </span>
                         )}
                       </label>
-                      {activeProj && projReels.length > 0 && (
+                      {activeProj && availableReels.length > 0 && (
                         <div className="flex items-center gap-2 text-[10.5px] font-bold">
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedReelIds(projReels.map((r) => r.id));
-                              const earliest = projReels.map((r) => r.deadline).filter(Boolean).sort()[0];
+                              setSelectedReelIds(availableReels.map((r) => r.id));
+                              const earliest = availableReels.map((r) => r.deadline).filter(Boolean).sort()[0];
                               if (earliest) setDueDate(earliest);
                             }}
                             className="text-[#1967d2] hover:underline"
                           >
-                            Select All
+                            Select All ({availableReels.length})
                           </button>
                           {selectedReelIds.length > 0 && (
                             <button
@@ -621,39 +750,54 @@ export function StartProjectWizardPage({
                     ) : (
                       <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-[#dce6f2] bg-white p-2">
                         {projReels.map((r) => {
-                          const checked = selectedReelIds.includes(r.id);
+                          const isLockedReel = Boolean(
+                            catLock &&
+                              (catLock.lockedReelIds.has(r.id) || catLock.lockedReelNumbers.has(r.reelNumber))
+                          );
+                          const lockWord = catLock?.reelStatusById.get(r.id) || 'Assigned/Submitted';
+                          const checked = !isLockedReel && selectedReelIds.includes(r.id);
                           const typeLabel = r.contentType === 'post' ? 'Post' : 'Reel';
                           return (
                             <label
                               key={r.id}
-                              className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11.5px] transition ${
-                                checked
-                                  ? 'border-[#1967d2] bg-[#e8f0fe] text-[#16232e]'
-                                  : 'border-transparent hover:bg-[#f4f7f9] text-[#2c3f4e]'
+                              className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11.5px] transition ${
+                                isLockedReel
+                                  ? 'cursor-not-allowed border-emerald-100 bg-emerald-50/60 text-[#738391] opacity-75 dark:border-emerald-500/20 dark:bg-emerald-950/20'
+                                  : checked
+                                    ? 'cursor-pointer border-[#1967d2] bg-[#e8f0fe] text-[#16232e]'
+                                    : 'cursor-pointer border-transparent hover:bg-[#f4f7f9] text-[#2c3f4e]'
                               }`}
                             >
                               <span className="flex min-w-0 items-center gap-2">
                                 <input
                                   type="checkbox"
+                                  disabled={isLockedReel}
                                   checked={checked}
-                                  onChange={() => toggleReel(r.id)}
-                                  className="h-3.5 w-3.5 shrink-0 accent-[#1967d2]"
+                                  onChange={() => !isLockedReel && toggleReel(r.id)}
+                                  className="h-3.5 w-3.5 shrink-0 accent-[#1967d2] disabled:cursor-not-allowed"
                                 />
-                                <span className="shrink-0 font-bold text-[#1967d2]">
+                                <span className={`shrink-0 font-bold ${isLockedReel ? 'text-emerald-700' : 'text-[#1967d2]'}`}>
                                   {typeLabel} {String(r.reelNumber).padStart(2, '0')}
                                 </span>
                                 <span className="truncate font-medium">{r.title}</span>
                               </span>
-                              <span className="shrink-0 text-[10px] font-semibold text-[#738391]">
-                                Due {r.deadline}
-                              </span>
+                              {isLockedReel ? (
+                                <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                  ✓ {lockWord}
+                                </span>
+                              ) : (
+                                <span className="shrink-0 text-[10px] font-semibold text-[#738391]">
+                                  Due {r.deadline}
+                                </span>
+                              )}
                             </label>
                           );
                         })}
                       </div>
                     )}
                   </div>
-                )}
+                  );
+                })()}
               </div>
               );
             })()}
@@ -781,7 +925,16 @@ export function StartProjectWizardPage({
               )}
               <button
                 type="submit"
-                disabled={busy || !assigneeUid}
+                disabled={
+                  busy ||
+                  !assigneeUid ||
+                  Boolean(
+                    !hrMode &&
+                      taskMode !== 'extra' &&
+                      activeProjectForLock &&
+                      getProcessLockInfo(activeProjectForLock.id, taskCategory).fullyLocked
+                  )
+                }
                 className={
                   taskMode === 'extra'
                     ? 'inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50'

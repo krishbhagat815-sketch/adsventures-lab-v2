@@ -2048,6 +2048,77 @@ app.post('/api/tasks', async (req, res) => {
       ? resolvedReels.map((r) => r.reelNumber)
       : Array.from(new Set([...(parsed.data.reelNumbers ?? []), ...(parsed.data.reelNumber ? [parsed.data.reelNumber] : [])])).sort((a, b) => a - b);
 
+  // Strict Duplicate Process Lock:
+  // Once a process category (e.g. Floor Plan, Scripting, Shooting, Editing, Graphic Design, Review / QA, Publishing / Upload)
+  // is already assigned/submitted/completed (not rejected) for a project (or specific reel/post), block creating it again!
+  const normCat = (parsed.data.taskCategory || '').trim().toLowerCase();
+  const isLockedProcessCat =
+    linkedProject &&
+    normCat !== '' &&
+    normCat !== 'extra task' &&
+    normCat !== 'hr task';
+  if (isLockedProcessCat && linkedProject) {
+    const projectTasks = (await store.listTasks()).filter(
+      (t) =>
+        t.projectId === linkedProject.id &&
+        t.status !== 'rejected' &&
+        (t.taskCategory || '').trim().toLowerCase() === normCat
+    );
+    if (projectTasks.length > 0) {
+      if (normCat === 'floor plan') {
+        const existing = projectTasks[0];
+        const statusWord =
+          existing.status === 'completed' || existing.status === 'approved' || existing.status === 'completed_pending_review'
+            ? 'already submitted'
+            : 'already assigned';
+        res.status(409).json({
+          error: `Floor Plan is ${statusWord} for project "${linkedProject.name}". You cannot create it again.`,
+        });
+        return;
+      }
+
+      if (finalReelIds.length > 0 || finalReelNumbers.length > 0) {
+        const takenIds = new Set<string>();
+        const takenNums = new Set<number>();
+        for (const t of projectTasks) {
+          for (const rid of t.reelIds ?? []) takenIds.add(rid);
+          if (t.reelId) takenIds.add(t.reelId);
+          for (const num of t.reelNumbers ?? []) takenNums.add(num);
+          if (typeof t.reelNumber === 'number') takenNums.add(t.reelNumber);
+        }
+        const dupNums = new Set<number>();
+        for (const r of resolvedReels) {
+          if (takenIds.has(r.id) || takenNums.has(r.reelNumber)) dupNums.add(r.reelNumber);
+        }
+        if (dupNums.size === 0) {
+          for (const num of finalReelNumbers) {
+            if (takenNums.has(num)) dupNums.add(num);
+          }
+        }
+        if (dupNums.size > 0) {
+          const list = Array.from(dupNums)
+            .sort((a, b) => a - b)
+            .map((n) => `#${String(n).padStart(2, '0')}`)
+            .join(', ');
+          res.status(409).json({
+            error: `"${parsed.data.taskCategory}" is already assigned/submitted for ${list} in "${linkedProject.name}".`,
+          });
+          return;
+        }
+      } else {
+        const hasProjectWide = projectTasks.some(
+          (t) => (!t.reelIds || t.reelIds.length === 0) && !t.reelId && !t.reelNumber
+        );
+        if (hasProjectWide) {
+          res.status(409).json({
+            error: `"${parsed.data.taskCategory}" is already assigned/submitted for project "${linkedProject.name}".`,
+          });
+          return;
+        }
+      }
+    }
+  }
+
   const now = new Date().toISOString();
   const targetDeptSlug = resolveUserDepartmentSlug(target);
   const task: TaskItem = {
