@@ -7,11 +7,12 @@ import {
   Eye,
   FolderKanban,
   Hourglass,
+  RotateCcw,
   Send,
   Trash2,
   Upload,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -43,6 +44,16 @@ function formatDuration(mins: number) {
 function formatDMY(iso: string) {
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+}
+
+function toLocalDateKey(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function parseLocalDateKey(iso: string): Date {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return new Date();
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
 }
 
 const STAGE_INDEX: Record<string, number> = {
@@ -78,6 +89,7 @@ export function DashboardPage({
   const [attendanceHistory, setAttendanceHistory] = useState<AttendanceRecord[]>([]);
   const [activityTab, setActivityTab] = useState<(typeof ACTIVITY_TABS)[number]>('Time');
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+  const activityDateRef = useRef<HTMLInputElement>(null);
   const [punching, setPunching] = useState(false);
   const [error, setError] = useState('');
 
@@ -232,12 +244,20 @@ export function DashboardPage({
     return rows.slice(0, 6);
   }, [workflows, tasks, todayStr, isWorkflowMine, user?.role]);
 
-  // Real 7-day rolling data ending today (uses real attendanceHistory, audit timestamps & asset timestamps!)
+  // Real 7-day rolling data ending today (or ending on an older date picked in the date selector!)
+  const localTodayKey = toLocalDateKey(new Date());
   const weeklyData = useMemo(() => {
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const now = new Date();
-    const toLocalKey = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const todayDate = parseLocalDateKey(localTodayKey);
+    let anchor = todayDate;
+    if (selectedDayKey && selectedDayKey <= localTodayKey) {
+      const picked = parseLocalDateKey(selectedDayKey);
+      const diffDays = Math.round((todayDate.getTime() - picked.getTime()) / 86400000);
+      // Keep the current 7-day view when selecting within the last 7 days; shift window for older dates.
+      if (diffDays > 6) {
+        anchor = picked;
+      }
+    }
 
     const attByDate = new Map<string, number>();
     for (const h of attendanceHistory) {
@@ -250,14 +270,14 @@ export function DashboardPage({
     const toDatePart = (iso?: string | null) => {
       if (!iso) return '';
       const dt = new Date(iso);
-      return Number.isNaN(dt.getTime()) ? iso.slice(0, 10) : toLocalKey(dt);
+      return Number.isNaN(dt.getTime()) ? iso.slice(0, 10) : toLocalDateKey(dt);
     };
 
     const out = [];
     for (let i = 6; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-      const dateKey = toLocalKey(d);
-      const isToday = i === 0;
+      const d = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - i);
+      const dateKey = toLocalDateKey(d);
+      const isToday = dateKey === localTodayKey;
       let val = 0;
       if (activityTab === 'Time') {
         val = attByDate.get(dateKey) || 0;
@@ -282,7 +302,22 @@ export function DashboardPage({
       out.push({ day: days[d.getDay()], dateKey, value: val, isToday });
     }
     return out;
-  }, [activityTab, attendance, attendanceHistory, analytics, workflows, tasks]);
+  }, [activityTab, attendance, attendanceHistory, analytics, workflows, tasks, localTodayKey, selectedDayKey]);
+
+  const openActivityDatePicker = () => {
+    const el = activityDateRef.current as (HTMLInputElement & { showPicker?: () => void }) | null;
+    if (!el) return;
+    if (typeof el.showPicker === 'function') {
+      try {
+        el.showPicker();
+        return;
+      } catch {
+        // Fallback below
+      }
+    }
+    el.focus();
+    el.click();
+  };
 
   const activeDay = useMemo(() => {
     if (selectedDayKey) {
@@ -552,23 +587,47 @@ export function DashboardPage({
           )}
         </section>
 
-        {/* Card 3: Activity (with 4 pill tabs & 7-day chart) */}
+        {/* Card 3: Activity (with 4 pill tabs, date picker & 7-day chart) */}
         <section className="card-surface flex flex-col p-5 lg:col-span-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[14px] font-bold text-[#16232e]">Activity</h3>
-            {!isViewingToday ? (
-              <button
-                type="button"
-                onClick={() => setSelectedDayKey(null)}
-                className="inline-flex items-center gap-1 rounded-full border border-[#60a5fa]/40 bg-[#60a5fa]/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-[#2563eb] transition hover:bg-[#60a5fa]/25 dark:text-[#93c5fd]"
+            <div className="flex items-center gap-1.5">
+              <div
+                onClick={openActivityDatePicker}
+                title="Select date (DD/MM/YYYY)"
+                className="relative inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#e3e9ee] bg-[#fafbfc] px-2.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#5a6c7a] transition hover:border-[#60a5fa]/60 hover:text-[#16232e] dark:border-[#334a5e] dark:bg-[#13202c] dark:text-[#cbd5e1] dark:hover:border-[#60a5fa] dark:hover:text-white"
               >
-                Today ↺
-              </button>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#e3e9ee] bg-[#fafbfc] px-2.5 py-0.5 text-[10.5px] font-medium text-[#5a6c7a]">
-                <Calendar className="h-3 w-3" /> last 7 days
-              </span>
-            )}
+                <Calendar className="h-3 w-3 shrink-0" />
+                <span>{formatDMY(activeDay?.dateKey || localTodayKey)}</span>
+                <input
+                  ref={activityDateRef}
+                  type="date"
+                  max={localTodayKey}
+                  value={activeDay?.dateKey || localTodayKey}
+                  onChange={(e) => {
+                    const picked = e.target.value;
+                    if (!picked || picked === localTodayKey) {
+                      setSelectedDayKey(null);
+                    } else {
+                      setSelectedDayKey(picked);
+                    }
+                  }}
+                  aria-label="Select activity date"
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+              </div>
+              {!isViewingToday && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDayKey(null)}
+                  title="Reset to today"
+                  aria-label="Reset to today"
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#60a5fa]/40 bg-[#60a5fa]/15 text-[#2563eb] transition hover:bg-[#60a5fa]/25 dark:text-[#93c5fd]"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="mt-3 flex items-baseline gap-2.5">
@@ -656,7 +715,7 @@ export function DashboardPage({
               </ResponsiveContainer>
             </div>
             <p className="mt-1 text-center text-[10px] text-[#738391]">
-              {isViewingToday ? 'Click any bar to view that day' : 'Click same bar or Today to reset'}
+              {isViewingToday ? 'Click a bar or date above to view another day' : 'Click same bar or ↺ to return to today'}
             </p>
           </div>
         </section>
