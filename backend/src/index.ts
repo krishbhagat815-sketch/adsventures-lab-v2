@@ -17,6 +17,7 @@ import {
   ChatGroup,
   ChatMessage,
   ClientRecord,
+  CompanyHolidayRecord,
   CustomRoleRecord,
   Department,
   DepartmentMenuItem,
@@ -45,6 +46,7 @@ import {
   WorkflowItem,
   isFloorPlanTask,
   isReelFloorPlanNamed,
+  isSundayDateKey,
 } from '../../shared/types.js';
 import { ADMIN_PORTAL_URL, authAdmin, CORS_ORIGIN, DEMO_MODE, PORT, USER_PORTAL_URL } from './config.js';
 import {
@@ -3918,14 +3920,55 @@ function enrichRecordsWithLateRules(
   return evaluateEmployeeMonthLateRules(baseEnriched, targetMonth);
 }
 
+function buildHolidayMap(holidays: CompanyHolidayRecord[]): Map<string, CompanyHolidayRecord> {
+  const map = new Map<string, CompanyHolidayRecord>();
+  for (const h of holidays) {
+    if (h?.date) map.set(h.date, h);
+  }
+  return map;
+}
+
+/**
+ * Company Rule:
+ * - Every Sunday is a paid Full Day off (NO IN/OUT needed).
+ *   If an employee DOES mark IN on a Sunday, it counts as Overtime!
+ * - Every HR/Admin-declared Holiday is also an automatic paid Full Day off (NO IN/OUT needed).
+ */
+function applySundayAndHolidayRule(
+  rec: AttendanceRecord,
+  holidayMap: Map<string, CompanyHolidayRecord>
+): AttendanceRecord {
+  const isSun = isSundayDateKey(rec.date);
+  const hol = holidayMap.get(rec.date) || null;
+  if (!isSun && !hol) return rec;
+  const didPunchIn =
+    rec.status !== 'not_marked' ||
+    Boolean(rec.inTime) ||
+    (rec.loggedMinutes || 0) > 0 ||
+    (rec.punches && rec.punches.length > 0);
+  return {
+    ...rec,
+    dayStatus: 'full_day',
+    isSunday: isSun,
+    isHoliday: Boolean(hol),
+    holidayName: hol?.name || null,
+    isSundayOvertime: isSun && didPunchIn,
+    overtimeMinutes: isSun && didPunchIn ? Math.max(0, rec.loggedMinutes || 0) : 0,
+    isLate: false,
+    arrivalStatus: 'none',
+  };
+}
+
 app.get('/api/attendance/me', async (req, res) => {
   const actor = req.user!;
   const today = todayDateKey();
   const currentMonth = today.slice(0, 7);
-  const [todayRec, history] = await Promise.all([
+  const [todayRec, history, allHolidays] = await Promise.all([
     store.getAttendance(actor.uid, today),
     store.listAttendanceForUser(actor.uid),
+    store.listHolidays(),
   ]);
+  const holidayMap = buildHolidayMap(allHolidays);
 
   const months = Array.from(new Set([currentMonth, ...history.map((h) => h.date.slice(0, 7))]));
   const lateByDate = new Map<string, AttendanceRecord>();
@@ -3954,12 +3997,12 @@ app.get('/api/attendance/me', async (req, res) => {
       updatedAt: new Date().toISOString(),
     }
   );
-  const current = lateByDate.get(today) || currentBase;
+  const current = applySundayAndHolidayRule(lateByDate.get(today) || currentBase, holidayMap);
   const enrichedHistory = history
-    .map((h) => lateByDate.get(h.date) || enrichAttendance(h))
+    .map((h) => applySundayAndHolidayRule(lateByDate.get(h.date) || enrichAttendance(h), holidayMap))
     .sort((a, b) => b.date.localeCompare(a.date));
 
-  res.json({ today: current, history: enrichedHistory, lateSummary: currentLateSummary });
+  res.json({ today: current, history: enrichedHistory, lateSummary: currentLateSummary, holidays: allHolidays });
 });
 
 app.post('/api/attendance/punch', async (req, res) => {
@@ -4059,11 +4102,13 @@ app.get('/api/attendance/overview', async (req, res) => {
       : todayDateKey();
 
   const targetYm = date.slice(0, 7);
-  const [users, allHrRequests, allAttendance] = await Promise.all([
+  const [users, allHrRequests, allAttendance, allHolidays] = await Promise.all([
     store.listUsers(),
     store.listHrRequests(),
     store.listAllAttendance(),
+    store.listHolidays(),
   ]);
+  const holidayMap = buildHolidayMap(allHolidays);
 
   const leaveSummaries: Record<string, EmployeeLeaveMonthSummary> = {};
   const lateSummaries: Record<string, LateArrivalMonthSummary> = {};
@@ -4076,37 +4121,40 @@ app.get('/api/attendance/overview', async (req, res) => {
     const empAll = allAttendance.filter((a) => a.uid === u.uid);
     const { enrichedByDate, summary: lateSum } = enrichRecordsWithLateRules(empAll, targetYm);
     lateSummaries[u.uid] = lateSum;
-    const leaveSum = computeEmployeeLeaveMonth(u, targetYm, allHrRequests, allAttendance).summary;
+    const leaveSum = computeEmployeeLeaveMonth(u, targetYm, allHrRequests, allAttendance, allHolidays).summary;
     leaveSummaries[u.uid] = { ...leaveSum, lateSummary: lateSum };
 
     const rec = enrichedByDate.get(date);
     if (rec) {
-      sheet.push(rec);
+      sheet.push(applySundayAndHolidayRule(rec, holidayMap));
     } else {
       sheet.push(
-        enrichAttendance({
-          id: `${u.uid}_${date}`,
-          uid: u.uid,
-          displayName: u.displayName,
-          role: u.role,
-          department: u.department,
-          date,
-          status: 'not_marked',
-          inTime: null,
-          outTime: null,
-          breakMinutes: 0,
-          loggedMinutes: 0,
-          dayStatus: 'absent',
-          punches: [],
-          note: null,
-          editedByName: null,
-          updatedAt: new Date().toISOString(),
-        })
+        applySundayAndHolidayRule(
+          enrichAttendance({
+            id: `${u.uid}_${date}`,
+            uid: u.uid,
+            displayName: u.displayName,
+            role: u.role,
+            department: u.department,
+            date,
+            status: 'not_marked',
+            inTime: null,
+            outTime: null,
+            breakMinutes: 0,
+            loggedMinutes: 0,
+            dayStatus: 'absent',
+            punches: [],
+            note: null,
+            editedByName: null,
+            updatedAt: new Date().toISOString(),
+          }),
+          holidayMap
+        )
       );
     }
   }
 
-  res.json({ date, month: targetYm, records: sheet, leaveSummaries, lateSummaries });
+  res.json({ date, month: targetYm, records: sheet, leaveSummaries, lateSummaries, holiday: holidayMap.get(date) || null, holidays: allHolidays });
 });
 
 // =========================================================================
@@ -4174,7 +4222,8 @@ function computeEmployeeLeaveMonth(
   emp: UserProfile,
   targetMonth: string,
   allHrRequests: HrRequestRecord[],
-  allAttendance: AttendanceRecord[]
+  allAttendance: AttendanceRecord[],
+  allHolidays: CompanyHolidayRecord[] = []
 ): {
   summary: EmployeeLeaveMonthSummary;
   monthHistory: EmployeeMonthlyRecordResponse['monthHistory'];
@@ -4236,25 +4285,53 @@ function computeEmployeeLeaveMonth(
   };
 
   const totalWorkingDays = daysInMonth(targetMonth);
-  const empMonthAtt = allAttendance
-    .filter((a) => a.uid === emp.uid && a.date.startsWith(`${targetMonth}-`))
-    .map((a) => enrichAttendance(a));
+  const holidayMap = buildHolidayMap(allHolidays);
+  const empMonthByDate = new Map<string, AttendanceRecord>();
+  for (const a of allAttendance) {
+    if (a.uid === emp.uid && a.date.startsWith(`${targetMonth}-`)) {
+      empMonthByDate.set(a.date, applySundayAndHolidayRule(enrichAttendance(a), holidayMap));
+    }
+  }
 
   let fullDays = 0;
   let halfDays = 0;
   let shortDays = 0;
   let attendedWorkingDays = 0;
-  for (const a of empMonthAtt) {
-    if (a.dayStatus === 'full_day') {
+  let sundayCount = 0;
+  let holidayCount = 0;
+  let sundayOvertimeDays = 0;
+  let overtimeMinutes = 0;
+
+  for (let d = 1; d <= totalWorkingDays; d += 1) {
+    const dateKey = `${targetMonth}-${String(d).padStart(2, '0')}`;
+    const isSun = isSundayDateKey(dateKey);
+    const isHol = holidayMap.has(dateKey);
+    const rec = empMonthByDate.get(dateKey);
+
+    if (isSun || isHol) {
+      // Only auto-credit Full Day on/after employee's joining date
+      if (dateKey >= joinIso) {
+        fullDays += 1;
+        attendedWorkingDays += 1;
+        if (isSun) sundayCount += 1;
+        if (isHol && !isSun) holidayCount += 1;
+      }
+      // Sunday punch-IN counts as Overtime!
+      if (isSun && rec?.isSundayOvertime) {
+        sundayOvertimeDays += 1;
+        overtimeMinutes += rec.overtimeMinutes || rec.loggedMinutes || 0;
+      }
+      continue;
+    }
+
+    if (!rec) continue;
+    if (rec.dayStatus === 'full_day' || rec.dayStatus === 'in_progress') {
       fullDays += 1;
       attendedWorkingDays += 1;
-    } else if (a.dayStatus === 'in_progress') {
-      fullDays += 1;
-      attendedWorkingDays += 1;
-    } else if (a.dayStatus === 'half_day') {
+    } else if (rec.dayStatus === 'half_day') {
       halfDays += 1;
       attendedWorkingDays += 0.5;
-    } else if (a.dayStatus === 'short_day') {
+    } else if (rec.dayStatus === 'short_day') {
       shortDays += 1;
     }
   }
@@ -4282,6 +4359,10 @@ function computeEmployeeLeaveMonth(
     unpaidLeaveDays: last.unpaid,
     paidLeaveRemaining: last.closingBalance,
     manualPaidLeaveOverride: targetManualOverride,
+    sundayCount,
+    holidayCount,
+    sundayOvertimeDays,
+    overtimeMinutes,
   };
 
   return { summary, monthHistory, approvedDayMap: targetApprovedMap };
@@ -4323,11 +4404,12 @@ app.put('/api/attendance/employee/:uid/paid-leave', async (req, res) => {
   }
 
   const updated = await store.updateUser(target.uid, { manualPaidLeaveOverrides: nextOverrides });
-  const [allHrRequests, allAttendance] = await Promise.all([
+  const [allHrRequests, allAttendance, allHolidays] = await Promise.all([
     store.listHrRequests(),
     store.listAllAttendance(),
+    store.listHolidays(),
   ]);
-  const computed = computeEmployeeLeaveMonth(updated || { ...target, manualPaidLeaveOverrides: nextOverrides }, parsed.data.month, allHrRequests, allAttendance);
+  const computed = computeEmployeeLeaveMonth(updated || { ...target, manualPaidLeaveOverrides: nextOverrides }, parsed.data.month, allHrRequests, allAttendance, allHolidays);
 
   await store.addAudit({
     category: 'permission',
@@ -4360,10 +4442,11 @@ app.get('/api/attendance/monthly', async (req, res) => {
       ? req.query.month
       : todayDateKey().slice(0, 7);
 
-  const [users, allHrRequests, allAttendance] = await Promise.all([
+  const [users, allHrRequests, allAttendance, allHolidays] = await Promise.all([
     store.listUsers(),
     store.listHrRequests(),
     store.listAllAttendance(),
+    store.listHolidays(),
   ]);
 
   const summaries = users
@@ -4374,13 +4457,13 @@ app.get('/api/attendance/monthly', async (req, res) => {
       return true;
     })
     .map((u) => {
-      const leaveSum = computeEmployeeLeaveMonth(u, month, allHrRequests, allAttendance).summary;
+      const leaveSum = computeEmployeeLeaveMonth(u, month, allHrRequests, allAttendance, allHolidays).summary;
       const empAll = allAttendance.filter((a) => a.uid === u.uid);
       const { summary: lateSummary } = enrichRecordsWithLateRules(empAll, month);
       return { ...leaveSum, lateSummary };
     });
 
-  res.json({ month, summaries });
+  res.json({ month, summaries, holidays: allHolidays });
 });
 
 // Lightweight single-employee monthly summary (auto-fetched by Payroll Slip Generator!)
@@ -4401,11 +4484,12 @@ app.get('/api/attendance/summary', async (req, res) => {
     res.status(404).json({ error: 'Employee not found.' });
     return;
   }
-  const [allHrRequests, allAttendance] = await Promise.all([
+  const [allHrRequests, allAttendance, allHolidays] = await Promise.all([
     store.listHrRequests(),
     store.listAllAttendance(),
+    store.listHolidays(),
   ]);
-  const computed = computeEmployeeLeaveMonth(target, month, allHrRequests, allAttendance);
+  const computed = computeEmployeeLeaveMonth(target, month, allHrRequests, allAttendance, allHolidays);
   res.json({ summary: computed.summary, monthHistory: computed.monthHistory });
 });
 
@@ -4436,15 +4520,18 @@ app.get('/api/attendance/employee/:uid', async (req, res) => {
     return;
   }
 
-  const [allHrRequests, allAttendance] = await Promise.all([
+  const [allHrRequests, allAttendance, allHolidays] = await Promise.all([
     store.listHrRequests(),
     store.listAllAttendance(),
+    store.listHolidays(),
   ]);
+  const holidayMap = buildHolidayMap(allHolidays);
   const { summary, monthHistory, approvedDayMap } = computeEmployeeLeaveMonth(
     target,
     month,
     allHrRequests,
-    allAttendance
+    allAttendance,
+    allHolidays
   );
   const empAll = allAttendance.filter((a) => a.uid === uid);
   const { enrichedByDate: byDate, summary: lateSummary } = enrichRecordsWithLateRules(empAll, month);
@@ -4456,24 +4543,27 @@ app.get('/api/attendance/employee/:uid', async (req, res) => {
     const dateKey = `${month}-${String(d).padStart(2, '0')}`;
     const existing = byDate.get(dateKey);
     const leaveType = approvedDayMap.get(dateKey) || null;
-    const base: AttendanceRecord = existing || enrichAttendance({
-      id: `${uid}_${dateKey}`,
-      uid,
-      displayName: target.displayName,
-      role: target.role,
-      department: target.department,
-      date: dateKey,
-      status: 'not_marked',
-      inTime: null,
-      outTime: null,
-      breakMinutes: 0,
-      loggedMinutes: 0,
-      dayStatus: 'absent',
-      punches: [],
-      note: null,
-      editedByName: null,
-      updatedAt: new Date().toISOString(),
-    });
+    const base: AttendanceRecord = applySundayAndHolidayRule(
+      existing || enrichAttendance({
+        id: `${uid}_${dateKey}`,
+        uid,
+        displayName: target.displayName,
+        role: target.role,
+        department: target.department,
+        date: dateKey,
+        status: 'not_marked',
+        inTime: null,
+        outTime: null,
+        breakMinutes: 0,
+        loggedMinutes: 0,
+        dayStatus: 'absent',
+        punches: [],
+        note: null,
+        editedByName: null,
+        updatedAt: new Date().toISOString(),
+      }),
+      holidayMap
+    );
     days.push({ ...base, isOnApprovedLeave: Boolean(leaveType), leaveType });
   }
 
@@ -5244,6 +5334,88 @@ app.patch('/api/hr-requests/:id/decision', async (req, res) => {
     message: `${existing.status.toUpperCase()} ${existing.type.replace(/_/g, ' ')} request for ${existing.displayName}.${existing.reviewNote ? ` Reason: ${existing.reviewNote}` : ''}`,
   });
   res.json({ request: existing });
+});
+
+// =========================================================================
+// COMPANY HOLIDAYS (HR & Admin declare -> auto Full Day for all employees + Calendar)
+// =========================================================================
+app.get('/api/holidays', async (_req, res) => {
+  const holidays = await store.listHolidays();
+  res.json({ holidays });
+});
+
+app.post('/api/holidays', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Manager or Admin can declare company holidays.' });
+    return;
+  }
+  const schema = z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid date (YYYY-MM-DD) is required.'),
+    name: z.string().trim().min(2, 'Holiday name is required.').max(100),
+    description: z.string().trim().max(300).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid holiday data.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const holiday: CompanyHolidayRecord = {
+    id: `hol_${parsed.data.date}`,
+    date: parsed.data.date,
+    name: parsed.data.name,
+    description: parsed.data.description || null,
+    declaredByUid: actor.uid,
+    declaredByName: actor.displayName,
+    createdAt: now,
+  };
+  await store.saveHoliday(holiday);
+  await store.addAudit({
+    category: 'permission',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    message: `${actor.displayName} declared company holiday "${holiday.name}" on ${holiday.date} (auto Full Day for all employees).`,
+  });
+  const allUsers = await store.listUsers();
+  for (const u of allUsers) {
+    if (!u.active || u.role === 'client' || u.uid === actor.uid) continue;
+    await createNotificationSafe({
+      recipientUid: u.uid,
+      type: 'project_created',
+      title: `Holiday Declared: ${holiday.name}`,
+      message: `${actor.displayName} declared "${holiday.name}" on ${holiday.date} as a company holiday (automatically counts as Full Day).`,
+      taskId: null,
+      taskTitle: holiday.name,
+      departmentSlug: resolveUserDepartmentSlug(u),
+      assignedByUid: actor.uid,
+      assignedByName: actor.displayName,
+      taskStatus: 'approved',
+      dedupeKey: `holiday:${holiday.date}:${u.uid}`,
+    });
+  }
+  res.status(201).json({ holiday });
+});
+
+app.delete('/api/holidays/:id', async (req, res) => {
+  const actor = req.user!;
+  if (!isHrApprover(actor)) {
+    res.status(403).json({ error: 'Only HR Manager or Admin can remove company holidays.' });
+    return;
+  }
+  const id = String(req.params.id);
+  const removed = await store.deleteHoliday(id);
+  if (!removed) {
+    res.status(404).json({ error: 'Holiday not found.' });
+    return;
+  }
+  await store.addAudit({
+    category: 'permission',
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    message: `${actor.displayName} removed company holiday ${id}.`,
+  });
+  res.json({ ok: true, deletedId: id });
 });
 
 // =========================================================================

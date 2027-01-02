@@ -15,6 +15,7 @@ import {
   type AttendanceStatus,
   type EmployeeLeaveMonthSummary,
   type EmployeeMonthlyRecordResponse,
+  isSundayDateKey,
 } from '../types';
 
 function fmtTime(iso?: string | null) {
@@ -515,6 +516,17 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
           </div>
         )}
 
+        {sheetView === 'daily' && (isSundayDateKey(sheetDate) || overview?.records?.[0]?.isHoliday) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-2.5 text-xs font-semibold text-rose-900">
+            <span>
+              {overview?.records?.[0]?.isHoliday
+                ? `Company Holiday: ${overview.records[0].holidayName || 'Holiday'} — Automatically counted as Full Day for all employees (no IN/OUT needed).`
+                : 'Sunday (Weekly Off) — Automatically counted as Full Day for all employees (no IN/OUT needed).'}
+              {isSundayDateKey(sheetDate) && ' Any employee who punches IN today is counted as Overtime.'}
+            </span>
+          </div>
+        )}
+
         {sheetView === 'daily' && (
         <div className="card-surface overflow-hidden">
           <div className="overflow-x-auto">
@@ -565,9 +577,26 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                         )}
                       </td>
                       <td className="px-3 py-3">
-                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${dayMeta.cls}`}>
-                          {dayMeta.label}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${dayMeta.cls}`}>
+                            {dayMeta.label}
+                          </span>
+                          {r.isSunday && (
+                            <span className="inline-flex rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                              Sunday (Auto)
+                            </span>
+                          )}
+                          {r.isHoliday && (
+                            <span className="inline-flex rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                              Holiday: {r.holidayName || 'Off'}
+                            </span>
+                          )}
+                          {r.isSundayOvertime && (
+                            <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                              Overtime{r.overtimeMinutes ? ` (${fmtMins(r.overtimeMinutes)})` : ''}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-3">
                         {ls ? (
@@ -660,6 +689,8 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                     <th className="px-2.5 py-3 text-center">Probation</th>
                     <th className="px-2.5 py-3 text-center">Total Days</th>
                     <th className="px-2.5 py-3 text-center">Attended</th>
+                    <th className="px-2.5 py-3 text-center">Sun / Hol</th>
+                    <th className="px-2.5 py-3 text-center">Sunday OT</th>
                     <th className="px-2.5 py-3 text-center">Carry In</th>
                     <th className="px-2.5 py-3 text-center">Earned</th>
                     <th className="px-2.5 py-3 text-center">Total Leave</th>
@@ -707,6 +738,18 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                       </td>
                       <td className="px-2.5 py-3 text-center font-medium text-[#334656]">{s.totalWorkingDays}</td>
                       <td className="px-2.5 py-3 text-center font-bold text-[#16232e]">{s.attendedWorkingDays}</td>
+                      <td className="px-2.5 py-3 text-center text-[11px] font-semibold text-indigo-700">
+                        {s.sundayCount ?? 0}S{(s.holidayCount ?? 0) > 0 ? ` + ${s.holidayCount}H` : ''}
+                      </td>
+                      <td className="px-2.5 py-3 text-center">
+                        {(s.sundayOvertimeDays ?? 0) > 0 ? (
+                          <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold text-amber-900">
+                            {s.sundayOvertimeDays}d ({fmtMins(s.overtimeMinutes || 0)})
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-[#8c9aa6]">—</span>
+                        )}
+                      </td>
                       <td className="px-2.5 py-3 text-center text-[#3b5973] font-semibold">{s.carryForwardIn}</td>
                       <td className="px-2.5 py-3 text-center text-[#157547] font-semibold">+{s.earnedThisMonth}</td>
                       <td className="px-2.5 py-3 text-center font-bold text-[#16232e]">{s.leavesTakenThisMonth}</td>
@@ -889,13 +932,30 @@ export function AttendancePage({ mode }: { mode: 'personal' | 'overview' }) {
                               <td className="px-3 py-2 text-xs">{fmtTime(d.outTime)}</td>
                               <td className="px-3 py-2 font-bold">{fmtMins(d.loggedMinutes)}</td>
                               <td className="px-3 py-2">
-                                {d.isOnApprovedLeave ? (
-                                  <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">
-                                    Approved Leave ({d.leaveType || 'Leave'})
-                                  </span>
-                                ) : (
-                                  <span className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${dm.cls}`}>{dm.label}</span>
-                                )}
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {d.isOnApprovedLeave ? (
+                                    <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">
+                                      Approved Leave ({d.leaveType || 'Leave'})
+                                    </span>
+                                  ) : (
+                                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${dm.cls}`}>{dm.label}</span>
+                                  )}
+                                  {d.isSunday && (
+                                    <span className="inline-flex rounded-full bg-indigo-50 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-700">
+                                      Sun Auto
+                                    </span>
+                                  )}
+                                  {d.isHoliday && (
+                                    <span className="inline-flex rounded-full bg-rose-50 px-1.5 py-0.5 text-[9.5px] font-bold text-rose-700">
+                                      {d.holidayName || 'Holiday'}
+                                    </span>
+                                  )}
+                                  {d.isSundayOvertime && (
+                                    <span className="inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-900">
+                                      OT ({fmtMins(d.overtimeMinutes || d.loggedMinutes || 0)})
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="px-4 py-2 text-right">
                                 <button

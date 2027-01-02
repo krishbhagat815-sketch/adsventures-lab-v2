@@ -7,6 +7,7 @@ import type {
   ChatGroup,
   ChatMessage,
   ClientRecord,
+  CompanyHolidayRecord,
   CustomRoleRecord,
   Department,
   DepartmentRecord,
@@ -945,5 +946,17 @@ export const api = {
         `/api/projects/${encodeURIComponent(projectId)}/manual-complete`,
         { method: 'POST', body: JSON.stringify(body) }
       ),
+  },
+  holidays: {
+    list: () => request<{ holidays: CompanyHolidayRecord[] }>('/api/holidays'),
+    create: (body: { date: string; name: string; description?: string }) =>
+      request<{ holiday: CompanyHolidayRecord }>('/api/holidays', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    remove: (id: string) =>
+      request<{ ok: boolean; deletedId: string }>(`/api/holidays/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
   },
 };

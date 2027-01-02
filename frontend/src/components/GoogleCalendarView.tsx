@@ -20,6 +20,7 @@ import { useAuth } from '../context/AuthContext';
 import {
   ROLE_META,
   type CalendarSharingInfo,
+  type CompanyHolidayRecord,
   type PersonalCalendarNote,
   type ProjectReelCalendarEvent,
   type Role,
@@ -30,13 +31,14 @@ import {
 } from '../types';
 
 type CalView = 'month' | 'week' | 'day' | 'agenda';
-type CalCategory = 'task' | 'workflow' | 'shoot' | 'note' | 'shared';
+type CalCategory = 'task' | 'workflow' | 'shoot' | 'note' | 'shared' | 'holiday';
 
 interface CalEvent {
   id: string;
   taskId?: string;
   workflowId?: string;
   noteId?: string;
+  holidayId?: string;
   projectId?: string;
   reelId?: string;
   sharedFromName?: string;
@@ -124,6 +126,9 @@ function hourFromTime(hhmm?: string | null): number | null {
 }
 
 function eventPillStyle(e: CalEvent): { pill: string; dot: string; label: string } {
+  if (e.category === 'holiday') {
+    return { pill: 'bg-rose-50 text-rose-800 border-rose-200', dot: 'bg-rose-600', label: 'Holiday' };
+  }
   if (e.category === 'shared') {
     return { pill: 'bg-[#eef2ff] text-[#3730a3] border-[#c7d2fe]', dot: 'bg-[#4f46e5]', label: 'Shared' };
   }
@@ -151,6 +156,13 @@ export function GoogleCalendarView() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [reelUploads, setReelUploads] = useState<ProjectReelCalendarEvent[]>([]);
+  const [holidays, setHolidays] = useState<CompanyHolidayRecord[]>([]);
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
+  const [holidayDate, setHolidayDate] = useState(todayKey);
+  const [holidayName, setHolidayName] = useState('');
+  const [holidayDesc, setHolidayDesc] = useState('');
+  const [savingHoliday, setSavingHoliday] = useState(false);
+  const canDeclareHoliday = user?.role === 'admin' || user?.role === 'hr_manager';
   const [personalNotes, setPersonalNotes] = useState<PersonalCalendarNote[]>([]);
   const [sharedNotes, setSharedNotes] = useState<SharedCalendarNote[]>([]);
   const [sharingInfo, setSharingInfo] = useState<CalendarSharingInfo | null>(null);
@@ -209,6 +221,7 @@ export function GoogleCalendarView() {
 
   const loadData = useCallback(async () => {
     api.tasks().then((r) => setTasks(r.tasks)).catch(() => {});
+    api.holidays.list().then((r) => setHolidays(r.holidays)).catch(() => {});
     api.personalNotes.list().then((r) => setPersonalNotes(r.notes)).catch(() => {});
     api.calendarSharing.sharedNotes().then((r) => setSharedNotes(r.sharedNotes)).catch(() => {});
     api.calendarSharing.get().then((r) => {
@@ -379,8 +392,23 @@ export function GoogleCalendarView() {
         color: u.done ? '#137333' : '#8430ce',
       });
     }
+    for (const h of holidays) {
+      out.push({
+        id: h.id,
+        holidayId: h.id,
+        title: `Holiday: ${h.name}`,
+        date: h.date,
+        category: 'holiday',
+        subtitle: 'Company Holiday · Auto Full Day',
+        ownerRole: 'hr_manager',
+        statusLabel: 'company holiday (full day)',
+        done: true,
+        description: `${h.name}${h.description ? `\n${h.description}` : ''}\nDeclared by: ${h.declaredByName}\nAutomatically counts as Full Day for all employees (no IN/OUT required).`,
+        color: '#be123c',
+      });
+    }
     return filter === 'all' ? out : out.filter((e) => e.category === filter);
-  }, [tasks, workflows, reelUploads, personalNotes, sharedNotes, hiddenSharedOwners, filter, user?.role, users]);
+  }, [tasks, workflows, reelUploads, personalNotes, sharedNotes, holidays, hiddenSharedOwners, filter, user?.role, users]);
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalEvent[]>();
@@ -593,6 +621,49 @@ export function GoogleCalendarView() {
       showToast(err instanceof Error ? err.message : 'Could not mark reel as uploaded.');
     } finally {
       setMarkingReelDone(false);
+    }
+  };
+
+  const handleCreateHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!holidayDate || holidayName.trim().length < 2) {
+      showToast('Please enter holiday date and name.');
+      return;
+    }
+    setSavingHoliday(true);
+    try {
+      const res = await api.holidays.create({
+        date: holidayDate,
+        name: holidayName.trim(),
+        description: holidayDesc.trim() || undefined,
+      });
+      setHolidays((prev) => [...prev.filter((h) => h.id !== res.holiday.id), res.holiday].sort((a, b) => a.date.localeCompare(b.date)));
+      setShowHolidayModal(false);
+      setHolidayName('');
+      setHolidayDesc('');
+      broadcastTaskSync();
+      showToast(`Holiday "${res.holiday.name}" declared (${res.holiday.date}) — Auto Full Day for all!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not declare holiday.');
+    } finally {
+      setSavingHoliday(false);
+    }
+  };
+
+  const handleDeleteHoliday = async (holidayId: string) => {
+    if (!canDeclareHoliday) return;
+    if (!window.confirm('Remove this company holiday?')) return;
+    setDeletingEvent(true);
+    try {
+      await api.holidays.remove(holidayId);
+      setHolidays((prev) => prev.filter((h) => h.id !== holidayId));
+      setSelectedEvent(null);
+      broadcastTaskSync();
+      showToast('Holiday removed.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not remove holiday.');
+    } finally {
+      setDeletingEvent(false);
     }
   };
 
@@ -880,6 +951,20 @@ export function GoogleCalendarView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {canDeclareHoliday && (
+            <button
+              type="button"
+              onClick={() => {
+                setHolidayDate(todayKey);
+                setHolidayName('');
+                setHolidayDesc('');
+                setShowHolidayModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
+            >
+              <Plus className="h-3.5 w-3.5" /> Holiday
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -929,6 +1014,7 @@ export function GoogleCalendarView() {
             ['shoot', 'Shoots', 'bg-[#f29900]'],
             ['note', 'Notes', 'bg-[#0f766e]'],
             ['shared', 'Shared', 'bg-[#4f46e5]'],
+            ['holiday', 'Holidays', 'bg-rose-600'],
           ] as const).map(([key, label, dotCls]) => {
             const active = filter === key;
             return (
@@ -1766,6 +1852,24 @@ export function GoogleCalendarView() {
                 </div>
               )}
 
+              {selectedEvent.holidayId && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/80 p-3">
+                  <div className="text-[11px] font-semibold text-rose-900">
+                    Automatically counts as <strong>Full Day</strong> for all employees (no IN/OUT required).
+                  </div>
+                  {canDeclareHoliday && (
+                    <button
+                      type="button"
+                      disabled={deletingEvent}
+                      onClick={() => void handleDeleteHoliday(selectedEvent.holidayId!)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" /> Remove Holiday
+                    </button>
+                  )}
+                </div>
+              )}
+
               {canDeleteEvent(selectedEvent) && (
                 <div className="flex justify-end border-t border-[#edf1f4] pt-3">
                   <button
@@ -2251,6 +2355,71 @@ export function GoogleCalendarView() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* HR / Admin: Declare Company Holiday Modal */}
+      {showHolidayModal && canDeclareHoliday && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16232e]/50 p-4" onClick={() => setShowHolidayModal(false)}>
+          <form
+            onSubmit={handleCreateHoliday}
+            onClick={(e) => e.stopPropagation()}
+            className="card-surface w-full max-w-md space-y-3 p-5"
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[#edf1f4] pb-3">
+              <div>
+                <h3 className="text-[15px] font-bold text-[#16232e]">Declare Company Holiday</h3>
+                <p className="mt-0.5 text-[11.5px] text-[#738391]">
+                  Automatically counts as Full Day for all employees (same as Sunday).
+                </p>
+              </div>
+              <button type="button" onClick={() => setShowHolidayModal(false)} className="rounded p-1 text-[#738391] hover:bg-[#f1f5f9]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Holiday Date *</label>
+              <input
+                type="date"
+                required
+                value={holidayDate}
+                onChange={(e) => setHolidayDate(e.target.value)}
+                className="field-input text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Holiday Name *</label>
+              <input
+                type="text"
+                required
+                maxLength={100}
+                value={holidayName}
+                onChange={(e) => setHolidayName(e.target.value)}
+                placeholder="e.g., Republic Day, Diwali, Holi"
+                className="field-input text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#556776]">Description (Optional)</label>
+              <textarea
+                rows={2}
+                maxLength={300}
+                value={holidayDesc}
+                onChange={(e) => setHolidayDesc(e.target.value)}
+                placeholder="Optional note for employees..."
+                className="field-input text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setShowHolidayModal(false)} className="btn-secondary">
+                Cancel
+              </button>
+              <button type="submit" disabled={savingHoliday} className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50">
+                <Plus className="h-3.5 w-3.5" />
+                {savingHoliday ? 'Declaring…' : 'Declare Holiday'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

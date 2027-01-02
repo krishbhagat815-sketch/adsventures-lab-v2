@@ -4,6 +4,7 @@ import {
   ChatGroup,
   ChatMessage,
   ClientRecord,
+  CompanyHolidayRecord,
   CustomRoleRecord,
   DepartmentRecord,
   HrRequestRecord,
@@ -198,6 +199,7 @@ class LocalStore {
   projects: ProjectRecord[] = [];
   projectReels: ProjectReelItem[] = [];
   projectActivities: ProjectActivityLog[] = [];
+  holidays: CompanyHolidayRecord[] = [];
   clients: ClientRecord[] = [
     {
       id: 'c_lumina',
@@ -1342,5 +1344,50 @@ export const store = {
       .filter((a) => a.projectId === projectId)
       .slice()
       .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  },
+
+  async listHolidays(): Promise<CompanyHolidayRecord[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('holidays').get();
+      return snap.docs.map((d) => d.data() as CompanyHolidayRecord).sort((a, b) => a.date.localeCompare(b.date));
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const docs = await mdb.collection('holidays').find({}).sort({ date: 1 }).toArray();
+      return stripIds<CompanyHolidayRecord>(docs as any);
+    }
+    return mem.holidays.slice().sort((a, b) => a.date.localeCompare(b.date));
+  },
+
+  async saveHoliday(holiday: CompanyHolidayRecord): Promise<CompanyHolidayRecord> {
+    if (useFirestore && db) {
+      await db.collection('holidays').doc(holiday.id).set(holiday, { merge: true });
+    } else if (isMongoReady() && getMongoDb()) {
+      await getMongoDb()!.collection('holidays').replaceOne(
+        { _id: holiday.id as any },
+        { ...holiday, _id: holiday.id as any },
+        { upsert: true }
+      );
+    } else {
+      const idx = mem.holidays.findIndex((h) => h.id === holiday.id || h.date === holiday.date);
+      if (idx >= 0) mem.holidays[idx] = holiday;
+      else mem.holidays.push(holiday);
+    }
+    return holiday;
+  },
+
+  async deleteHoliday(id: string): Promise<boolean> {
+    if (useFirestore && db) {
+      await db.collection('holidays').doc(id).delete();
+      return true;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const res = await mdb.collection('holidays').deleteOne({ _id: id as any });
+      return res.deletedCount > 0;
+    }
+    const before = mem.holidays.length;
+    mem.holidays = mem.holidays.filter((h) => h.id !== id && h.date !== id);
+    return mem.holidays.length < before;
   },
 };

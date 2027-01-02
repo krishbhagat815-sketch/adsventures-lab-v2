@@ -2958,3 +2958,81 @@ test('Dynamic Dept 40: Floor Plan task requires DMM to name all reels/posts befo
   const jrPmIds = (jrPmAllProj.data.projects as { id: string }[]).map((p) => p.id).sort();
   assert.deepEqual(jrPmIds, adminIds);
 });
+
+test('Dynamic Dept 41: Sunday & HR-declared Holidays auto-credit Full Day; Sunday IN counts as Overtime', async () => {
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // 1. Non-HR / non-Admin cannot declare a holiday (403)
+  const denied = await req('/api/holidays', {
+    method: 'POST',
+    token: veToken,
+    body: { date: '2027-01-26', name: 'Republic Day' },
+  });
+  assert.equal(denied.status, 403);
+
+  // 2. HR declares a company holiday (Tuesday, 2027-01-26)
+  const holRes = await req('/api/holidays', {
+    method: 'POST',
+    token: hrToken,
+    body: { date: '2027-01-26', name: 'Republic Day', description: 'National Holiday' },
+  });
+  assert.equal(holRes.status, 201);
+  const holId = holRes.data.holiday.id as string;
+
+  // 3. Holiday shows automatically as Full Day for all employees with NO IN/OUT punch!
+  const holOv = await req('/api/attendance/overview?date=2027-01-26', { token: hrToken });
+  assert.equal(holOv.status, 200);
+  const veHolRec = (holOv.data.records as { uid: string; dayStatus: string; isHoliday: boolean; holidayName: string }[])
+    .find((r) => r.uid === 'u_sr_ve');
+  assert.equal(veHolRec?.dayStatus, 'full_day');
+  assert.equal(veHolRec?.isHoliday, true);
+  assert.equal(veHolRec?.holidayName, 'Republic Day');
+
+  // 4. Sunday (2027-01-03) auto-credits Full Day with NO IN/OUT punch!
+  const sunOv = await req('/api/attendance/overview?date=2027-01-03', { token: hrToken });
+  assert.equal(sunOv.status, 200);
+  const veSunBefore = (sunOv.data.records as { uid: string; dayStatus: string; isSunday: boolean; isSundayOvertime: boolean }[])
+    .find((r) => r.uid === 'u_sr_ve');
+  assert.equal(veSunBefore?.dayStatus, 'full_day');
+  assert.equal(veSunBefore?.isSunday, true);
+  assert.equal(veSunBefore?.isSundayOvertime, false);
+
+  // 5. If an employee DOES punch/mark IN on Sunday -> counted as Sunday Overtime!
+  await req('/api/attendance/u_sr_ve/2027-01-03', {
+    method: 'PUT',
+    token: hrToken,
+    body: {
+      status: 'out',
+      inTime: '2027-01-03T10:00:00.000Z',
+      outTime: '2027-01-03T14:00:00.000Z',
+      loggedMinutes: 240,
+      autoCalc: false,
+    },
+  });
+  const sunAfter = await req('/api/attendance/overview?date=2027-01-03', { token: hrToken });
+  const veSunAfter = (sunAfter.data.records as { uid: string; dayStatus: string; isSundayOvertime: boolean; overtimeMinutes: number }[])
+    .find((r) => r.uid === 'u_sr_ve');
+  assert.equal(veSunAfter?.dayStatus, 'full_day');
+  assert.equal(veSunAfter?.isSundayOvertime, true);
+  assert.equal(veSunAfter?.overtimeMinutes, 240);
+
+  // 6. Monthly summary reflects Sunday count, Holiday count & Sunday Overtime!
+  const monthRes = await req('/api/attendance/monthly?month=2027-01', { token: hrToken });
+  const veSum = (monthRes.data.summaries as { uid: string; sundayCount: number; holidayCount: number; sundayOvertimeDays: number; overtimeMinutes: number }[])
+    .find((s) => s.uid === 'u_sr_ve');
+  assert.equal(veSum?.sundayCount, 5); // Jan 2027 has 5 Sundays (3,10,17,24,31)
+  assert.equal(veSum?.holidayCount, 1); // 2027-01-26
+  assert.equal(veSum?.sundayOvertimeDays, 1);
+  assert.equal(veSum?.overtimeMinutes, 240);
+
+  // 7. Cleanup holiday (DELETE)
+  const delRes = await req(`/api/holidays/${holId}`, { method: 'DELETE', token: hrToken });
+  assert.equal(delRes.status, 200);
+});

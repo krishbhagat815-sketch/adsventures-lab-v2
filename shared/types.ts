@@ -285,7 +285,32 @@ export interface EmployeeLeaveMonthSummary {
   paidLeaveRemaining: number;
   /** True when HR/Admin manually edited Paid Leave Left for this month. */
   manualPaidLeaveOverride?: boolean;
+  /** Number of Sundays auto-credited as Full Day in this month. */
+  sundayCount?: number;
+  /** Number of HR-declared Holidays auto-credited as Full Day in this month. */
+  holidayCount?: number;
+  /** Number of Sundays on which the employee marked IN (counted as Overtime). */
+  sundayOvertimeDays?: number;
+  /** Total Overtime minutes worked on Sundays in this month. */
+  overtimeMinutes?: number;
   lateSummary?: LateArrivalMonthSummary;
+}
+
+export interface CompanyHolidayRecord {
+  id: string; // e.g., hol_2027-01-26
+  date: string; // YYYY-MM-DD
+  name: string;
+  description?: string | null;
+  declaredByUid: string;
+  declaredByName: string;
+  createdAt: string;
+}
+
+/** Pure timezone-safe check: returns true if YYYY-MM-DD falls on a Sunday. */
+export function isSundayDateKey(dateKey: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return false;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 0;
 }
 
 export type ArrivalStatus = 'none' | 'on_time' | 'grace_late' | 'after_cutoff';
@@ -660,6 +685,11 @@ export interface AttendanceRecord {
   loggedMinutes: number;
   dayStatus?: AttendanceDayStatus;
   manualLoggedOverride?: boolean;
+  isSunday?: boolean;
+  isHoliday?: boolean;
+  holidayName?: string | null;
+  isSundayOvertime?: boolean;
+  overtimeMinutes?: number;
   arrivalStatus?: ArrivalStatus;
   isLate?: boolean;
   inTimeIst?: string | null; // e.g. "09:31 AM IST"
