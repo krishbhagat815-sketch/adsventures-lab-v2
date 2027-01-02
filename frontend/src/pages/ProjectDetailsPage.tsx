@@ -1007,7 +1007,7 @@ export function ProjectDetailsPage({
             })}
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1220px] border-collapse text-left text-[11.5px]">
+            <table className="w-full min-w-[1390px] border-collapse text-left text-[11.5px]">
               <thead>
                 <tr className="bg-[#163052] text-[11px] font-bold text-white dark:bg-[#0f233d]">
                   <th className="border-r border-white/10 px-3 py-3 text-center">Type</th>
@@ -1020,7 +1020,8 @@ export function ProjectDetailsPage({
                   <th className="border-r border-white/10 px-2.5 py-3 text-center">Publishing /<br />Upload</th>
                   <th className="border-r border-white/10 px-3 py-3 text-center">Assigned To</th>
                   <th className="border-r border-white/10 px-3 py-3 text-center">Deadline</th>
-                  <th className="px-3 py-3 text-center">Actions</th>
+                  <th className="border-r border-white/10 px-3 py-3 text-center">Actions</th>
+                  <th className="min-w-[190px] px-3 py-3">Reason / Report</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e3e9ee] bg-white dark:divide-[#243442] dark:bg-[#111c26]">
@@ -1248,7 +1249,7 @@ export function ProjectDetailsPage({
                       </td>
 
                       {/* Actions */}
-                      <td className="px-2.5 py-3 text-center">
+                      <td className="border-r border-[#edf1f4] px-2.5 py-3 text-center dark:border-[#223241]">
                         <div className="flex flex-col items-center gap-1.5">
                           <div className="flex items-center gap-1.5">
                             {done ? (
@@ -1287,6 +1288,49 @@ export function ProjectDetailsPage({
                             </button>
                           )}
                         </div>
+                      </td>
+
+                      {/* Reason / Report */}
+                      <td className="min-w-[190px] max-w-[260px] px-3 py-3 align-middle">
+                        {(() => {
+                          const fromBundle = (delays || [])
+                            .filter((d) => d.reelId === r.id || d.reelNumber === r.reelNumber)
+                            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+                          const fromReel = [...(r.delayHistory || [])].sort((a, b) =>
+                            (b.createdAt || '').localeCompare(a.createdAt || '')
+                          );
+                          const allDelays = fromBundle.length > 0 ? fromBundle : fromReel;
+                          const latest = allDelays[0];
+                          if (!latest) {
+                            return <span className="text-[11px] text-[#94a3b8] dark:text-[#64748b]">—</span>;
+                          }
+                          const reasonText =
+                            latest.combinedReason ||
+                            [latest.reasonCategory, latest.reasonDetail].filter(Boolean).join(': ') ||
+                            'Delay reported';
+                          const isActive = latest.status === 'active';
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setTab('delays')}
+                              title="Click to view full delay history"
+                              className={`block w-full rounded-xl border px-2.5 py-1.5 text-left transition hover:opacity-90 ${
+                                isActive
+                                  ? 'border-rose-200 bg-rose-50/80 text-rose-800 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-200'
+                                  : 'border-[#dce3e9] bg-[#f8fafc] text-[#334155] dark:border-[#334a5e] dark:bg-[#1a2835] dark:text-[#cbd5e1]'
+                              }`}
+                            >
+                              <div className="flex items-start gap-1 text-[10.5px] font-semibold leading-snug break-words">
+                                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                                <span>{reasonText}</span>
+                              </div>
+                              <div className="mt-1 text-[9.5px] font-medium opacity-80">
+                                {latest.reportedByName} · {fmtDmyDash(latest.createdAt)}
+                                {allDelays.length > 1 ? ` (+${allDelays.length - 1} more)` : ''}
+                              </div>
+                            </button>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );

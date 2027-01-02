@@ -175,7 +175,7 @@ const TONE_STYLE: Record<CellTone, { bg: string; fg: string }> = {
 
 export async function exportProductionExcel(bundle: ProjectDetailsBundle): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
-  const { project, reels, tasks } = bundle;
+  const { project, reels, tasks, delays } = bundle;
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'AdsVentures Lab';
@@ -190,7 +190,7 @@ export async function exportProductionExcel(bundle: ProjectDetailsBundle): Promi
   });
 
   // Title Banner
-  ws.mergeCells('A1:L1');
+  ws.mergeCells('A1:M1');
   const titleCell = ws.getCell('A1');
   titleCell.value = `ADSVENTURES LAB — PRODUCTION & REEL TRACKER REPORT`;
   titleCell.font = { name: 'Calibri', size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -199,7 +199,7 @@ export async function exportProductionExcel(bundle: ProjectDetailsBundle): Promi
   ws.getRow(1).height = 38;
 
   // Subtitle / Project Meta Banner
-  ws.mergeCells('A2:L2');
+  ws.mergeCells('A2:M2');
   const subCell = ws.getCell('A2');
   subCell.value = `Project: ${project.name}   |   Client: ${project.clientName}   |   ID: ${project.id}   |   Start: ${fmtDmyDash(project.startDate)}   |   Deadline: ${fmtDmyDash(project.productionDeadline)}   |   Exported: ${fmtIstNow()}`;
   subCell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF1E3A5F' } };
@@ -217,7 +217,7 @@ export async function exportProductionExcel(bundle: ProjectDetailsBundle): Promi
     { range: ['E', 'F'], label: 'UPLOADED / DONE', value: `${project.stats.completedReels}`, bg: 'FFE6F7ED', fg: 'FF15803D' },
     { range: ['G', 'H'], label: 'PENDING', value: `${project.stats.pendingReels}`, bg: 'FFFEF3C7', fg: 'FF92400E' },
     { range: ['I', 'J'], label: 'DELAYED', value: `${project.stats.delayedReels}`, bg: 'FFFDECEC', fg: 'FFB91C1C' },
-    { range: ['K', 'L'], label: 'UPLOAD PROGRESS', value: `${project.stats.uploadProgressPct}%`, bg: 'FFF3E8FD', fg: 'FF6D28D9' },
+    { range: ['K', 'M'], label: 'UPLOAD PROGRESS', value: `${project.stats.uploadProgressPct}%`, bg: 'FFF3E8FD', fg: 'FF6D28D9' },
   ];
   ws.getRow(4).height = 18;
   ws.getRow(5).height = 28;
@@ -255,6 +255,7 @@ export async function exportProductionExcel(bundle: ProjectDetailsBundle): Promi
     'Assigned To',
     'Deadline',
     'Upload Date',
+    'Reason / Report',
   ];
   const headerRow = ws.getRow(7);
   headerRow.values = headers;
@@ -271,7 +272,7 @@ export async function exportProductionExcel(bundle: ProjectDetailsBundle): Promi
     };
   });
 
-  ws.autoFilter = 'A7:L7';
+  ws.autoFilter = 'A7:M7';
 
   // Data Rows
   reels.forEach((r, idx) => {
@@ -280,6 +281,18 @@ export async function exportProductionExcel(bundle: ProjectDetailsBundle): Promi
     const numStr = String(r.reelNumber).padStart(2, '0');
     const nameDisplay = seq.graphicComplete ? `✓ Graphic Complete\n${r.title}` : r.title;
     const zebraBg = idx % 2 === 0 ? 'FFFFFFFF' : 'FFF8FAFC';
+
+    const fromBundle = (delays || [])
+      .filter((d) => d.reelId === r.id || d.reelNumber === r.reelNumber)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    const fromReel = [...(r.delayHistory || [])].sort((a, b) =>
+      (b.createdAt || '').localeCompare(a.createdAt || '')
+    );
+    const allDelays = fromBundle.length > 0 ? fromBundle : fromReel;
+    const latestDelay = allDelays[0];
+    const reasonCellVal = latestDelay
+      ? `${latestDelay.combinedReason || [latestDelay.reasonCategory, latestDelay.reasonDetail].filter(Boolean).join(': ')}\n(${latestDelay.reportedByName} • ${fmtDmyDash(latestDelay.createdAt)})`
+      : '-';
 
     const row = ws.addRow([
       isPost ? 'Post' : 'Reel',
@@ -294,14 +307,19 @@ export async function exportProductionExcel(bundle: ProjectDetailsBundle): Promi
       r.assignedEmployeeName || 'Unassigned',
       fmtDmyDash(r.deadline),
       fmtDmyDash(r.scheduledUploadDate || r.uploadedAt),
+      reasonCellVal,
     ]);
-    row.height = seq.graphicComplete ? 40 : 34;
+    row.height = seq.graphicComplete || latestDelay ? 44 : 34;
 
     row.eachCell((cell, colNum) => {
       cell.border = THIN_BORDER;
       cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF1E293B' } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebraBg } };
-      cell.alignment = { vertical: 'middle', horizontal: colNum === 3 ? 'left' : 'center', wrapText: true };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal: colNum === 3 || (colNum === 13 && latestDelay) ? 'left' : 'center',
+        wrapText: true,
+      };
 
       if (colNum === 1) {
         cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: isPost ? 'FF6D28D9' : 'FF1D4ED8' } };
@@ -317,6 +335,9 @@ export async function exportProductionExcel(bundle: ProjectDetailsBundle): Promi
         cell.font = { name: 'Calibri', size: 9.5, bold: tone !== 'pending', color: { argb: st.fg } };
       } else if (colNum === 11 || colNum === 12) {
         cell.font = { name: 'Calibri', size: 10, bold: colNum === 11, color: { argb: 'FF1E3A5F' } };
+      } else if (colNum === 13 && latestDelay) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: latestDelay.status === 'active' ? 'FFFDECEC' : 'FFF1F5F9' } };
+        cell.font = { name: 'Calibri', size: 9.5, bold: latestDelay.status === 'active', color: { argb: latestDelay.status === 'active' ? 'FFB91C1C' : 'FF334155' } };
       }
     });
   });
@@ -335,6 +356,7 @@ export async function exportProductionExcel(bundle: ProjectDetailsBundle): Promi
     { width: 18 },
     { width: 14 },
     { width: 14 },
+    { width: 34 },
   ];
 
   // =========================================================================
