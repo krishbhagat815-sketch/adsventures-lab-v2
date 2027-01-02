@@ -60,6 +60,13 @@ import {
   slugifyDepartment,
 } from './departments.js';
 import { getActiveMailProviderName, isMailConfigured, sendPasswordRecoveryEmail } from './mailer.js';
+import {
+  getVapidPublicKey,
+  isWebPushConfigured,
+  makePushSubscriptionId,
+  sendWebPushToUser,
+  sendWebPushToUsers,
+} from './push.js';
 import { requireAdminPortal, requireAuth, requireUserPortal } from './middleware.js';
 import { closeMongo, initMongo } from './mongo.js';
 import { hashPassword, sanitizeUser, verifyPassword } from './password.js';
@@ -1871,6 +1878,13 @@ async function createNotificationSafe(input: {
     createdAt: new Date().toISOString(),
   };
   await store.saveNotification(rec);
+  // Fire-and-forget real background OS Web Push notification (even when browser tab is closed!)
+  void sendWebPushToUser(input.recipientUid, {
+    title: rec.title,
+    body: rec.message,
+    url: '/',
+    tag: rec.id,
+  });
   return rec;
 }
 
@@ -5117,6 +5131,92 @@ async function canAccessChatThread(actor: UserProfile, threadId: string): Promis
   return { ok: true };
 }
 
+// =========================================================================
+// BACKGROUND WEB PUSH NOTIFICATIONS (Works even when browser tab is closed!)
+// =========================================================================
+app.get('/api/push/config', (_req, res) => {
+  res.json({
+    enabled: isWebPushConfigured(),
+    publicKey: getVapidPublicKey(),
+  });
+});
+
+app.post('/api/push/subscribe', async (req, res) => {
+  const actor = req.user!;
+  const schema = z.object({
+    endpoint: z.string().url().min(10).max(2000),
+    keys: z.object({
+      p256dh: z.string().min(10).max(500),
+      auth: z.string().min(6).max(500),
+    }),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid push subscription payload.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const sub = {
+    id: makePushSubscriptionId(parsed.data.endpoint),
+    uid: actor.uid,
+    endpoint: parsed.data.endpoint,
+    keys: parsed.data.keys,
+    userAgent: String(req.headers['user-agent'] || '').slice(0, 240) || null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await store.savePushSubscription(sub);
+  res.status(201).json({ ok: true, id: sub.id, enabled: isWebPushConfigured() });
+});
+
+app.post('/api/push/unsubscribe', async (req, res) => {
+  const schema = z.object({ endpoint: z.string().min(1).max(2000) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'endpoint is required.' });
+    return;
+  }
+  await store.deletePushSubscription(parsed.data.endpoint);
+  res.json({ ok: true });
+});
+
+app.post('/api/push/test', async (req, res) => {
+  const actor = req.user!;
+  if (!isWebPushConfigured()) {
+    res.status(400).json({
+      error: 'VAPID keys are not configured on the server yet (add VAPID_PUBLIC_KEY & VAPID_PRIVATE_KEY on Render).',
+    });
+    return;
+  }
+  const result = await sendWebPushToUser(actor.uid, {
+    title: 'AdsVentures Lab',
+    body: `Desktop / Mobile push alerts are active for ${actor.displayName}!`,
+    url: '/',
+    tag: `avl-test-${Date.now()}`,
+  });
+  res.json({ ok: result.sent > 0, ...result });
+});
+
+async function notifyChatRecipientsViaPush(sender: UserProfile, msg: ChatMessage): Promise<void> {
+  if (!isWebPushConfigured()) return;
+  let recipientUids: string[] = [];
+  if (msg.threadId.startsWith('dm_')) {
+    recipientUids = msg.threadId.slice(3).split('__').filter((id) => id !== sender.uid);
+  } else {
+    const groups = await store.listChatGroups();
+    const grp = groups.find((g) => g.id === msg.threadId);
+    if (grp) recipientUids = grp.memberUids.filter((id) => id !== sender.uid);
+  }
+  if (recipientUids.length === 0) return;
+  const snippet = msg.text.length > 120 ? `${msg.text.slice(0, 120)}…` : msg.text;
+  await sendWebPushToUsers(recipientUids, {
+    title: `${sender.displayName} (Team Chat)`,
+    body: snippet,
+    url: '/',
+    tag: `chat-${msg.threadId}`,
+  });
+}
+
 app.post('/api/chat/messages', async (req, res) => {
   const actor = req.user!;
   if (!isChatEnabled(actor)) {
@@ -5179,6 +5279,7 @@ app.post('/api/chat/messages', async (req, res) => {
     deletedForEveryone: false,
   };
   await store.saveChatMessage(message);
+  void notifyChatRecipientsViaPush(actor, message);
   res.status(201).json({ message });
 });
 
@@ -5321,6 +5422,7 @@ app.post('/api/chat/messages/:id/forward', async (req, res) => {
       deletedForEveryone: false,
     };
     await store.saveChatMessage(msg);
+    void notifyChatRecipientsViaPush(actor, msg);
     created.push(msg);
   }
   if (created.length === 0) {
@@ -5370,6 +5472,7 @@ app.post('/api/chat/broadcast', async (req, res) => {
       deletedForEveryone: false,
     };
     await store.saveChatMessage(msg);
+    void notifyChatRecipientsViaPush(actor, msg);
     created.push(msg);
   }
   if (created.length === 0) {

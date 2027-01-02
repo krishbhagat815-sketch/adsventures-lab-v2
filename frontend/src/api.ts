@@ -1017,4 +1017,21 @@ export const api = {
         method: 'DELETE',
       }),
   },
+  push: {
+    config: () => request<{ enabled: boolean; publicKey: string | null }>('/api/push/config'),
+    subscribe: (body: { endpoint: string; keys: { p256dh: string; auth: string } }) =>
+      request<{ ok: boolean; id: string; enabled: boolean }>('/api/push/subscribe', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    unsubscribe: (endpoint: string) =>
+      request<{ ok: boolean }>('/api/push/unsubscribe', {
+        method: 'POST',
+        body: JSON.stringify({ endpoint }),
+      }),
+    test: () =>
+      request<{ ok: boolean; sent: number; failed: number }>('/api/push/test', {
+        method: 'POST',
+      }),
+  },
 };

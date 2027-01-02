@@ -14,6 +14,7 @@ import {
   ProjectActivityLog,
   ProjectRecord,
   ProjectReelItem,
+  PushSubscriptionRecord,
   ROLE_META,
   SystemSettings,
   TaskItem,
@@ -261,6 +262,7 @@ class LocalStore {
   customRoles: CustomRoleRecord[] = [];
   passwordResets: PasswordResetRecord[] = [];
   notifications: NotificationRecord[] = [];
+  pushSubscriptions: PushSubscriptionRecord[] = [];
 }
 
 const mem = new LocalStore();
@@ -1423,5 +1425,56 @@ export const store = {
     const before = mem.holidays.length;
     mem.holidays = mem.holidays.filter((h) => h.id !== id && h.date !== id);
     return mem.holidays.length < before;
+  },
+
+  async savePushSubscription(sub: PushSubscriptionRecord): Promise<PushSubscriptionRecord> {
+    if (useFirestore && db) {
+      await db.collection('pushSubscriptions').doc(sub.id).set(sub, { merge: true });
+    } else if (isMongoReady() && getMongoDb()) {
+      await getMongoDb()!.collection('pushSubscriptions').replaceOne(
+        { _id: sub.id as any },
+        { ...sub, _id: sub.id as any },
+        { upsert: true }
+      );
+    } else {
+      const idx = mem.pushSubscriptions.findIndex((s) => s.id === sub.id || s.endpoint === sub.endpoint);
+      if (idx >= 0) mem.pushSubscriptions[idx] = sub;
+      else mem.pushSubscriptions.push(sub);
+    }
+    return sub;
+  },
+
+  async listPushSubscriptionsForUser(uid: string): Promise<PushSubscriptionRecord[]> {
+    if (useFirestore && db) {
+      const snap = await db.collection('pushSubscriptions').where('uid', '==', uid).get();
+      return snap.docs.map((d) => d.data() as PushSubscriptionRecord);
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const docs = await mdb.collection('pushSubscriptions').find({ uid }).toArray();
+      return stripIds<PushSubscriptionRecord>(docs as any);
+    }
+    return mem.pushSubscriptions.filter((s) => s.uid === uid);
+  },
+
+  async deletePushSubscription(idOrEndpoint: string): Promise<boolean> {
+    if (useFirestore && db) {
+      await db.collection('pushSubscriptions').doc(idOrEndpoint).delete().catch(() => {});
+      const snap = await db.collection('pushSubscriptions').where('endpoint', '==', idOrEndpoint).get();
+      await Promise.all(snap.docs.map((d) => d.ref.delete()));
+      return true;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const res = await mdb.collection('pushSubscriptions').deleteMany({
+        $or: [{ _id: idOrEndpoint as any }, { endpoint: idOrEndpoint }],
+      });
+      return res.deletedCount > 0;
+    }
+    const before = mem.pushSubscriptions.length;
+    mem.pushSubscriptions = mem.pushSubscriptions.filter(
+      (s) => s.id !== idOrEndpoint && s.endpoint !== idOrEndpoint
+    );
+    return mem.pushSubscriptions.length < before;
   },
 };

@@ -3301,3 +3301,46 @@ test('Dynamic Dept 44: WhatsApp-style Chat actions (reply, react, pin, star, for
   assert.equal(veOfflineEntry?.online, false);
   assert.ok(veOfflineEntry?.lastSeenAt);
 });
+
+test('Dynamic Dept 45: Background Web Push config, subscribe & unsubscribe lifecycle', async () => {
+  const gdToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.gd@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // Config endpoint works cleanly even when VAPID env vars are unset
+  const cfg = await req('/api/push/config', { token: gdToken });
+  assert.equal(cfg.status, 200);
+  assert.equal(typeof cfg.data.enabled, 'boolean');
+
+  // Invalid subscription payload rejected (400)
+  assert.equal(
+    (await req('/api/push/subscribe', { method: 'POST', token: gdToken, body: { endpoint: 'bad' } })).status,
+    400
+  );
+
+  // Valid subscription saved cleanly & idempotently
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/test-sub-endpoint-12345';
+  const subRes = await req('/api/push/subscribe', {
+    method: 'POST',
+    token: gdToken,
+    body: {
+      endpoint,
+      keys: {
+        p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+        auth: 'tBHItJI5svbpez7KI4CCXg',
+      },
+    },
+  });
+  assert.equal(subRes.status, 201);
+  assert.equal(subRes.data.ok, true);
+
+  // Unsubscribe removes cleanly
+  const unsubRes = await req('/api/push/unsubscribe', {
+    method: 'POST',
+    token: gdToken,
+    body: { endpoint },
+  });
+  assert.equal(unsubRes.status, 200);
+  assert.equal(unsubRes.data.ok, true);
+});

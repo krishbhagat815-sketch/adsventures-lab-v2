@@ -18,6 +18,7 @@ import { api } from '../api';
 import { broadcastTaskSync, subscribeTaskSync } from './liveSync';
 import { useAuth } from '../context/AuthContext';
 import { playRingtoneById } from '../utils/ringtones';
+import { disableWebPush, enableWebPush, getWebPushStatus } from '../utils/webPush';
 import type { NotificationRecord, NotificationType } from '../types';
 
 const SOUND_PREF_KEY = 'avl_notif_sound';
@@ -776,6 +777,8 @@ export function NotificationBell({
               </div>
             )}
 
+            <DesktopPushControl compact onFeedback={(t) => setFeedback(t)} />
+
             <div className="flex-1 divide-y divide-[#edf1f4] overflow-y-auto">
               {items.length === 0 ? (
                 <div className="p-8 text-center">
@@ -940,6 +943,132 @@ export function NotificationBell({
   );
 }
 
+/** Compact Desktop/Mobile Background Push Alerts toggle & Test control */
+function DesktopPushControl({
+  compact = false,
+  onFeedback,
+}: {
+  compact?: boolean;
+  onFeedback?: (text: string) => void;
+}) {
+  const [status, setStatus] = useState<{
+    supported: boolean;
+    serverConfigured: boolean;
+    permission: NotificationPermission | 'unsupported';
+    subscribed: boolean;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const next = await getWebPushStatus();
+    setStatus(next);
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  if (!status || !status.supported) return null;
+
+  const isOn = status.subscribed && status.permission === 'granted';
+
+  const handleEnable = async () => {
+    setBusy(true);
+    try {
+      const res = await enableWebPush();
+      onFeedback?.(res.message);
+      await refresh();
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : 'Could not enable desktop notifications.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDisable = async () => {
+    setBusy(true);
+    try {
+      await disableWebPush();
+      onFeedback?.('Desktop notifications turned off for this browser.');
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTest = async () => {
+    setBusy(true);
+    try {
+      const res = await api.push.test();
+      onFeedback?.(
+        res.ok
+          ? 'Test popup sent! Check your Windows/Mac/Mobile notification tray.'
+          : 'No active push subscription found on this device. Click Enable first.'
+      );
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : 'Could not send test push.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className={`flex flex-wrap items-center justify-between gap-2 ${
+        compact
+          ? 'border-b border-[#edf1f4] bg-[#f4f8fc] px-4 py-2 text-[11px] dark:border-[#2a3b4c] dark:bg-[#13202c]'
+          : 'px-5 py-3.5 text-xs'
+      }`}
+    >
+      <div className="min-w-0">
+        <div className="font-bold text-[#16232e] dark:text-white">
+          Desktop / Mobile Alerts {isOn ? '— ON' : ''}
+        </div>
+        <div className="text-[10.5px] text-[#5c6e7e] dark:text-[#94a3b8]">
+          {!status.serverConfigured
+            ? 'Pending server VAPID keys on Render'
+            : isOn
+              ? 'Receive popups even when browser is closed.'
+              : status.permission === 'denied'
+                ? 'Blocked in browser site settings — please allow.'
+                : 'Get OS popups outside the website (Tasks, Chat, Approvals).'}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {isOn ? (
+          <>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleTest()}
+              className="rounded-lg border border-[#dce3e9] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#16232e] hover:bg-[#f1f5f9] disabled:opacity-50 dark:border-[#334a5e] dark:bg-[#1b2936] dark:text-[#f1f5f9]"
+            >
+              Test Push
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleDisable()}
+              className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[10.5px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300"
+            >
+              Off
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={busy || !status.serverConfigured || status.permission === 'denied'}
+            onClick={() => void handleEnable()}
+            className="rounded-lg bg-[#157547] px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-[#0f5d38] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {busy ? 'Enabling…' : 'Enable Alerts'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Full-page Notifications view for the sidebar "Notifications" menu item */
 export function NotificationsPanel({
   onOpenTask,
@@ -1054,6 +1183,10 @@ export function NotificationsPanel({
           {feedback}
         </div>
       )}
+
+      <div className="card-surface overflow-hidden">
+        <DesktopPushControl onFeedback={(t) => setFeedback(t)} />
+      </div>
 
       <div className="card-surface overflow-hidden">
         {loading ? (

@@ -1530,3 +1530,16 @@ export interface CalendarSharingInfo {
     departmentSlug: string;
   }[];
 }
+
+export interface PushSubscriptionRecord {
+  id: string; // sha256(endpoint).slice(0, 24)
+  uid: string;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  userAgent?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
