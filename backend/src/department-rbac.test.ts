@@ -2949,4 +2949,12 @@ test('Dynamic Dept 40: Floor Plan task requires DMM to name all reels/posts befo
   assert.equal(rpReels.filter((r) => r.contentType === 'post').length, 2);
   assert.equal(rpReels[2].title, 'Post 01');
   assert.equal(rpReels[3].title, 'Post 02');
+
+  // Verify Jr. PM sees ALL projects in All Projects list — exact same as Admin!
+  const adminAllProj = await req('/api/projects', { token: adminToken });
+  const jrPmAllProj = await req('/api/projects', { token: jrPmToken });
+  assert.equal(jrPmAllProj.status, 200);
+  const adminIds = (adminAllProj.data.projects as { id: string }[]).map((p) => p.id).sort();
+  const jrPmIds = (jrPmAllProj.data.projects as { id: string }[]).map((p) => p.id).sort();
+  assert.deepEqual(jrPmIds, adminIds);
 });

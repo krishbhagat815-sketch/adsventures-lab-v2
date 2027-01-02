@@ -198,7 +198,7 @@ export function canViewProject(
 ): boolean {
   if (actor.role === 'client') return false;
   if (actor.role === 'hr_manager' || actor.department === 'hr' || actor.departmentSlug === 'hr') return false;
-  if (actor.role === 'admin' || actor.role === 'sr_pm') return true;
+  if (actor.role === 'admin' || actor.role === 'sr_pm' || actor.role === 'jr_pm') return true;
   if (isUserAssignedToProject(actor, project)) return true;
   if (projectReels.some((r) => r.assignedEmployeeUid === actor.uid)) return true;
   return hasTaskInProject;
