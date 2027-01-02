@@ -1,6 +1,7 @@
 import { AlertCircle, CheckCircle2, Clock, RefreshCw, X, XCircle } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
+import { DateInputDMY } from '../components/DateInputDMY';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { RoleBadge } from '../components/RoleBadge';
 import type { HrRequestRecord, HrRequestType } from '../types';
@@ -87,14 +88,14 @@ export function HrRequestFormPage({ type }: { type: HrRequestType }) {
             <label className="mb-1 block text-xs font-semibold text-[#556776]">
               {type === 'leave' ? 'Start Date' : type === 'comp_off' ? 'Worked Date' : 'Date'}
             </label>
-            <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} className="field-input text-xs" />
+            <DateInputDMY required value={date} onChange={setDate} />
           </div>
 
           {type === 'leave' && (
             <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">End Date</label>
-                <input type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} className="field-input text-xs" />
+                <DateInputDMY required value={endDate} onChange={setEndDate} />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Leave Type</label>

@@ -15,6 +15,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { A4NoteSheetModal, A4NoteTrigger } from './A4NoteSheetModal';
+import { DateInputDMY } from './DateInputDMY';
 import { broadcastTaskSync, subscribeTaskSync } from './liveSync';
 import { RoleBadge } from './RoleBadge';
 import { useAuth } from '../context/AuthContext';
@@ -2488,12 +2489,10 @@ export function GoogleCalendarView() {
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#556776]">Holiday Date *</label>
-              <input
-                type="date"
+              <DateInputDMY
                 required
                 value={holidayDate}
-                onChange={(e) => setHolidayDate(e.target.value)}
-                className="field-input text-xs"
+                onChange={setHolidayDate}
               />
             </div>
             <div>

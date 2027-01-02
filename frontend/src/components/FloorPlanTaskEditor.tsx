@@ -1,6 +1,7 @@
 import { AlertCircle, Calendar, CheckCircle2, Film, Image, Save, X } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
+import { DateInputDMY } from './DateInputDMY';
 import { broadcastTaskSync } from './liveSync';
 import { isReelFloorPlanNamed, type ProjectReelItem } from '../types';
 
@@ -267,18 +268,16 @@ export function FloorPlanTaskEditor({
                   <span className="text-[11px] font-semibold text-[#556776]">Upload Date:</span>
                   {editable ? (
                     <>
-                      <input
-                        type="date"
+                      <DateInputDMY
                         value={row.scheduledUploadDate}
-                        onChange={(e) => {
-                          const nextDate = e.target.value;
+                        onChange={(nextDate) => {
                           setSavedMsg('');
                           setDrafts((prev) => ({
                             ...prev,
                             [r.id]: { ...row, scheduledUploadDate: nextDate },
                           }));
                         }}
-                        className="rounded-lg border border-[#dce3e9] bg-white px-2 py-1 text-[11px] font-medium text-[#2c3f4e] focus:border-[#7627bb] focus:outline-none"
+                        className="w-36 bg-white py-1 text-[11px]"
                       />
                       {row.scheduledUploadDate ? (
                         <>

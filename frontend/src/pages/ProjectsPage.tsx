@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { DateInputDMY } from '../components/DateInputDMY';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -561,7 +562,7 @@ export function ProjectsPage({
             <div className="grid gap-3 rounded-xl border border-[#e3e9ee] bg-[#fafbfc] p-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Project Start Date *</label>
-                <input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className="field-input text-xs" />
+                <DateInputDMY required value={startDate} onChange={setStartDate} />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-[#556776]">Production Duration (Days)</label>

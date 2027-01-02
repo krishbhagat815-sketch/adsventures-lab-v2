@@ -2,6 +2,7 @@ import { AlertCircle, Check, CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { A4NoteSheetModal, A4NoteTrigger } from '../components/A4NoteSheetModal';
+import { DateInputDMY } from '../components/DateInputDMY';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import type { PageKey } from '../components/Layout';
 import { useAuth } from '../context/AuthContext';
@@ -741,22 +742,11 @@ export function StartProjectWizardPage({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Start Date</label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="field-input"
-                />
+                <DateInputDMY value={startDate} onChange={setStartDate} />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Deadline</label>
-                <input
-                  type="date"
-                  required
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="field-input"
-                />
+                <DateInputDMY required value={dueDate} onChange={setDueDate} />
               </div>
             </div>
 
