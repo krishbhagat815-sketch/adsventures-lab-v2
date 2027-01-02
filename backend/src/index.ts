@@ -3036,20 +3036,32 @@ app.post('/api/tasks/:id/review', async (req, res) => {
         for (const r of targetReels) {
           let nextStage = r.stage;
           const patch: Partial<ProjectReelItem> = {};
+          // Strict sequential auto-completion: approving a later step automatically completes ALL previous steps!
           if (normCat === 'scripting') {
             patch.scriptStatus = 'Completed';
             if (stageRank(r.stage) < stageRank('script_completed')) nextStage = 'script_completed';
           } else if (normCat === 'shooting') {
+            patch.scriptStatus = 'Completed';
             patch.shootingStatus = 'Completed';
             if (stageRank(r.stage) < stageRank('shooting_completed')) nextStage = 'shooting_completed';
           } else if (normCat === 'editing' || normCat === 'graphic design') {
+            patch.scriptStatus = 'Completed';
+            patch.shootingStatus = 'Completed';
             patch.editingStatus = 'Completed';
             if (stageRank(r.stage) < stageRank('editing_completed')) nextStage = 'editing_completed';
           } else if (normCat === 'review / qa') {
+            patch.scriptStatus = 'Completed';
+            patch.shootingStatus = 'Completed';
+            patch.editingStatus = 'Completed';
             patch.reviewStatus = 'Approved';
             patch.finalApprovalStatus = 'Approved';
             if (stageRank(r.stage) < stageRank('approved')) nextStage = 'approved';
           } else if (normCat === 'publishing / upload') {
+            patch.scriptStatus = 'Completed';
+            patch.shootingStatus = 'Completed';
+            patch.editingStatus = 'Completed';
+            patch.reviewStatus = 'Approved';
+            patch.finalApprovalStatus = 'Approved';
             patch.uploadStatus = 'Completed';
             patch.uploadedAt = r.uploadedAt || now;
             patch.uploadedByUid = r.uploadedByUid || task.assigneeUid;

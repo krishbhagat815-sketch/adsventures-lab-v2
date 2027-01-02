@@ -1064,15 +1064,43 @@ export function ProjectDetailsPage({
 
                   const isNamed = Boolean(r.title && !/^(reel|post)\s*\d+$/i.test(r.title.trim()));
                   const cFloor = resolveCell(['Floor Plan'], isNamed ? 'Approved' : 'Pending', project.startDate);
-                  const cScript = resolveCell(['Scripting'], r.scriptStatus, r.updatedAt);
-                  const cShoot = resolveCell(['Shooting'], r.shootingStatus, r.updatedAt);
-                  const cEditDesign = resolveCell(['Editing', 'Graphic Design'], r.editingStatus, r.updatedAt);
-                  const cReview = resolveCell(['Review / QA'], r.reviewStatus, r.updatedAt);
-                  const cPublish = delayed && !done
-                    ? { label: 'Delayed', tone: 'delayed' as const, date: '-' }
-                    : done
-                      ? { label: 'Completed', tone: 'done' as const, date: fmtDmyDash(r.uploadedAt || r.updatedAt) }
-                      : resolveCell(['Publishing / Upload'], r.uploadStatus, r.scheduledUploadDate || r.uploadedAt);
+                  const rawSteps = [
+                    { cell: resolveCell(['Scripting'], r.scriptStatus, r.updatedAt), doneLabel: 'Completed' },
+                    { cell: resolveCell(['Shooting'], r.shootingStatus, r.updatedAt), doneLabel: 'Completed' },
+                    { cell: resolveCell(['Editing', 'Graphic Design'], r.editingStatus, r.updatedAt), doneLabel: 'Completed' },
+                    { cell: resolveCell(['Review / QA'], r.reviewStatus, r.updatedAt), doneLabel: 'Approved' },
+                    {
+                      cell: delayed && !done
+                        ? { label: 'Delayed', tone: 'delayed' as const, date: '-' }
+                        : done
+                          ? { label: 'Completed', tone: 'done' as const, date: fmtDmyDash(r.uploadedAt || r.updatedAt) }
+                          : resolveCell(['Publishing / Upload'], r.uploadStatus, r.scheduledUploadDate || r.uploadedAt),
+                      doneLabel: 'Completed',
+                    },
+                  ];
+
+                  // Enforce strict sequential display & auto-complete consistency:
+                  // 1) Any stage BEFORE the furthest Completed/Approved stage automatically shows Completed/Approved (Green).
+                  // 2) No future stage AFTER the first incomplete stage can ever show In Progress / Completed (stays Pending Grey).
+                  let highestDoneIdx = -1;
+                  rawSteps.forEach((s, i) => {
+                    if (s.cell.tone === 'done') highestDoneIdx = i;
+                  });
+                  const cascaded = rawSteps.map((s, i) => {
+                    if (i < highestDoneIdx && s.cell.tone !== 'done') {
+                      const fillDate = s.cell.date !== '-' ? s.cell.date : rawSteps[highestDoneIdx].cell.date;
+                      return { label: s.doneLabel, tone: 'done' as const, date: fillDate };
+                    }
+                    return s.cell;
+                  });
+                  const firstIncompleteIdx = cascaded.findIndex((c) => c.tone !== 'done');
+                  const seqCells = cascaded.map((c, i) => {
+                    if (firstIncompleteIdx !== -1 && i > firstIncompleteIdx) {
+                      return { label: 'Pending', tone: 'pending' as const, date: '-' };
+                    }
+                    return c;
+                  });
+                  const [cScript, cShoot, cEditDesign, cReview, cPublish] = seqCells;
 
                   const renderStatusPill = (cell: { label: string; tone: 'done' | 'active' | 'delayed' | 'pending'; date: string }) => {
                     const cls =

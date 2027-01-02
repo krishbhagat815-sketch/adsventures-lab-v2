@@ -3474,3 +3474,98 @@ test('Dynamic Dept 46: Duplicate Process Lock blocks re-assigning Floor Plan & a
   assert.equal(r1After?.scriptStatus, 'Completed');
   assert.equal(r1After?.stage, 'script_completed');
 });
+
+test('Dynamic Dept 47: Strict Sequential Workflow auto-completes previous stages and resets future stages to Pending', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  const projRes = await req('/api/projects', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      name: 'Sequential Cascade Project',
+      clientName: 'Seq Client',
+      startDate: '2027-07-01',
+      productionDurationDays: 15,
+      reelCount: 2,
+      postCount: 0,
+    },
+  });
+  assert.equal(projRes.status, 201);
+  const pid = projRes.data.project.id as string;
+  const [r1, r2] = projRes.data.reels as { id: string; reelNumber: number }[];
+
+  // 1. Shooting Completed -> Scripting auto-completed; future stages stay Pending
+  const s1 = await req(`/api/projects/${pid}/reels/${r1.id}`, {
+    method: 'PATCH',
+    token: srPmToken,
+    body: { stage: 'shooting_completed' },
+  });
+  assert.equal(s1.status, 200);
+  assert.equal(s1.data.reel.scriptStatus, 'Completed');
+  assert.equal(s1.data.reel.shootingStatus, 'Completed');
+  assert.equal(s1.data.reel.editingStatus, 'Pending');
+  assert.equal(s1.data.reel.reviewStatus, 'Pending');
+  assert.equal(s1.data.reel.uploadStatus, 'Pending');
+
+  // 2. Review Approved -> Scripting, Shooting & Editing ALL auto-completed; Upload stays Pending
+  const s2 = await req(`/api/projects/${pid}/reels/${r1.id}`, {
+    method: 'PATCH',
+    token: srPmToken,
+    body: { stage: 'approved' },
+  });
+  assert.equal(s2.status, 200);
+  assert.equal(s2.data.reel.scriptStatus, 'Completed');
+  assert.equal(s2.data.reel.shootingStatus, 'Completed');
+  assert.equal(s2.data.reel.editingStatus, 'Completed');
+  assert.equal(s2.data.reel.reviewStatus, 'Approved');
+  assert.equal(s2.data.reel.uploadStatus, 'Pending');
+
+  // 3. Moving backwards to script_in_progress -> ALL future stages strictly reset to Pending
+  const s3 = await req(`/api/projects/${pid}/reels/${r1.id}`, {
+    method: 'PATCH',
+    token: srPmToken,
+    body: { stage: 'script_in_progress' },
+  });
+  assert.equal(s3.status, 200);
+  assert.equal(s3.data.reel.scriptStatus, 'In Progress');
+  assert.equal(s3.data.reel.shootingStatus, 'Pending');
+  assert.equal(s3.data.reel.editingStatus, 'Pending');
+  assert.equal(s3.data.reel.reviewStatus, 'Pending');
+  assert.equal(s3.data.reel.uploadStatus, 'Pending');
+
+  // 4. Approving an Editing task on fresh Reel 02 auto-completes Scripting & Shooting in DB
+  const edTask = await req('/api/tasks', {
+    method: 'POST',
+    token: srPmToken,
+    body: {
+      title: 'Edit Seq Reel 02',
+      assigneeUid: 'u_sr_ve',
+      dueDate: '2027-07-10',
+      projectId: pid,
+      reelIds: [r2.id],
+      reelNumbers: [r2.reelNumber],
+      taskCategory: 'Editing',
+    },
+  });
+  assert.equal(edTask.status, 201);
+  const edApp = await req(`/api/tasks/${edTask.data.task.id}/review`, {
+    method: 'POST',
+    token: srPmToken,
+    body: { decision: 'approve' },
+  });
+  assert.equal(edApp.status, 200);
+  const det = await req(`/api/projects/${pid}`, { token: srPmToken });
+  const r2After = (det.data.reels as { id: string; scriptStatus: string; shootingStatus: string; editingStatus: string; reviewStatus: string; uploadStatus: string }[]).find((x) => x.id === r2.id);
+  assert.equal(r2After?.scriptStatus, 'Completed');
+  assert.equal(r2After?.shootingStatus, 'Completed');
+  assert.equal(r2After?.editingStatus, 'Completed');
+  assert.equal(r2After?.reviewStatus, 'Pending');
+  assert.equal(r2After?.uploadStatus, 'Pending');
+});

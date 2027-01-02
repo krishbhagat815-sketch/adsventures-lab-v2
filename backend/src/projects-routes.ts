@@ -71,34 +71,115 @@ function isReelDone(reel: ProjectReelItem): boolean {
   return reel.uploadStatus === 'Completed' && reel.stage === 'completed';
 }
 
+/**
+ * Strict sequential workflow status mapper:
+ * Order: 1) Scripting / Sub Content -> 2) Shooting -> 3) Editing / Designer -> 4) Review / Approval -> 5) Upload / Publishing.
+ * - All stages BEFORE the active/completed step are automatically marked Completed / Approved.
+ * - All stages AFTER the active step stay strictly Pending (never In Progress or Completed after an incomplete stage).
+ */
 function statusFieldsForStage(stage: ReelStage): Partial<ProjectReelItem> {
   switch (stage) {
     case 'script_pending':
-      return { scriptStatus: 'Pending', shootingStatus: 'Pending', editingStatus: 'Pending', reviewStatus: 'Pending', finalApprovalStatus: 'Pending', uploadStatus: 'Pending' };
+      return {
+        scriptStatus: 'Pending',
+        shootingStatus: 'Pending',
+        editingStatus: 'Pending',
+        reviewStatus: 'Pending',
+        finalApprovalStatus: 'Pending',
+        uploadStatus: 'Pending',
+      };
     case 'script_in_progress':
-      return { scriptStatus: 'In Progress' };
+      return {
+        scriptStatus: 'In Progress',
+        shootingStatus: 'Pending',
+        editingStatus: 'Pending',
+        reviewStatus: 'Pending',
+        finalApprovalStatus: 'Pending',
+        uploadStatus: 'Pending',
+      };
     case 'script_completed':
-      return { scriptStatus: 'Completed' };
     case 'shooting_pending':
-      return { scriptStatus: 'Completed', shootingStatus: 'Pending' };
+      return {
+        scriptStatus: 'Completed',
+        shootingStatus: 'Pending',
+        editingStatus: 'Pending',
+        reviewStatus: 'Pending',
+        finalApprovalStatus: 'Pending',
+        uploadStatus: 'Pending',
+      };
     case 'shooting_completed':
-      return { scriptStatus: 'Completed', shootingStatus: 'Completed' };
+      return {
+        scriptStatus: 'Completed',
+        shootingStatus: 'Completed',
+        editingStatus: 'Pending',
+        reviewStatus: 'Pending',
+        finalApprovalStatus: 'Pending',
+        uploadStatus: 'Pending',
+      };
     case 'editing_in_progress':
-      return { scriptStatus: 'Completed', shootingStatus: 'Completed', editingStatus: 'In Progress' };
+      return {
+        scriptStatus: 'Completed',
+        shootingStatus: 'Completed',
+        editingStatus: 'In Progress',
+        reviewStatus: 'Pending',
+        finalApprovalStatus: 'Pending',
+        uploadStatus: 'Pending',
+      };
     case 'editing_completed':
-      return { scriptStatus: 'Completed', shootingStatus: 'Completed', editingStatus: 'Completed' };
+      return {
+        scriptStatus: 'Completed',
+        shootingStatus: 'Completed',
+        editingStatus: 'Completed',
+        reviewStatus: 'Pending',
+        finalApprovalStatus: 'Pending',
+        uploadStatus: 'Pending',
+      };
     case 'review_pending':
-      return { editingStatus: 'Completed', reviewStatus: 'Pending' };
+      return {
+        scriptStatus: 'Completed',
+        shootingStatus: 'Completed',
+        editingStatus: 'Completed',
+        reviewStatus: 'Pending',
+        finalApprovalStatus: 'Pending',
+        uploadStatus: 'Pending',
+      };
     case 'revision_required':
-      return { reviewStatus: 'Revision Required', finalApprovalStatus: 'Pending' };
+      return {
+        scriptStatus: 'Completed',
+        shootingStatus: 'Completed',
+        editingStatus: 'Completed',
+        reviewStatus: 'Revision Required',
+        finalApprovalStatus: 'Pending',
+        uploadStatus: 'Pending',
+      };
     case 'approved':
-      return { reviewStatus: 'Approved', finalApprovalStatus: 'Approved' };
+      return {
+        scriptStatus: 'Completed',
+        shootingStatus: 'Completed',
+        editingStatus: 'Completed',
+        reviewStatus: 'Approved',
+        finalApprovalStatus: 'Approved',
+        uploadStatus: 'Pending',
+      };
     case 'ready_for_publishing':
-      return { reviewStatus: 'Approved', finalApprovalStatus: 'Approved', uploadStatus: 'Ready' };
+      return {
+        scriptStatus: 'Completed',
+        shootingStatus: 'Completed',
+        editingStatus: 'Completed',
+        reviewStatus: 'Approved',
+        finalApprovalStatus: 'Approved',
+        uploadStatus: 'Ready',
+      };
     case 'uploaded':
-      return { reviewStatus: 'Approved', finalApprovalStatus: 'Approved', uploadStatus: 'Uploaded' };
     case 'completed':
-      return { scriptStatus: 'Completed', shootingStatus: 'Completed', editingStatus: 'Completed', reviewStatus: 'Approved', finalApprovalStatus: 'Approved', uploadStatus: 'Completed' };
+      return {
+        scriptStatus: 'Completed',
+        shootingStatus: 'Completed',
+        editingStatus: 'Completed',
+        reviewStatus: 'Approved',
+        finalApprovalStatus: 'Approved',
+        uploadStatus: 'Completed',
+      };
     case 'delayed':
     default:
       return {};
