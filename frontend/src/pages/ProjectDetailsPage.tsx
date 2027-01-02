@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CheckSquare,
   Clock,
+  Download,
   FileBarChart2,
   Film,
   Lock,
@@ -24,6 +25,7 @@ import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { ProductionSheetTracker } from '../components/ProductionSheetTracker';
 import { RoleBadge } from '../components/RoleBadge';
 import { UserAvatar } from '../components/UserAvatar';
+import { exportProductionExcel } from '../utils/exportProductionExcel';
 import { useAuth } from '../context/AuthContext';
 import {
   DELAY_REASON_OPTIONS,
@@ -123,6 +125,20 @@ export function ProjectDetailsPage({
   const [editUploadDate, setEditUploadDate] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
+  const [exportingExcel, setExportingExcel] = useState(false);
+
+  const handleDownloadExcel = async () => {
+    if (!bundle || exportingExcel) return;
+    setExportingExcel(true);
+    try {
+      await exportProductionExcel(bundle);
+      setFeedback({ kind: 'ok', text: 'Styled Excel (.xlsx) report downloaded!' });
+    } catch (err) {
+      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Could not export Excel file.' });
+    } finally {
+      setExportingExcel(false);
+    }
+  };
 
   const openEditReelModal = (r: ProjectReelItem) => {
     setEditingReel(r);
@@ -919,8 +935,19 @@ export function ProjectDetailsPage({
             }}
           />
           <div className="card-surface overflow-hidden">
-          <div className="border-b border-[#e8edf1] px-5 py-3 text-xs font-bold text-[#16232e] dark:border-[#2a3b4c] dark:text-white">
-            Reel-Wise Production Tracker ({reels.length} Reels · All 7 Processes Live)
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8edf1] px-5 py-3 dark:border-[#2a3b4c]">
+            <span className="text-xs font-bold text-[#16232e] dark:text-white">
+              Reel-Wise Production Tracker ({reels.length} Reels · All 7 Processes Live)
+            </span>
+            <button
+              type="button"
+              disabled={exportingExcel || reels.length === 0}
+              onClick={() => void handleDownloadExcel()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#157547] px-3 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-[#0f5d38] disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {exportingExcel ? 'Generating Excel…' : 'Download Excel (.xlsx)'}
+            </button>
           </div>
           {/* Live Process Summary Strip (Graphic Designer merged into Editing / Designer) */}
           <div className="flex flex-wrap gap-1.5 border-b border-[#edf1f4] bg-[#f8fafc] px-5 py-2.5 dark:border-[#2a3b4c] dark:bg-[#13202c]">
