@@ -23,7 +23,14 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import { ChatUnreadBadge, NotificationBell } from './NotificationBell';
+import {
+  ApprovalsPendingBadge,
+  AssignTaskUnreadBadge,
+  ChatUnreadBadge,
+  DeptTasksUnreadBadge,
+  NotificationBell,
+  ProjectsUnreadBadge,
+} from './NotificationBell';
 import { RefreshPageButton } from './RefreshPageButton';
 import { ThemeToggleButton } from './ThemeToggle';
 import { UserAvatar } from './UserAvatar';
@@ -149,6 +156,8 @@ export function AdminLayout({
                 <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#f3a878]' : 'text-[#8ea3b5]'}`} />
                 <span className="truncate">{item.label}</span>
                 {item.path === '/admin/chat' && <ChatUnreadBadge />}
+                {item.path === '/admin/approvals' && <ApprovalsPendingBadge />}
+                {item.path === '/admin/tasks' && <DeptTasksUnreadBadge />}
               </button>
 
               {item.path === projectsAfterPath && showProjectsGroup && (
@@ -185,6 +194,7 @@ export function AdminLayout({
                       >
                         <FolderKanban className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
                         <span>All Projects</span>
+                        <ProjectsUnreadBadge />
                       </button>
                       {canSeeAdminKey('admin_projects_new') && (
                         <button
@@ -201,6 +211,7 @@ export function AdminLayout({
                         >
                           <PlusCircle className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
                           <span>Assign New Task</span>
+                          <AssignTaskUnreadBadge />
                         </button>
                       )}
                       {(canSeeAdminKey('admin_tasks') || canSeeAdminKey('admin_projects_new')) && (
@@ -219,6 +230,7 @@ export function AdminLayout({
                           >
                             <CheckSquare className="h-4 w-4 shrink-0 text-[#8ea3b5]" />
                             <span>Department Tasks</span>
+                            <DeptTasksUnreadBadge />
                           </button>
                           <button
                             type="button"

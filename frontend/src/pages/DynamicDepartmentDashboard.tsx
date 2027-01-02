@@ -32,7 +32,16 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api, type DepartmentWorkspaceResponse } from '../api';
 import { CreativeMemberWorkspace } from '../components/CreativeMemberWorkspace';
 import { broadcastTaskSync } from '../components/liveSync';
-import { ChatUnreadBadge, NotificationBell, NotificationsPanel, NotificationUnreadBadge } from '../components/NotificationBell';
+import {
+  ApprovalsPendingBadge,
+  AssignTaskUnreadBadge,
+  ChatUnreadBadge,
+  DeptTasksUnreadBadge,
+  NotificationBell,
+  NotificationsPanel,
+  NotificationUnreadBadge,
+  ProjectsUnreadBadge,
+} from '../components/NotificationBell';
 import { RefreshPageButton } from '../components/RefreshPageButton';
 import { RoleBadge } from '../components/RoleBadge';
 import { ThemeToggleButton } from '../components/ThemeToggle';
@@ -355,6 +364,7 @@ export function DynamicDepartmentDashboard({
                   >
                     <FolderKanban className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
                     <span>All Projects</span>
+                    <ProjectsUnreadBadge />
                   </button>
                 )}
                 {canSee('projects_new') && (
@@ -368,6 +378,7 @@ export function DynamicDepartmentDashboard({
                   >
                     <PlusCircle className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
                     <span>Assign New Task</span>
+                    <AssignTaskUnreadBadge />
                   </button>
                 )}
                 {visibleDeptTaskItems.map((item) => {
@@ -384,6 +395,7 @@ export function DynamicDepartmentDashboard({
                     >
                       <Icon className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
                       <span className="truncate">{item.label}</span>
+                      {item.section === 'tasks' && <DeptTasksUnreadBadge />}
                     </button>
                   );
                 })}
@@ -462,6 +474,7 @@ export function DynamicDepartmentDashboard({
                   >
                     <CheckSquare className="h-4 w-4 shrink-0 text-[#9cb0c0]" />
                     <span>Approvals</span>
+                    <ApprovalsPendingBadge />
                   </button>
                 )}
                 {(portalUser?.role === 'hr_manager' ||

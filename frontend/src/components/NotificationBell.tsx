@@ -97,6 +97,71 @@ export function broadcastNotificationUnreadCount(count: number): void {
   }
 }
 
+let latestApprovalsPendingCount = 0;
+export function broadcastApprovalsPendingCount(count: number): void {
+  const safe = Math.max(0, count);
+  latestApprovalsPendingCount = safe;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<number>('avl:approvals-pending', { detail: safe }));
+  }
+}
+
+let latestProjectsUnreadCount = 0;
+export function broadcastProjectsUnreadCount(count: number): void {
+  const safe = Math.max(0, count);
+  latestProjectsUnreadCount = safe;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<number>('avl:projects-unread', { detail: safe }));
+  }
+}
+
+let latestAssignTaskUnreadCount = 0;
+export function broadcastAssignTaskUnreadCount(count: number): void {
+  const safe = Math.max(0, count);
+  latestAssignTaskUnreadCount = safe;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<number>('avl:assign-task-unread', { detail: safe }));
+  }
+}
+
+let latestDeptTasksUnreadCount = 0;
+export function broadcastDeptTasksUnreadCount(count: number): void {
+  const safe = Math.max(0, count);
+  latestDeptTasksUnreadCount = safe;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<number>('avl:dept-tasks-unread', { detail: safe }));
+  }
+}
+
+function makeLiveBadge(eventName: string, getInitial: () => number, bgCls: string) {
+  return function LiveBadge() {
+    const [count, setCount] = useState<number>(getInitial);
+    useEffect(() => {
+      setCount(getInitial());
+      const handler = (ev: Event) => {
+        const detail = (ev as CustomEvent<number>).detail;
+        if (typeof detail === 'number') setCount(Math.max(0, detail));
+      };
+      window.addEventListener(eventName, handler);
+      return () => window.removeEventListener(eventName, handler);
+    }, []);
+    if (count <= 0) return null;
+    const label = count > 99 ? '99+' : String(count);
+    return (
+      <span
+        className={`ml-auto inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-extrabold leading-none text-white shadow-sm ${bgCls}`}
+      >
+        {label}
+      </span>
+    );
+  };
+}
+
+export const ApprovalsPendingBadge = makeLiveBadge('avl:approvals-pending', () => latestApprovalsPendingCount, 'bg-[#25D366]');
+export const ProjectsUnreadBadge = makeLiveBadge('avl:projects-unread', () => latestProjectsUnreadCount, 'bg-[#25D366]');
+export const AssignTaskUnreadBadge = makeLiveBadge('avl:assign-task-unread', () => latestAssignTaskUnreadCount, 'bg-[#25D366]');
+export const DeptTasksUnreadBadge = makeLiveBadge('avl:dept-tasks-unread', () => latestDeptTasksUnreadCount, 'bg-[#25D366]');
+
 export function NotificationUnreadBadge({ compact = false }: { compact?: boolean }) {
   const [count, setCount] = useState<number>(latestNotificationUnreadCount);
   useEffect(() => {
@@ -264,9 +329,10 @@ export function NotificationBell({
   const load = useCallback(async () => {
     if (!activeUser) return;
     try {
-      const [res, chatRes] = await Promise.all([
+      const [res, chatRes, hrRes] = await Promise.all([
         api.notifications.list(),
         api.chat().catch(() => null),
+        api.hrRequests.approvals().catch(() => null),
       ]);
       const next = res.notifications;
       const prevSeen = seenIdsRef.current;
@@ -325,6 +391,46 @@ export function NotificationBell({
       setItems(next);
       setUnreadCount(res.unreadCount);
       broadcastNotificationUnreadCount(res.unreadCount);
+
+      // Real-time pending count for Approvals (Leave / Regularization / Comp-Off)
+      if (hrRes && Array.isArray(hrRes.requests)) {
+        const pendingHr = hrRes.requests.filter((r) => r.status === 'pending').length;
+        broadcastApprovalsPendingCount(pendingHr);
+      }
+
+      // Real-time unread counts for All Projects, Assign New Task & Department Tasks
+      const PROJECT_TYPES = new Set<string>([
+        'project_created',
+        'reel_delay_alert',
+        'deadline_approaching',
+        'reel_completed',
+        'reel_uploaded_done',
+        'project_completed_auto',
+        'project_completed_manual',
+      ]);
+      const ASSIGN_REVIEW_TYPES = new Set<string>([
+        'task_completed_pending_review',
+        'task_returned_for_review',
+        'task_accepted',
+        'task_approved',
+        'task_revision_required',
+        'task_rejected',
+      ]);
+      const DEPT_TASK_TYPES = new Set<string>([
+        'task_assigned',
+        'task_forwarded',
+        'task_revision_required',
+        'task_returned_for_review',
+      ]);
+      broadcastProjectsUnreadCount(
+        next.filter((n) => !n.read && (PROJECT_TYPES.has(n.type) || Boolean(n.projectId))).length
+      );
+      broadcastAssignTaskUnreadCount(
+        next.filter((n) => !n.read && Boolean(n.taskId) && ASSIGN_REVIEW_TYPES.has(n.type)).length
+      );
+      broadcastDeptTasksUnreadCount(
+        next.filter((n) => !n.read && Boolean(n.taskId) && DEPT_TASK_TYPES.has(n.type)).length
+      );
     } catch {
       // silent polling failure
     }
@@ -335,6 +441,10 @@ export function NotificationBell({
     resetSeenChatIds();
     broadcastNotificationUnreadCount(0);
     broadcastChatUnreadCount(0);
+    broadcastApprovalsPendingCount(0);
+    broadcastProjectsUnreadCount(0);
+    broadcastAssignTaskUnreadCount(0);
+    broadcastDeptTasksUnreadCount(0);
   }, [activeUser?.uid]);
 
   useEffect(() => {
