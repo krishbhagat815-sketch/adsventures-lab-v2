@@ -946,6 +946,10 @@ export const api = {
         `/api/projects/${encodeURIComponent(projectId)}/manual-complete`,
         { method: 'POST', body: JSON.stringify(body) }
       ),
+    remove: (projectId: string) =>
+      request<{ ok: boolean; deletedId: string }>(`/api/projects/${encodeURIComponent(projectId)}`, {
+        method: 'DELETE',
+      }),
   },
   holidays: {
     list: () => request<{ holidays: CompanyHolidayRecord[] }>('/api/holidays'),

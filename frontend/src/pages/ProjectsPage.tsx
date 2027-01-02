@@ -6,6 +6,7 @@ import {
   Film,
   Plus,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -64,6 +65,7 @@ export function ProjectsPage({
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [status, setStatus] = useState<ProjectStatus>('active');
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
 
   const canCreateOrEdit = user?.role === 'admin' || user?.role === 'sr_pm' || user?.role === 'jr_pm';
@@ -226,6 +228,26 @@ export function ProjectsPage({
       setFormError(err instanceof Error ? err.message : 'Unable to save project.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteProject = async (p: ProjectSummaryView) => {
+    if (!canEditProject(p)) return;
+    const confirmed = window.confirm(
+      `Delete project "${p.name}" (${p.id})?\n\nThis will remove the project and its reel/post tracking entries (and clear its scheduled upload dates from Calendar). Existing employee tasks stay preserved.`
+    );
+    if (!confirmed) return;
+    setDeletingId(p.id);
+    setError('');
+    try {
+      await api.projects.remove(p.id);
+      setProjects((prev) => prev.filter((x) => x.id !== p.id));
+      broadcastTaskSync();
+      await load(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete project.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -433,6 +455,17 @@ export function ProjectsPage({
                   >
                     <Calendar className="h-3 w-3" /> View Timeline
                   </button>
+                  {canEditProject(p) && (
+                    <button
+                      type="button"
+                      disabled={deletingId === p.id}
+                      onClick={() => void handleDeleteProject(p)}
+                      className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      {deletingId === p.id ? 'Deleting…' : 'Delete'}
+                    </button>
+                  )}
                 </div>
               </div>
             );

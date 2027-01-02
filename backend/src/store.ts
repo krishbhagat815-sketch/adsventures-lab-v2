@@ -1268,6 +1268,25 @@ export const store = {
     return project;
   },
 
+  async deleteProject(id: string): Promise<boolean> {
+    if (useFirestore && db) {
+      await db.collection('projects').doc(id).delete();
+      const reelsSnap = await db.collection('projectReels').where('projectId', '==', id).get();
+      await Promise.all(reelsSnap.docs.map((d) => d.ref.delete()));
+      return true;
+    }
+    const mdb = getMongoDb();
+    if (isMongoReady() && mdb) {
+      const res = await mdb.collection('projects').deleteOne({ _id: id as any });
+      await mdb.collection('projectReels').deleteMany({ projectId: id });
+      return res.deletedCount > 0;
+    }
+    const before = mem.projects.length;
+    mem.projects = mem.projects.filter((p) => p.id !== id);
+    mem.projectReels = mem.projectReels.filter((r) => r.projectId !== id);
+    return mem.projects.length < before;
+  },
+
   async listProjectReels(projectId?: string): Promise<ProjectReelItem[]> {
     if (useFirestore && db) {
       const col = db.collection('projectReels');

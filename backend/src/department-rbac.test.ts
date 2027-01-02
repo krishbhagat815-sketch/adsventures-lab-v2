@@ -3036,3 +3036,41 @@ test('Dynamic Dept 41: Sunday & HR-declared Holidays auto-credit Full Day; Sunda
   const delRes = await req(`/api/holidays/${holId}`, { method: 'DELETE', token: hrToken });
   assert.equal(delRes.status, 200);
 });
+
+test('Dynamic Dept 42: Delete Project removes project and child reels cleanly (VE blocked 403)', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const veToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.ve@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  const created = await req('/api/projects', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      name: 'Temp Delete Project',
+      clientName: 'Temp Client',
+      startDate: '2027-06-01',
+      productionDurationDays: 15,
+      reelCount: 2,
+      postCount: 1,
+    },
+  });
+  assert.equal(created.status, 201);
+  const pid = created.data.project.id as string;
+
+  // VE cannot delete project (403)
+  const blocked = await req(`/api/projects/${pid}`, { method: 'DELETE', token: veToken });
+  assert.equal(blocked.status, 403);
+
+  // Admin deletes project (200)
+  const del = await req(`/api/projects/${pid}`, { method: 'DELETE', token: adminToken });
+  assert.equal(del.status, 200);
+
+  // Confirm project is gone (404)
+  const after = await req(`/api/projects/${pid}`, { token: adminToken });
+  assert.equal(after.status, 404);
+});

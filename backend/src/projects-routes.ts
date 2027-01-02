@@ -1460,5 +1460,32 @@ export function createProjectsRouter(): Router {
     });
   });
 
+  // Delete Project (Admin, Sr. PM, or creator/assigned Jr. PM) — removes project & its reel tracker entries cleanly
+  router.delete('/:id', async (req, res) => {
+    const actor = req.user!;
+    const projectId = String(req.params.id);
+    const project = await store.getProject(projectId);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const allowed =
+      actor.role === 'admin' ||
+      actor.role === 'sr_pm' ||
+      (actor.role === 'jr_pm' && (project.createdByUid === actor.uid || project.assignedJrPmUid === actor.uid));
+    if (!allowed) {
+      res.status(403).json({ error: 'Only Admin, Sr. PM, or the assigned/creator Jr. PM can delete this project.' });
+      return;
+    }
+    await store.deleteProject(projectId);
+    await store.addAudit({
+      category: 'workflow',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      message: `${actor.displayName} deleted project "${project.name}" (${projectId}).`,
+    });
+    res.json({ ok: true, deletedId: projectId });
+  });
+
   return router;
 }
