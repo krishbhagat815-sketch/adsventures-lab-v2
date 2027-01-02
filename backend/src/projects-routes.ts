@@ -8,6 +8,7 @@ import {
   ProjectComputedStats,
   ProjectDelayRecord,
   ProjectManualCompletionAudit,
+  ProductionSheetRow,
   ProjectRecord,
   ProjectReelCalendarEvent,
   ProjectReelItem,
@@ -1485,6 +1486,77 @@ export function createProjectsRouter(): Router {
       message: `${actor.displayName} deleted project "${project.name}" (${projectId}).`,
     });
     res.json({ ok: true, deletedId: projectId });
+  });
+
+  // Save Production View Spreadsheet rows & PROJECT / POSTING cycle labels
+  router.put('/:id/production-sheet', async (req, res) => {
+    const actor = req.user!;
+    const projectId = String(req.params.id);
+    const project = await store.getProject(projectId);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    const canEdit =
+      actor.role === 'admin' ||
+      actor.role === 'sr_pm' ||
+      actor.role === 'jr_pm' ||
+      actor.role === 'sr_dmm' ||
+      project.assignedDmmUid === actor.uid ||
+      project.assignedSrPmUid === actor.uid ||
+      project.assignedJrPmUid === actor.uid;
+    if (!canEdit) {
+      res.status(403).json({ error: 'You do not have permission to edit the production sheet.' });
+      return;
+    }
+    const rowSchema = z.object({
+      id: z.string().min(1).max(80),
+      meetingDate: z.string().max(20).optional(),
+      projectMonth: z.string().max(20).optional(),
+      projectDateRange: z.string().max(80).optional(),
+      startedOnTime: z.enum(['', 'Yes', 'No']).optional(),
+      ifNoDate: z.string().max(20).optional(),
+      contentFloorPlan: z.enum(['', 'Yes', 'No']).optional(),
+      shooting: z.enum(['', 'Yes', 'No']).optional(),
+      pendingShoot: z.string().max(200).optional(),
+      reelsWorkProgress: z.string().max(500).optional(),
+      graphicsWorkProgress: z.string().max(500).optional(),
+      delayStatus: z.enum(['', 'On Track', 'Delay']).optional(),
+      expectedCompletionDate: z.string().max(20).optional(),
+      reasonForDelay: z.string().max(500).optional(),
+      note: z.string().max(1000).optional(),
+    });
+    const schema = z.object({
+      productionCycleLabel: z.string().max(60).optional(),
+      postingCycleLabel: z.string().max(60).optional(),
+      rows: z.array(rowSchema).max(120),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid production sheet data.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const cleanedRows: ProductionSheetRow[] = parsed.data.rows.map((r) => ({
+      ...r,
+      updatedAt: now,
+      updatedByName: actor.displayName,
+    }));
+    const updated: ProjectRecord = {
+      ...project,
+      productionCycleLabel: parsed.data.productionCycleLabel ?? project.productionCycleLabel,
+      postingCycleLabel: parsed.data.postingCycleLabel ?? project.postingCycleLabel,
+      productionSheetRows: cleanedRows,
+      updatedAt: now,
+    };
+    await store.saveProject(updated);
+    await store.addAudit({
+      category: 'workflow',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      message: `${actor.displayName} updated Production View sheet for "${project.name}" (${cleanedRows.length} rows).`,
+    });
+    res.json({ ok: true, project: updated });
   });
 
   return router;

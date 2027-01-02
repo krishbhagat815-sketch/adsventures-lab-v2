@@ -19,6 +19,7 @@ import {
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
+import { ProductionSheetTracker } from '../components/ProductionSheetTracker';
 import { RoleBadge } from '../components/RoleBadge';
 import { UserAvatar } from '../components/UserAvatar';
 import { useAuth } from '../context/AuthContext';
@@ -560,7 +561,28 @@ export function ProjectDetailsPage({
 
       {/* TAB 4: REEL PRODUCTION TRACKER */}
       {tab === 'reels' && (
-        <div className="card-surface overflow-hidden">
+        <div className="space-y-4">
+          <ProductionSheetTracker
+            project={project}
+            reels={reels}
+            canEdit={
+              Boolean(
+                user &&
+                  (user.role === 'admin' ||
+                    user.role === 'sr_pm' ||
+                    user.role === 'jr_pm' ||
+                    user.role === 'sr_dmm' ||
+                    project.assignedDmmUid === user.uid ||
+                    project.assignedSrPmUid === user.uid ||
+                    project.assignedJrPmUid === user.uid)
+              )
+            }
+            onSaved={() => {
+              broadcastTaskSync();
+              void load();
+            }}
+          />
+          <div className="card-surface overflow-hidden">
           <div className="border-b border-[#e8edf1] px-5 py-3 text-xs font-bold text-[#16232e]">
             Reel-Wise Production Tracker ({reels.length} Reels · 14 Stages)
           </div>
@@ -677,6 +699,7 @@ export function ProjectDetailsPage({
               </tbody>
             </table>
           </div>
+        </div>
         </div>
       )}
 

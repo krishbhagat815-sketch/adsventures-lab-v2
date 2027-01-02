@@ -25,6 +25,8 @@ import type {
   PayrollSlipRecord,
   PersonalCalendarNote,
   PortalType,
+  ProductionSheetRow,
+  ProjectRecord,
   RegularizationBreakEntry,
   ProjectDetailsBundle,
   ProjectManualCompletionAudit,
@@ -999,6 +1001,18 @@ export const api = {
       request<{ ok: boolean; deletedId: string }>(`/api/projects/${encodeURIComponent(projectId)}`, {
         method: 'DELETE',
       }),
+    saveProductionSheet: (
+      projectId: string,
+      body: {
+        productionCycleLabel?: string;
+        postingCycleLabel?: string;
+        rows: ProductionSheetRow[];
+      }
+    ) =>
+      request<{ ok: boolean; project: ProjectRecord }>(
+        `/api/projects/${encodeURIComponent(projectId)}/production-sheet`,
+        { method: 'PUT', body: JSON.stringify(body) }
+      ),
   },
   holidays: {
     list: () => request<{ holidays: CompanyHolidayRecord[] }>('/api/holidays'),

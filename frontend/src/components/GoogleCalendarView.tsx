@@ -12,7 +12,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { A4NoteSheetModal, A4NoteTrigger } from './A4NoteSheetModal';
 import { DateInputDMY } from './DateInputDMY';
@@ -93,7 +93,131 @@ function customEventInlineStyle(color?: string | null): React.CSSProperties | un
 }
 
 const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-const HOURS = Array.from({ length: 12 }, (_, i) => i + 9); // 09:00 .. 20:00
+const HOURS = Array.from({ length: 12 }, (_, i) => i + 9); // 09:00 .. 20:00 (legacy ref)
+const WEEK_HOURS = Array.from({ length: 24 }, (_, i) => i); // 00:00 .. 23:00 (full Google Calendar axis)
+const WEEK_HOUR_HEIGHT = 48; // px per hour
+
+function timeToMinutes(hhmm?: string | null): number | null {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+function minutesToHm(mins: number): string {
+  const clamped = Math.max(0, Math.min(1439, Math.round(mins)));
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+}
+
+function formatCompactTime(mins: number): string {
+  const h24 = Math.floor(mins / 60) % 24;
+  const m = mins % 60;
+  const suffix = h24 >= 12 ? 'pm' : 'am';
+  const h12 = h24 % 12 || 12;
+  return m === 0 ? `${h12}${suffix}` : `${h12}:${String(m).padStart(2, '0')}${suffix}`;
+}
+
+function formatCompactTimeRange(startMin: number, endMin: number): string {
+  const sSuffix = Math.floor(startMin / 60) >= 12 ? 'pm' : 'am';
+  const eSuffix = Math.floor(endMin / 60) >= 12 ? 'pm' : 'am';
+  const sH = Math.floor(startMin / 60) % 12 || 12;
+  const sM = startMin % 60;
+  const eH = Math.floor(endMin / 60) % 12 || 12;
+  const eM = endMin % 60;
+  const sPart = sM === 0 ? `${sH}` : `${sH}:${String(sM).padStart(2, '0')}`;
+  const ePart = eM === 0 ? `${eH}` : `${eH}:${String(eM).padStart(2, '0')}`;
+  if (sSuffix === eSuffix) {
+    return `${sPart} – ${ePart}${eSuffix}`;
+  }
+  return `${sPart}${sSuffix} – ${ePart}${eSuffix}`;
+}
+
+function getCurrentIstMinutes(): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date());
+  const h = Number(parts.find((p) => p.type === 'hour')?.value || 0) % 24;
+  const m = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+  return h * 60 + m;
+}
+
+function isLightHex(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 155;
+}
+
+interface PositionedWeekEvent {
+  ev: CalEvent;
+  startMin: number;
+  endMin: number;
+  topPx: number;
+  heightPx: number;
+  col: number;
+  totalCols: number;
+}
+
+/** Greedy overlap column packer matching Google Calendar's side-by-side event layout. */
+function layoutWeekDayEvents(events: CalEvent[]): PositionedWeekEvent[] {
+  const items = events
+    .map((ev) => {
+      const s = timeToMinutes(ev.startTime);
+      if (s === null) return null;
+      const rawE = timeToMinutes(ev.endTime);
+      const e = rawE !== null && rawE > s ? rawE : Math.min(1440, s + 60);
+      return { ev, startMin: s, endMin: e };
+    })
+    .filter((x): x is { ev: CalEvent; startMin: number; endMin: number } => Boolean(x))
+    .sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin);
+
+  const result: PositionedWeekEvent[] = [];
+  let cluster: { ev: CalEvent; startMin: number; endMin: number; col: number }[] = [];
+  let clusterEnd = -1;
+  let colEnds: number[] = [];
+
+  const flushCluster = () => {
+    const totalCols = Math.max(1, colEnds.length);
+    for (const c of cluster) {
+      const topPx = (c.startMin / 60) * WEEK_HOUR_HEIGHT;
+      const durationPx = ((c.endMin - c.startMin) / 60) * WEEK_HOUR_HEIGHT;
+      result.push({
+        ev: c.ev,
+        startMin: c.startMin,
+        endMin: c.endMin,
+        topPx,
+        heightPx: Math.max(24, durationPx - 2),
+        col: c.col,
+        totalCols,
+      });
+    }
+    cluster = [];
+    colEnds = [];
+    clusterEnd = -1;
+  };
+
+  for (const item of items) {
+    if (cluster.length > 0 && item.startMin >= clusterEnd) {
+      flushCluster();
+    }
+    let assignedCol = colEnds.findIndex((end) => end <= item.startMin);
+    if (assignedCol === -1) {
+      assignedCol = colEnds.length;
+      colEnds.push(item.endMin);
+    } else {
+      colEnds[assignedCol] = item.endMin;
+    }
+    cluster.push({ ...item, col: assignedCol });
+    if (item.endMin > clusterEnd) clusterEnd = item.endMin;
+  }
+  if (cluster.length > 0) flushCluster();
+  return result;
+}
 
 function toDateKey(d: Date): string {
   const y = d.getFullYear();
@@ -214,6 +338,91 @@ export function GoogleCalendarView() {
   const [dragOverSlot, setDragOverSlot] = useState<string | null>(null);
   const [savingMove, setSavingMove] = useState(false);
   const [deletingEvent, setDeletingEvent] = useState(false);
+  const [nowIstMinutes, setNowIstMinutes] = useState<number>(() => getCurrentIstMinutes());
+  const weekScrollRef = useRef<HTMLDivElement>(null);
+  const suppressClickRef = useRef<boolean>(false);
+  const [resizingEvent, setResizingEvent] = useState<{
+    ev: CalEvent;
+    payload: DragPayload;
+    edge: 'top' | 'bottom';
+    originY: number;
+    origStartMin: number;
+    origEndMin: number;
+    previewStartMin: number;
+    previewEndMin: number;
+  } | null>(null);
+  const resizingRef = useRef(resizingEvent);
+  resizingRef.current = resizingEvent;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowIstMinutes(getCurrentIstMinutes()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Live drag-to-resize from top edge (startTime) or bottom edge (endTime), snapped to 15-min steps!
+  useEffect(() => {
+    if (!resizingEvent) return;
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'ns-resize';
+
+    const onMove = (e: PointerEvent) => {
+      const cur = resizingRef.current;
+      if (!cur) return;
+      const rawDeltaMins = ((e.clientY - cur.originY) / WEEK_HOUR_HEIGHT) * 60;
+      const snappedDelta = Math.round(rawDeltaMins / 15) * 15;
+      let nextStart = cur.origStartMin;
+      let nextEnd = cur.origEndMin;
+      if (cur.edge === 'top') {
+        nextStart = Math.max(0, Math.min(cur.origEndMin - 15, cur.origStartMin + snappedDelta));
+      } else {
+        nextEnd = Math.min(1439, Math.max(cur.origStartMin + 15, cur.origEndMin + snappedDelta));
+      }
+      if (nextStart !== cur.previewStartMin || nextEnd !== cur.previewEndMin) {
+        setResizingEvent({ ...cur, previewStartMin: nextStart, previewEndMin: nextEnd });
+      }
+    };
+
+    const onUp = () => {
+      const cur = resizingRef.current;
+      setResizingEvent(null);
+      if (!cur) return;
+      if (cur.previewStartMin !== cur.origStartMin || cur.previewEndMin !== cur.origEndMin) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 120);
+        void handleRescheduleItem(
+          cur.payload,
+          cur.ev.date,
+          undefined,
+          minutesToHm(cur.previewStartMin),
+          minutesToHm(cur.previewEndMin)
+        );
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [Boolean(resizingEvent)]);
+
+  // Auto-scroll Week view to ~7:30 AM so the day opens right on 8 AM – 6 PM like Google Calendar!
+  useEffect(() => {
+    if (view !== 'week') return;
+    const el = weekScrollRef.current;
+    if (el) {
+      el.scrollTop = Math.max(0, 7.25 * WEEK_HOUR_HEIGHT);
+    }
+  }, [view]);
 
   const showToast = (text: string) => {
     setToastMsg(text);
@@ -542,7 +751,8 @@ export function GoogleCalendarView() {
     setCreateStartDate(baseDate);
     setCreateDate(baseDate);
     setCreateTime(defaultTime);
-    setCreateEndTime('');
+    const startM = timeToMinutes(defaultTime);
+    setCreateEndTime(startM !== null ? minutesToHm(Math.min(1439, startM + 60)) : '');
     setCreateTitle('');
     setCreateDesc('');
     setCreateColor(kind === 'note' ? '#0f766e' : '#1a73e8');
@@ -1313,219 +1523,398 @@ export function GoogleCalendarView() {
         </div>
       )}
 
-      {/* WEEK VIEW */}
+      {/* WEEK VIEW (Google Calendar Continuous Proportional Timeline + Horizontal Side Scroll) */}
       {view === 'week' && (
-        <div className="flex flex-1 flex-col overflow-auto">
-          <div className="min-w-[820px]">
-            <div className="sticky top-0 z-10 grid grid-cols-[64px_repeat(7,1fr)] border-b border-[#dadce0] bg-white">
-              <div className="border-r border-[#e8eaed]" />
-              {weekDays.map((wd) => (
-                <div
-                  key={wd.key}
-                  onClick={() => {
-                    setCursor(wd.date);
-                    setView('day');
-                  }}
-                  className="cursor-pointer border-r border-[#e8eaed] py-2.5 text-center last:border-r-0 hover:bg-[#f8fbff]"
-                >
-                  <div className={`text-[10.5px] font-semibold tracking-wider ${wd.isToday ? 'text-[#1a73e8]' : 'text-[#70757a]'}`}>
-                    {WEEKDAYS[wd.date.getDay()]}
-                  </div>
-                  <div
-                    className={`mx-auto mt-1 flex h-9 w-9 items-center justify-center rounded-full text-[17px] font-bold transition ${
-                      wd.isToday
-                        ? 'bg-gradient-to-br from-[#1a73e8] to-[#2563eb] text-white shadow-sm shadow-blue-500/30'
-                        : 'text-[#334155]'
-                    }`}
-                  >
-                    {wd.date.getDate()}
-                  </div>
-                </div>
-              ))}
+        <div className="relative flex flex-1 flex-col overflow-hidden">
+          {/* Quick side-scroll buttons for mouse users */}
+          <div className="flex items-center justify-between border-b border-[#e8eaed] bg-[#fafbfc] px-3 py-1.5 text-[10.5px] text-[#70757a] dark:border-[#223241] dark:bg-[#101a24] dark:text-[#94a3b8]">
+            <span>Tip: Scroll sideways or use arrows to browse Sun – Sat</span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => weekScrollRef.current?.scrollBy({ left: -320, behavior: 'smooth' })}
+                title="Scroll left"
+                aria-label="Scroll week left"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[#dce3e9] bg-white text-[#334155] transition hover:bg-[#e8f0fe] hover:text-[#1a73e8] dark:border-[#334a5e] dark:bg-[#1b2936] dark:text-[#e2e8f0] dark:hover:bg-[#24384c]"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => weekScrollRef.current?.scrollBy({ left: 320, behavior: 'smooth' })}
+                title="Scroll right"
+                aria-label="Scroll week right"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[#dce3e9] bg-white text-[#334155] transition hover:bg-[#e8f0fe] hover:text-[#1a73e8] dark:border-[#334a5e] dark:bg-[#1b2936] dark:text-[#e2e8f0] dark:hover:bg-[#24384c]"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
             </div>
-
-            {/* All-day scheduled items strip (items without startTime) */}
-            <div className="grid grid-cols-[64px_repeat(7,1fr)] border-b border-[#dadce0] bg-[#fafbfc]">
-              <div className="flex items-center justify-center border-r border-[#e8eaed] px-1 text-[10px] font-semibold text-[#70757a]">
-                ALL DAY
-              </div>
-              {weekDays.map((wd) => {
-                const list = (eventsByDate.get(wd.key) || []).filter((ev) => {
-                  const h = hourFromTime(ev.startTime);
-                  return h === null || !HOURS.includes(h);
-                });
-                const isDropTarget = dragOverDate === wd.key && !dragOverSlot;
-                return (
+          </div>
+          <div ref={weekScrollRef} className="flex-1 overflow-x-auto overflow-y-auto max-h-[700px]">
+            <div className="min-w-[1464px]">
+              {/* Sticky Day Headers + Sticky IST Corner */}
+              <div className="sticky top-0 z-30 grid grid-cols-[64px_repeat(7,minmax(200px,1fr))] border-b border-[#dadce0] bg-white dark:border-[#2a3b4c] dark:bg-[#131f2a]">
+                <div className="sticky left-0 z-40 flex items-end justify-end border-r border-[#e8eaed] bg-white pb-2 pr-2 text-[10px] font-semibold tracking-wide text-[#70757a] dark:border-[#223241] dark:bg-[#131f2a] dark:text-[#94a3b8]">
+                  IST
+                </div>
+                {weekDays.map((wd) => (
                   <div
                     key={wd.key}
-                    onDragOver={(e) => {
-                      if (!draggingItem) return;
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                      if (dragOverSlot) setDragOverSlot(null);
-                      if (dragOverDate !== wd.key) setDragOverDate(wd.key);
+                    onClick={() => {
+                      setCursor(wd.date);
+                      setView('day');
                     }}
-                    onDragLeave={() => {
-                      if (dragOverDate === wd.key) setDragOverDate(null);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const payload = parseDragPayload(e.dataTransfer.getData('text/plain'));
-                      setDragOverDate(null);
-                      setDragOverSlot(null);
-                      setDraggingItem(null);
-                      if (payload) void handleRescheduleItem(payload, wd.key, undefined, null);
-                    }}
-                    className={`min-h-[68px] space-y-1 border-r border-[#e8eaed] p-1.5 last:border-r-0 transition ${
-                      isDropTarget ? 'ring-2 ring-inset ring-[#1a73e8] bg-[#e8f0fe]/60' : ''
-                    }`}
+                    className="cursor-pointer border-r border-[#e8eaed] py-2.5 text-center last:border-r-0 hover:bg-[#f8fbff] dark:border-[#223241] dark:hover:bg-[#1b2b3a]"
                   >
-                    {list.map((ev) => {
-                      const st = eventPillStyle(ev);
-                      const customStyle = customEventInlineStyle(ev.color);
-                      const payload: DragPayload | null = ev.noteId
-                        ? { kind: 'note', id: ev.noteId }
-                        : ev.taskId
-                          ? { kind: 'task', id: ev.taskId }
-                          : ev.workflowId
-                            ? { kind: 'workflow', id: ev.workflowId }
-                            : null;
-                      const isDraggable = Boolean(ev.noteId) || (canReschedule && Boolean(payload));
-                      return (
-                        <button
-                          key={ev.id}
-                          type="button"
-                          draggable={isDraggable}
-                          onDragStart={(e) => {
-                            if (!payload || !isDraggable) return;
-                            setDraggingItem(payload);
-                            e.dataTransfer.setData('text/plain', JSON.stringify(payload));
-                            e.dataTransfer.effectAllowed = 'move';
-                          }}
-                          onDragEnd={() => {
-                            setDraggingItem(null);
-                            setDragOverDate(null);
-                            setDragOverSlot(null);
-                          }}
-                          onClick={() => setSelectedEvent(ev)}
-                          style={customStyle}
-                          title={isDraggable ? `${ev.title} — Drag into any time slot or date` : ev.title}
-                          className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-1 text-left text-[11px] font-medium ${
-                            isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
-                          } ${customStyle ? '' : st.pill}`}
-                        >
-                          <span
-                            style={ev.color ? { backgroundColor: ev.color } : undefined}
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${ev.color ? '' : st.dot}`}
-                          />
-                          <span className="truncate">
-                            {ev.startTime ? `${formatTime12(ev.startTime)}${ev.endTime ? `–${formatTime12(ev.endTime)}` : ''} · ` : ''}{ev.title}
-                          </span>
-                        </button>
-                      );
-                    })}
+                    <div
+                      className={`text-[10.5px] font-semibold tracking-wider ${
+                        wd.isToday ? 'text-[#1a73e8] dark:text-[#93c5fd]' : 'text-[#70757a] dark:text-[#94a3b8]'
+                      }`}
+                    >
+                      {WEEKDAYS[wd.date.getDay()]}
+                    </div>
+                    <div
+                      className={`mx-auto mt-1 flex h-10 w-10 items-center justify-center rounded-full text-[20px] font-semibold transition ${
+                        wd.isToday
+                          ? 'bg-[#1a73e8] text-white shadow-sm dark:bg-[#93c5fd] dark:text-[#0f172a]'
+                          : 'text-[#334155] dark:text-[#e2e8f0]'
+                      }`}
+                    >
+                      {wd.date.getDate()}
+                    </div>
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
 
-            {/* Hourly grid (supports drag & drop right into any time slot!) */}
-            {HOURS.map((hr) => {
-              const hrStr = `${String(hr).padStart(2, '0')}:00`;
-              return (
-                <div key={hr} className="grid grid-cols-[64px_repeat(7,1fr)] border-b border-[#f1f3f4]">
-                  <div className="flex items-start justify-end border-r border-[#e8eaed] pr-2 pt-1 text-[10.5px] font-medium text-[#70757a]">
-                    {hr === 12 ? '12 PM' : hr > 12 ? `${hr - 12} PM` : `${hr} AM`}
-                  </div>
-                  {weekDays.map((wd) => {
-                    const slotKey = `${wd.key}_${hrStr}`;
-                    const slotEvents = (eventsByDate.get(wd.key) || []).filter(
-                      (ev) => hourFromTime(ev.startTime) === hr
-                    );
-                    const isSlotTarget = dragOverSlot === slotKey;
-                    return (
-                      <div
-                        key={slotKey}
-                        onClick={() => openQuickCreate(wd.key, canCreate ? 'task' : 'note', hrStr)}
-                        onDragOver={(e) => {
-                          if (!draggingItem) return;
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = 'move';
-                          if (dragOverSlot !== slotKey) setDragOverSlot(slotKey);
-                          if (dragOverDate) setDragOverDate(null);
-                        }}
-                        onDragLeave={() => {
-                          if (dragOverSlot === slotKey) setDragOverSlot(null);
-                        }}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          const payload = parseDragPayload(e.dataTransfer.getData('text/plain'));
-                          setDragOverSlot(null);
-                          setDragOverDate(null);
-                          setDraggingItem(null);
-                          if (payload) void handleRescheduleItem(payload, wd.key, undefined, hrStr);
-                        }}
-                        className={`group relative min-h-[54px] cursor-pointer space-y-1 border-r border-[#eef2f6] p-1.5 transition last:border-r-0 hover:bg-[#f4f8ff] ${
-                          isSlotTarget ? 'ring-2 ring-inset ring-[#1a73e8] bg-[#e8f0fe]/70' : wd.isToday ? 'bg-[#f4f8ff]/35' : ''
-                        }`}
-                      >
-                        {slotEvents.length === 0 && (
-                          <span className="pointer-events-none hidden text-[10px] font-bold text-[#94a3b8] group-hover:block">
-                            + {formatTime12(hrStr)}
-                          </span>
-                        )}
-                        {slotEvents.map((ev) => {
-                          const st = eventPillStyle(ev);
-                          const customStyle = customEventInlineStyle(ev.color);
-                          const payload: DragPayload | null = ev.noteId
-                            ? { kind: 'note', id: ev.noteId }
-                            : ev.taskId
-                              ? { kind: 'task', id: ev.taskId }
-                              : ev.workflowId
-                                ? { kind: 'workflow', id: ev.workflowId }
-                                : null;
-                          const isDraggable = Boolean(ev.noteId) || (canReschedule && Boolean(payload));
-                          return (
-                            <button
-                              key={ev.id}
-                              type="button"
-                              draggable={isDraggable}
-                              onDragStart={(e) => {
-                                if (!payload || !isDraggable) return;
-                                setDraggingItem(payload);
-                                e.dataTransfer.setData('text/plain', JSON.stringify(payload));
-                                e.dataTransfer.effectAllowed = 'move';
-                              }}
-                              onDragEnd={() => {
-                                setDraggingItem(null);
-                                setDragOverSlot(null);
-                                setDragOverDate(null);
-                              }}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedEvent(ev);
-                              }}
-                              style={customStyle}
-                              title={`${formatTime12(ev.startTime)}${ev.endTime ? ` – ${formatTime12(ev.endTime)}` : ''} · ${ev.title} — Drag to move date or time`}
-                              className={`flex w-full items-center gap-1 truncate rounded-md border px-1.5 py-0.5 text-left text-[10.5px] font-semibold ${
-                                isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
-                              } ${customStyle ? '' : st.pill}`}
-                            >
-                              <span
-                                style={ev.color ? { backgroundColor: ev.color } : undefined}
-                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${ev.color ? '' : st.dot}`}
-                              />
-                              <span className="shrink-0 opacity-85">{formatTime12(ev.startTime)}{ev.endTime ? `–${formatTime12(ev.endTime)}` : ''}</span>
-                              <span className="truncate">{ev.title}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    );
-                  })}
+              {/* Sticky All-Day / Holidays Strip */}
+              <div className="sticky top-[78px] z-20 grid grid-cols-[64px_repeat(7,minmax(200px,1fr))] border-b border-[#dadce0] bg-[#fafbfc] dark:border-[#2a3b4c] dark:bg-[#101a24]">
+                <div className="sticky left-0 z-30 flex items-center justify-end border-r border-[#e8eaed] bg-[#fafbfc] pr-2 text-[9.5px] font-semibold text-[#70757a] dark:border-[#223241] dark:bg-[#101a24] dark:text-[#94a3b8]">
+                  ALL DAY
                 </div>
-              );
-            })}
+                {weekDays.map((wd) => {
+                  const list = (eventsByDate.get(wd.key) || []).filter(
+                    (ev) => timeToMinutes(ev.startTime) === null
+                  );
+                  const isDropTarget = dragOverDate === wd.key && !dragOverSlot;
+                  return (
+                    <div
+                      key={wd.key}
+                      onDragOver={(e) => {
+                        if (!draggingItem) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverSlot) setDragOverSlot(null);
+                        if (dragOverDate !== wd.key) setDragOverDate(wd.key);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverDate === wd.key) setDragOverDate(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const payload = parseDragPayload(e.dataTransfer.getData('text/plain'));
+                        setDragOverDate(null);
+                        setDragOverSlot(null);
+                        setDraggingItem(null);
+                        if (payload) void handleRescheduleItem(payload, wd.key, undefined, null, null);
+                      }}
+                      className={`min-h-[34px] space-y-1 border-r border-[#e8eaed] p-1 last:border-r-0 transition dark:border-[#223241] ${
+                        isDropTarget ? 'ring-2 ring-inset ring-[#1a73e8] bg-[#e8f0fe]/60 dark:bg-[#1e3a5f]/50' : ''
+                      }`}
+                    >
+                      {list.map((ev) => {
+                        const isHoliday = Boolean(ev.holidayId);
+                        const bg = ev.color || (isHoliday ? '#16a34a' : ev.noteId ? '#0f766e' : ev.sharedFromName ? '#4f46e5' : '#3b82f6');
+                        const textDark = isLightHex(bg);
+                        const payload: DragPayload | null = ev.noteId
+                          ? { kind: 'note', id: ev.noteId }
+                          : ev.taskId
+                            ? { kind: 'task', id: ev.taskId }
+                            : ev.workflowId
+                              ? { kind: 'workflow', id: ev.workflowId }
+                              : null;
+                        const isDraggable = Boolean(ev.noteId) || (canReschedule && Boolean(payload));
+                        return (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            draggable={isDraggable}
+                            onDragStart={(e) => {
+                              if (!payload || !isDraggable) return;
+                              setDraggingItem(payload);
+                              e.dataTransfer.setData('text/plain', JSON.stringify(payload));
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
+                            onDragEnd={() => {
+                              setDraggingItem(null);
+                              setDragOverDate(null);
+                              setDragOverSlot(null);
+                            }}
+                            onClick={() => setSelectedEvent(ev)}
+                            style={{ backgroundColor: bg, color: textDark ? '#0f172a' : '#ffffff' }}
+                            title={isDraggable ? `${ev.title} — Drag into any time slot or date` : ev.title}
+                            className={`flex w-full items-center truncate rounded-md px-2 py-0.5 text-left text-[11px] font-semibold shadow-sm transition hover:brightness-95 ${
+                              isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
+                            }`}
+                          >
+                            <span className="truncate">{ev.title}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Continuous 24-Hour Grid with Proportional Floating Event Blocks + Live Red Line */}
+              <div
+                className="relative grid grid-cols-[64px_repeat(7,minmax(200px,1fr))]"
+                style={{ height: WEEK_HOURS.length * WEEK_HOUR_HEIGHT }}
+              >
+                {/* Sticky Left Time Axis */}
+                <div className="sticky left-0 z-[25] border-r border-[#e8eaed] bg-white dark:border-[#223241] dark:bg-[#131f2a]">
+                  {WEEK_HOURS.map((hr) => (
+                    <div
+                      key={hr}
+                      style={{ top: hr * WEEK_HOUR_HEIGHT, height: WEEK_HOUR_HEIGHT }}
+                      className="absolute left-0 right-0 flex items-start justify-end pr-2 text-[10px] font-medium text-[#70757a] dark:text-[#94a3b8]"
+                    >
+                      {hr > 0 && (
+                        <span className="-translate-y-2 select-none">
+                          {hr === 12 ? '12 PM' : hr > 12 ? `${hr - 12} PM` : `${hr} AM`}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* 7 Day Columns */}
+                {weekDays.map((wd) => {
+                  const dayTimedEvents = layoutWeekDayEvents(eventsByDate.get(wd.key) || []);
+                  const nowTopPx = (nowIstMinutes / 60) * WEEK_HOUR_HEIGHT;
+                  return (
+                    <div
+                      key={wd.key}
+                      className={`relative border-r border-[#e8eaed] last:border-r-0 dark:border-[#223241] ${
+                        wd.isToday ? 'bg-[#f8fbff]/40 dark:bg-[#1e3a5f]/10' : ''
+                      }`}
+                    >
+                      {/* Background Drop/Click Hour Slots */}
+                      {WEEK_HOURS.map((hr) => {
+                        const hrStr = `${String(hr).padStart(2, '0')}:00`;
+                        const slotKey = `${wd.key}_${hrStr}`;
+                        const isSlotTarget = dragOverSlot === slotKey;
+                        return (
+                          <div
+                            key={hr}
+                            style={{ top: hr * WEEK_HOUR_HEIGHT, height: WEEK_HOUR_HEIGHT }}
+                            onClick={() => openQuickCreate(wd.key, canCreate ? 'task' : 'note', hrStr)}
+                            onDragOver={(e) => {
+                              if (!draggingItem) return;
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dragOverSlot !== slotKey) setDragOverSlot(slotKey);
+                              if (dragOverDate) setDragOverDate(null);
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverSlot === slotKey) setDragOverSlot(null);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              const payload = parseDragPayload(e.dataTransfer.getData('text/plain'));
+                              setDragOverSlot(null);
+                              setDragOverDate(null);
+                              setDraggingItem(null);
+                              if (!payload) return;
+                              // Preserve original duration when dragging a multi-hour event to a new hour!
+                              const src =
+                                payload.kind === 'task'
+                                  ? tasks.find((t) => t.id === payload.id)
+                                  : payload.kind === 'note'
+                                    ? personalNotes.find((n) => n.id === payload.id)
+                                    : workflows.find((w) => w.id === payload.id);
+                              const oldS = timeToMinutes(src?.startTime);
+                              const oldE = timeToMinutes(src?.endTime);
+                              const newS = timeToMinutes(hrStr);
+                              const nextEnd =
+                                newS !== null && oldS !== null && oldE !== null && oldE > oldS
+                                  ? minutesToHm(Math.min(1439, newS + (oldE - oldS)))
+                                  : null;
+                              void handleRescheduleItem(payload, wd.key, undefined, hrStr, nextEnd);
+                            }}
+                            className={`absolute left-0 right-0 cursor-pointer border-b border-[#e8eaed]/80 transition hover:bg-[#1a73e8]/5 dark:border-[#223241] dark:hover:bg-white/[0.03] ${
+                              isSlotTarget ? 'z-10 bg-[#1a73e8]/20 ring-2 ring-inset ring-[#1a73e8]' : ''
+                            }`}
+                          />
+                        );
+                      })}
+
+                      {/* Live Current-Time Red Line & Dot (IST) */}
+                      {wd.isToday && (
+                        <div
+                          style={{ top: nowTopPx }}
+                          className="pointer-events-none absolute left-0 right-0 z-20 flex items-center"
+                        >
+                          <span className="-ml-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[#ef4444] shadow-sm" />
+                          <div className="h-[2px] flex-1 bg-[#ef4444]" />
+                        </div>
+                      )}
+
+                      {/* Continuous Proportional Event Blocks */}
+                      {dayTimedEvents.map(({ ev, startMin, endMin, topPx, heightPx, col, totalCols }) => {
+                        const widthPct = 100 / totalCols;
+                        const leftPct = col * widthPct;
+                        const defaultBg = ev.noteId
+                          ? '#0d9488'
+                          : ev.sharedFromName
+                            ? '#4f46e5'
+                            : ev.category === 'shoot'
+                              ? '#5ba4e5'
+                              : '#4b9be5';
+                        const bg = ev.color || defaultBg;
+                        const textDark = isLightHex(bg);
+                        const rangeLabel = formatCompactTimeRange(startMin, endMin);
+                        const payload: DragPayload | null = ev.noteId
+                          ? { kind: 'note', id: ev.noteId }
+                          : ev.taskId
+                            ? { kind: 'task', id: ev.taskId }
+                            : ev.workflowId
+                              ? { kind: 'workflow', id: ev.workflowId }
+                              : null;
+                        const isDraggable = Boolean(ev.noteId) || (canReschedule && Boolean(payload));
+                        const isResizingThis = resizingEvent?.ev.id === ev.id;
+                        const effStartMin = isResizingThis ? resizingEvent.previewStartMin : startMin;
+                        const effEndMin = isResizingThis ? resizingEvent.previewEndMin : endMin;
+                        const effTopPx = (effStartMin / 60) * WEEK_HOUR_HEIGHT;
+                        const effHeightPx = Math.max(24, ((effEndMin - effStartMin) / 60) * WEEK_HOUR_HEIGHT - 2);
+                        const effRangeLabel = formatCompactTimeRange(effStartMin, effEndMin);
+                        const isShort = effHeightPx < 42;
+                        return (
+                          <div
+                            key={ev.id}
+                            role="button"
+                            tabIndex={0}
+                            draggable={isDraggable && !resizingEvent}
+                            onDragStart={(e) => {
+                              if (!payload || !isDraggable || resizingRef.current) {
+                                e.preventDefault();
+                                return;
+                              }
+                              setDraggingItem(payload);
+                              e.dataTransfer.setData('text/plain', JSON.stringify(payload));
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
+                            onDragEnd={() => {
+                              setDraggingItem(null);
+                              setDragOverSlot(null);
+                              setDragOverDate(null);
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (suppressClickRef.current) return;
+                              setSelectedEvent(ev);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedEvent(ev);
+                              }
+                            }}
+                            title={`${ev.title}\n${effRangeLabel}${isDraggable ? '\nDrag card to move · Drag top/bottom edge to adjust time' : ''}`}
+                            style={{
+                              top: effTopPx + 1,
+                              height: effHeightPx,
+                              left: `calc(${leftPct}% + 2px)`,
+                              width: `calc(${widthPct}% - 5px)`,
+                              backgroundColor: bg,
+                              color: textDark ? '#0f172a' : '#ffffff',
+                            }}
+                            className={`group/ev absolute flex flex-col justify-start overflow-hidden rounded-lg px-2 py-1.5 text-left shadow-sm transition-shadow ${
+                              isResizingThis
+                                ? 'z-30 shadow-xl ring-2 ring-white/90'
+                                : 'z-10 ring-1 ring-black/10 hover:z-20 hover:shadow-md hover:brightness-95'
+                            } ${isDraggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
+                          >
+                            {/* Top Resize Handle (drag up/down to adjust Start Time) */}
+                            {isDraggable && payload && (
+                              <div
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  setResizingEvent({
+                                    ev,
+                                    payload,
+                                    edge: 'top',
+                                    originY: e.clientY,
+                                    origStartMin: startMin,
+                                    origEndMin: endMin,
+                                    previewStartMin: startMin,
+                                    previewEndMin: endMin,
+                                  });
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                title="Drag to adjust start time"
+                                className="absolute left-0 right-0 top-0 z-20 flex h-2.5 cursor-ns-resize items-start justify-center pt-0.5"
+                              >
+                                <span
+                                  className={`h-1 w-8 rounded-full transition-opacity ${
+                                    textDark ? 'bg-black/35' : 'bg-white/75'
+                                  } ${isResizingThis && resizingEvent?.edge === 'top' ? 'opacity-100' : 'opacity-0 group-hover/ev:opacity-100'}`}
+                                />
+                              </div>
+                            )}
+
+                            {isShort ? (
+                              <div className="truncate text-[11px] font-semibold leading-tight">
+                                {ev.title}{' '}
+                                <span className="font-normal opacity-90">{formatCompactTime(effStartMin)}</span>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="line-clamp-2 text-[11.5px] font-bold leading-snug">
+                                  {ev.title}
+                                </div>
+                                <div className="mt-0.5 truncate text-[10.5px] font-medium opacity-90">
+                                  {effRangeLabel}
+                                </div>
+                              </>
+                            )}
+
+                            {/* Bottom Resize Handle (drag up/down to adjust End Time) */}
+                            {isDraggable && payload && (
+                              <div
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  setResizingEvent({
+                                    ev,
+                                    payload,
+                                    edge: 'bottom',
+                                    originY: e.clientY,
+                                    origStartMin: startMin,
+                                    origEndMin: endMin,
+                                    previewStartMin: startMin,
+                                    previewEndMin: endMin,
+                                  });
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                title="Drag to adjust end time"
+                                className="absolute bottom-0 left-0 right-0 z-20 flex h-2.5 cursor-ns-resize items-end justify-center pb-0.5"
+                              >
+                                <span
+                                  className={`h-1 w-8 rounded-full transition-opacity ${
+                                    textDark ? 'bg-black/35' : 'bg-white/75'
+                                  } ${isResizingThis && resizingEvent?.edge === 'bottom' ? 'opacity-100' : 'opacity-0 group-hover/ev:opacity-100'}`}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       )}

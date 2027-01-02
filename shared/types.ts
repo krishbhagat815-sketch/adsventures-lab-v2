@@ -1431,6 +1431,26 @@ export interface ProjectActivityLog {
   timestamp: string;
 }
 
+export interface ProductionSheetRow {
+  id: string;
+  meetingDate?: string; // YYYY-MM-DD
+  projectMonth?: string; // e.g. 'Nov', 'Dec', 'Jan'
+  projectDateRange?: string; // e.g. '1 nov to 14 nov'
+  startedOnTime?: '' | 'Yes' | 'No';
+  ifNoDate?: string; // YYYY-MM-DD
+  contentFloorPlan?: '' | 'Yes' | 'No';
+  shooting?: '' | 'Yes' | 'No';
+  pendingShoot?: string;
+  reelsWorkProgress?: string; // Blank = auto-computed live from project reels
+  graphicsWorkProgress?: string; // Blank = auto-computed live from project posts
+  delayStatus?: '' | 'On Track' | 'Delay';
+  expectedCompletionDate?: string; // YYYY-MM-DD
+  reasonForDelay?: string;
+  note?: string;
+  updatedAt?: string;
+  updatedByName?: string;
+}
+
 export interface ProjectRecord {
   id: string; // e.g., AVL-PRJ-2027-001
   name: string;
@@ -1444,6 +1464,10 @@ export interface ProjectRecord {
   /** Breakdown of totalReels (deliverables): reels vs posts. Optional for legacy projects. */
   reelCount?: number;
   postCount?: number;
+  /** Optional Production View spreadsheet tracker rows & cycle labels. */
+  productionCycleLabel?: string;
+  postingCycleLabel?: string;
+  productionSheetRows?: ProductionSheetRow[];
   assignedSrPmUid?: string | null;
   assignedJrPmUid?: string | null;
   assignedDmmUid?: string | null;
