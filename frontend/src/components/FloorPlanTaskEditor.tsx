@@ -42,6 +42,7 @@ export function FloorPlanTaskEditor({
   const [drafts, setDrafts] = useState<Record<string, DraftRow>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [projectMissing, setProjectMissing] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
 
   const buildDrafts = (sorted: ProjectReelItem[]): Record<string, DraftRow> => {
@@ -59,13 +60,20 @@ export function FloorPlanTaskEditor({
   const loadReels = useCallback(async () => {
     setLoading(true);
     setError('');
+    setProjectMissing(false);
     try {
       const bundle = await api.projects.get(projectId);
       const sorted = [...(bundle.reels || [])].sort((a, b) => a.reelNumber - b.reelNumber);
       setReels(sorted);
       setDrafts(buildDrafts(sorted));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to load project reels/posts.');
+      const msg = e instanceof Error ? e.message : 'Unable to load project reels/posts.';
+      if (/not found|404/i.test(msg)) {
+        setProjectMissing(true);
+        setReels([]);
+      } else {
+        setError(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -127,33 +135,39 @@ export function FloorPlanTaskEditor({
   const pct = total > 0 ? Math.round((namedCount / total) * 100) : 0;
 
   return (
-    <div className="mt-4 space-y-3 rounded-xl border border-[#d2e3fc] bg-[#f4f8ff]/80 p-4">
+    <div className="mt-4 space-y-3 rounded-xl border border-[#d2e3fc] bg-[#f4f8ff] p-4 dark:border-[#334a5e] dark:bg-[#182634]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#16232e]">
-            <Film className="h-3.5 w-3.5 text-[#1967d2]" />
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#16232e] dark:text-[#f1f5f9]">
+            <Film className="h-3.5 w-3.5 text-[#1967d2] dark:text-[#60a5fa]" />
             <span>Floor Plan — Reel &amp; Post Names</span>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
-                allNamed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-              }`}
-            >
-              {namedCount} / {total} Named
-            </span>
+            {!projectMissing && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                  allNamed
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200'
+                }`}
+              >
+                {namedCount} / {total} Named
+              </span>
+            )}
             {scheduledCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#f3e8fd] px-2 py-0.5 text-[10.5px] font-bold text-[#7627bb]">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#f3e8fd] px-2 py-0.5 text-[10.5px] font-bold text-[#7627bb] dark:bg-purple-500/20 dark:text-purple-200">
                 <Calendar className="h-3 w-3" /> {scheduledCount} on Calendar
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-[11px] text-[#556776]">
+          <p className="mt-0.5 text-[11px] text-[#556776] dark:text-[#94a3b8]">
             {projectName ? `Project: ${projectName} · ` : ''}
-            {editable
-              ? 'Enter a name/topic for every reel & post. Any Upload Date you pick syncs automatically to the Calendar.'
-              : 'Submitted Floor Plan reel & post names with scheduled upload dates.'}
+            {projectMissing
+              ? 'Linked project is no longer available (it may have been deleted).'
+              : editable
+                ? 'Enter a name/topic for every reel & post. Any Upload Date you pick syncs automatically to the Calendar.'
+                : 'Submitted Floor Plan reel & post names with scheduled upload dates.'}
           </p>
         </div>
-        {editable && total > 0 && (
+        {editable && !projectMissing && total > 0 && (
           <button
             type="button"
             disabled={saving || loading}
@@ -187,9 +201,13 @@ export function FloorPlanTaskEditor({
       )}
 
       {loading ? (
-        <div className="py-4 text-center text-xs text-[#738391]">Loading project reels &amp; posts…</div>
+        <div className="py-4 text-center text-xs text-[#738391] dark:text-[#94a3b8]">Loading project reels &amp; posts…</div>
+      ) : projectMissing ? (
+        <div className="rounded-lg border border-[#dce3e9] bg-white/70 px-3.5 py-2.5 text-xs font-medium text-[#556776] dark:border-[#334a5e] dark:bg-[#13202c] dark:text-[#cbd5e1]">
+          This project was removed from All Projects, so its reel/post slots are no longer available. Task history remains safely preserved.
+        </div>
       ) : total === 0 ? (
-        <div className="py-3 text-center text-xs text-[#738391]">No reel/post slots found for this project.</div>
+        <div className="py-3 text-center text-xs text-[#738391] dark:text-[#94a3b8]">No reel/post slots found for this project.</div>
       ) : (
         <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
           {reels.map((r) => {
