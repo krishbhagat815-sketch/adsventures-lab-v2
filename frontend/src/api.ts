@@ -778,6 +778,7 @@ export const api = {
       subType?: string;
       requestedIn?: string;
       requestedOut?: string;
+      requestedBreakMinutes?: number;
       hours?: number;
       reason: string;
     }) => request<{ request: HrRequestRecord }>('/api/hr-requests', { method: 'POST', body: JSON.stringify(body) }),

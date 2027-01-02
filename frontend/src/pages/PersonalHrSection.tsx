@@ -20,6 +20,7 @@ export function HrRequestFormPage({ type }: { type: HrRequestType }) {
   const [subType, setSubType] = useState(type === 'leave' ? 'Casual Leave' : 'Missed Punch');
   const [requestedIn, setRequestedIn] = useState('09:30');
   const [requestedOut, setRequestedOut] = useState('18:30');
+  const [requestedBreakStr, setRequestedBreakStr] = useState('');
   const [hours, setHours] = useState(4);
   const [reason, setReason] = useState('');
   const [msg, setMsg] = useState('');
@@ -59,10 +60,15 @@ export function HrRequestFormPage({ type }: { type: HrRequestType }) {
         subType: type !== 'comp_off' ? subType : undefined,
         requestedIn: type === 'regularization' ? requestedIn : undefined,
         requestedOut: type === 'regularization' ? requestedOut : undefined,
+        requestedBreakMinutes:
+          type === 'regularization' && requestedBreakStr.trim() !== ''
+            ? Math.max(0, Math.min(480, Math.floor(Number(requestedBreakStr) || 0)))
+            : undefined,
         hours: type === 'comp_off' ? Number(hours) : undefined,
         reason: reason.trim(),
       });
       setReason('');
+      setRequestedBreakStr('');
       setMsg(`${title} submitted and sent to HR & Attendance Approvals.`);
       broadcastTaskSync();
       await load();
@@ -119,6 +125,18 @@ export function HrRequestFormPage({ type }: { type: HrRequestType }) {
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Requested OUT</label>
                 <input type="time" value={requestedOut} onChange={(e) => setRequestedOut(e.target.value)} className="field-input text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#556776]">Break (mins)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={480}
+                  placeholder="e.g. 30, 45, 60"
+                  value={requestedBreakStr}
+                  onChange={(e) => setRequestedBreakStr(e.target.value.replace(/^0+(?=\d)/, ''))}
+                  className="field-input text-xs"
+                />
               </div>
             </>
           )}
@@ -179,7 +197,16 @@ export function HrRequestFormPage({ type }: { type: HrRequestType }) {
                       {r.date}{r.endDate && r.endDate !== r.date ? ` → ${r.endDate}` : ''}
                     </td>
                     <td className="px-3 py-3 text-[#4c5e6d]">
-                      {r.type === 'regularization' && `${r.requestedIn || '—'} – ${r.requestedOut || '—'}`}
+                      {r.type === 'regularization' && (
+                        <span>
+                          {r.requestedIn || '—'} – {r.requestedOut || '—'}
+                          {(r.requestedBreakMinutes ?? 0) > 0 && (
+                            <span className="ml-1.5 rounded bg-[#f1f5f9] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#334656]">
+                              Break: {r.requestedBreakMinutes}m
+                            </span>
+                          )}
+                        </span>
+                      )}
                       {r.type === 'leave' && (r.subType || 'Leave')}
                       {r.type === 'comp_off' && `${r.hours || 0}h extra`}
                     </td>
@@ -387,6 +414,12 @@ export function HrApprovalsPage() {
                     <td className="px-3 py-3 capitalize font-medium text-[#2c3f4e]">
                       {r.type.replace(/_/g, ' ')}
                       {r.subType && <div className="text-[10.5px] font-normal text-[#738391]">{r.subType}</div>}
+                      {r.type === 'regularization' && (r.requestedIn || r.requestedOut || (r.requestedBreakMinutes ?? 0) > 0) && (
+                        <div className="mt-0.5 text-[10.5px] font-normal normal-case text-[#738391]">
+                          {r.requestedIn || '—'} – {r.requestedOut || '—'}
+                          {(r.requestedBreakMinutes ?? 0) > 0 ? ` · Break: ${r.requestedBreakMinutes}m` : ''}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-3 text-xs text-[#4c5e6d]">
                       {r.date}{r.endDate && r.endDate !== r.date ? ` → ${r.endDate}` : ''}

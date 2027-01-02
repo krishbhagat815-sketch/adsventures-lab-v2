@@ -5184,6 +5184,7 @@ app.post('/api/hr-requests', async (req, res) => {
     subType: z.string().max(60).optional(),
     requestedIn: z.string().max(20).optional(),
     requestedOut: z.string().max(20).optional(),
+    requestedBreakMinutes: z.number().int().min(0).max(480).optional(),
     hours: z.number().min(0.5).max(24).optional(),
     reason: z.string().min(3).max(500),
   });
@@ -5206,6 +5207,7 @@ app.post('/api/hr-requests', async (req, res) => {
     subType: parsed.data.subType,
     requestedIn: parsed.data.requestedIn,
     requestedOut: parsed.data.requestedOut,
+    requestedBreakMinutes: parsed.data.requestedBreakMinutes,
     hours: parsed.data.hours,
     reason: parsed.data.reason.trim(),
     createdAt: now,

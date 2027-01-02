@@ -15,6 +15,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
+  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -37,6 +38,11 @@ function formatDuration(mins: number) {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function formatDMY(iso: string) {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
 }
 
 const STAGE_INDEX: Record<string, number> = {
@@ -71,6 +77,7 @@ export function DashboardPage({
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
   const [attendanceHistory, setAttendanceHistory] = useState<AttendanceRecord[]>([]);
   const [activityTab, setActivityTab] = useState<(typeof ACTIVITY_TABS)[number]>('Time');
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [punching, setPunching] = useState(false);
   const [error, setError] = useState('');
 
@@ -277,20 +284,44 @@ export function DashboardPage({
     return out;
   }, [activityTab, attendance, attendanceHistory, analytics, workflows, tasks]);
 
+  const activeDay = useMemo(() => {
+    if (selectedDayKey) {
+      const match = weeklyData.find((d) => d.dateKey === selectedDayKey);
+      if (match) return match;
+    }
+    return weeklyData.find((d) => d.isToday) || weeklyData[weeklyData.length - 1];
+  }, [weeklyData, selectedDayKey]);
+
+  const isViewingToday = !activeDay || activeDay.isToday;
+
   const weeklyTotalLabel = useMemo(() => {
-    const sum = weeklyData.reduce((s, d) => s + d.value, 0);
-    if (activityTab === 'Time') return formatDuration(sum);
-    return String(sum);
-  }, [activityTab, weeklyData]);
+    const val = activeDay?.value || 0;
+    if (activityTab === 'Time') return formatDuration(val);
+    return String(val);
+  }, [activityTab, activeDay]);
+
+  const dayCaption = isViewingToday
+    ? 'today'
+    : `${activeDay.day} · ${formatDMY(activeDay.dateKey)}`;
 
   const weeklySubLabel =
     activityTab === 'Time'
-      ? 'Hours logged\nthis week'
+      ? `Hours logged\n${dayCaption}`
       : activityTab === 'Activity'
-        ? 'Events logged\nthis week'
+        ? `Events logged\n${dayCaption}`
         : activityTab === 'Approved'
-          ? 'Approved items\nthis week'
-          : 'Assets uploaded\nthis week';
+          ? `Approved items\n${dayCaption}`
+          : `Assets uploaded\n${dayCaption}`;
+
+  const handleChartDayClick = (state: { activeLabel?: string | number; activePayload?: Array<{ payload?: { dateKey?: string; isToday?: boolean } }> } | null) => {
+    if (!state) return;
+    const payload = state.activePayload?.[0]?.payload;
+    const row = payload?.dateKey
+      ? payload
+      : weeklyData.find((d) => d.day === String(state.activeLabel || ''));
+    if (!row?.dateKey) return;
+    setSelectedDayKey((prev) => (row.isToday || prev === row.dateKey ? null : row.dateKey || null));
+  };
 
   const statusPillLabel =
     attendance?.status === 'in'
@@ -523,11 +554,21 @@ export function DashboardPage({
 
         {/* Card 3: Activity (with 4 pill tabs & 7-day chart) */}
         <section className="card-surface flex flex-col p-5 lg:col-span-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h3 className="text-[14px] font-bold text-[#16232e]">Activity</h3>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#e3e9ee] bg-[#fafbfc] px-2.5 py-0.5 text-[10.5px] font-medium text-[#5a6c7a]">
-              <Calendar className="h-3 w-3" /> last 7 days
-            </span>
+            {!isViewingToday ? (
+              <button
+                type="button"
+                onClick={() => setSelectedDayKey(null)}
+                className="inline-flex items-center gap-1 rounded-full border border-[#60a5fa]/40 bg-[#60a5fa]/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-[#2563eb] transition hover:bg-[#60a5fa]/25 dark:text-[#93c5fd]"
+              >
+                Today ↺
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#e3e9ee] bg-[#fafbfc] px-2.5 py-0.5 text-[10.5px] font-medium text-[#5a6c7a]">
+                <Calendar className="h-3 w-3" /> last 7 days
+              </span>
+            )}
           </div>
 
           <div className="mt-3 flex items-baseline gap-2.5">
@@ -560,7 +601,12 @@ export function DashboardPage({
             )}
             <div className="mt-2 h-32 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={weeklyData} margin={{ top: 8, right: 2, left: 2, bottom: 0 }}>
+                <BarChart
+                  data={weeklyData}
+                  margin={{ top: 8, right: 2, left: 2, bottom: 0 }}
+                  style={{ cursor: 'pointer' }}
+                  onClick={(state) => handleChartDayClick(state)}
+                >
                   <XAxis
                     dataKey="day"
                     axisLine={false}
@@ -581,7 +627,7 @@ export function DashboardPage({
                     itemStyle={{ color: '#f8fafc', fontWeight: 700 }}
                     labelFormatter={(_label, payload) => {
                       const row = payload?.[0]?.payload as { day?: string; dateKey?: string } | undefined;
-                      return row?.dateKey ? `${row.day} · ${row.dateKey}` : String(_label || '');
+                      return row?.dateKey ? `${row.day} · ${formatDMY(row.dateKey)}` : String(_label || '');
                     }}
                     formatter={(value: number | string) => {
                       const n = Number(value) || 0;
@@ -591,13 +637,27 @@ export function DashboardPage({
                   />
                   <Bar
                     dataKey="value"
-                    fill="#5b82a6"
+                    cursor="pointer"
                     radius={[5, 5, 2, 2]}
                     minPointSize={3}
-                  />
+                  >
+                    {weeklyData.map((entry) => {
+                      const isSelected = activeDay?.dateKey === entry.dateKey;
+                      return (
+                        <Cell
+                          key={entry.dateKey}
+                          fill={isSelected ? '#60a5fa' : '#5b82a6'}
+                          fillOpacity={isSelected ? 1 : 0.55}
+                        />
+                      );
+                    })}
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
+            <p className="mt-1 text-center text-[10px] text-[#738391]">
+              {isViewingToday ? 'Click any bar to view that day' : 'Click same bar or Today to reset'}
+            </p>
           </div>
         </section>
       </div>

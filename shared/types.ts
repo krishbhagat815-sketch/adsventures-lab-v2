@@ -1078,6 +1078,7 @@ export interface HrRequestRecord {
   subType?: string; // e.g., Sick Leave, Casual Leave, Paid Leave
   requestedIn?: string; // Regularization IN time
   requestedOut?: string; // Regularization OUT time
+  requestedBreakMinutes?: number; // Regularization Break duration (minutes)
   hours?: number; // Comp-off hours
   reason: string;
   reviewedByUid?: string | null;
