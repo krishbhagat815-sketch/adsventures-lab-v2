@@ -1570,8 +1570,39 @@ userRouter.get('/notifications', async (req, res) => {
 
 app.use('/api/user', userRouter);
 
+// Live in-memory Online/Offline presence tracker (zero DB bloat, updates on every active API call!)
+const ONLINE_WINDOW_MS = 20_000;
+const userPresence = new Map<string, { lastSeenMs: number; online: boolean }>();
+
+function markUserOnline(uid?: string | null) {
+  if (!uid) return;
+  userPresence.set(uid, { lastSeenMs: Date.now(), online: true });
+}
+
+function markUserOffline(uid?: string | null) {
+  if (!uid) return;
+  const prev = userPresence.get(uid);
+  userPresence.set(uid, { lastSeenMs: prev?.lastSeenMs || Date.now(), online: false });
+}
+
+function getUserPresence(uid: string): { online: boolean; lastSeenAt: string | null } {
+  const entry = userPresence.get(uid);
+  if (!entry) return { online: false, lastSeenAt: null };
+  const isOnline = entry.online && Date.now() - entry.lastSeenMs <= ONLINE_WINDOW_MS;
+  return {
+    online: isOnline,
+    lastSeenAt: new Date(entry.lastSeenMs).toISOString(),
+  };
+}
+
 // Authenticated shared operational routes (valid bearer token required; NO silent admin fallback)
 app.use('/api', requireAuth);
+app.use('/api', (req, _res, next) => {
+  if (req.user?.uid && req.path !== '/chat/offline') {
+    markUserOnline(req.user.uid);
+  }
+  next();
+});
 
 // Complete Project Management & 15-Day Production Tracking System
 app.use('/api/projects', createProjectsRouter());
@@ -4921,13 +4952,18 @@ app.get('/api/chat', async (req, res) => {
   // so HR & HR-enabled employees can message Admin directly.
   const chatEnabledUsers = allUsers.filter((u) => u.active && isChatEnabled(u));
   const enabledMemberUids = chatEnabledUsers.map((u) => u.uid);
-  const enabledMembers = chatEnabledUsers.map((u) => ({
-    uid: u.uid,
-    displayName: u.displayName,
-    role: u.role,
-    designation: u.designation,
-    avatarUrl: u.avatarUrl || null,
-  }));
+  const enabledMembers = chatEnabledUsers.map((u) => {
+    const presence = getUserPresence(u.uid);
+    return {
+      uid: u.uid,
+      displayName: u.displayName,
+      role: u.role,
+      designation: u.designation,
+      avatarUrl: u.avatarUrl || null,
+      online: presence.online,
+      lastSeenAt: presence.lastSeenAt,
+    };
+  });
 
   if (!enabled) {
     res.json({
@@ -5427,6 +5463,12 @@ app.delete('/api/chat/messages/:id', async (req, res) => {
   const updated: ChatMessage = { ...msg, deletedForUids: deletedFor };
   await store.saveChatMessage(updated);
   res.json({ ok: true, scope: 'me', deletedId: msg.id });
+});
+
+app.post('/api/chat/offline', (req, res) => {
+  const actor = req.user!;
+  markUserOffline(actor.uid);
+  res.json({ ok: true });
 });
 
 app.post('/api/chat/read', async (req, res) => {

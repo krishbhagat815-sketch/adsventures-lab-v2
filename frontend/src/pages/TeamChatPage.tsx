@@ -1,5 +1,7 @@
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Ban,
   Check,
   CheckCheck,
@@ -15,6 +17,7 @@ import {
   Radio,
   RefreshCw,
   Reply,
+  Search,
   Send,
   Smile,
   Star,
@@ -38,13 +41,54 @@ function dmThreadId(a: string, b: string) {
   return `dm_${[a, b].sort().join('__')}`;
 }
 
+function formatLastSeen(iso?: string | null): string {
+  if (!iso) return 'Offline';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Offline';
+  const now = new Date();
+  const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (sameDay(d, now)) return `Offline · last seen today at ${timeStr}`;
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (sameDay(d, yesterday)) return `Offline · last seen yesterday at ${timeStr}`;
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  return `Offline · last seen ${dd}/${mm}/${d.getFullYear()}`;
+}
+
+function renderHighlightedText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(${escaped})`, 'gi');
+  const parts = text.split(regex);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className="rounded bg-amber-300/90 px-0.5 text-[#111827] dark:bg-amber-400/85 dark:text-[#0b131b]">
+        {part}
+      </mark>
+    ) : (
+      part
+    )
+  );
+}
+
 export function TeamChatPage() {
   const { user, users, refreshData } = useAuth();
   const [chatEnabled, setChatEnabled] = useState(false);
   const [canManageChat, setCanManageChat] = useState(false);
   const [enabledMemberUids, setEnabledMemberUids] = useState<string[]>([]);
   const [enabledMembers, setEnabledMembers] = useState<
-    { uid: string; displayName: string; role: string; designation?: string; avatarUrl?: string | null }[]
+    {
+      uid: string;
+      displayName: string;
+      role: string;
+      designation?: string;
+      avatarUrl?: string | null;
+      online?: boolean;
+      lastSeenAt?: string | null;
+    }[]
   >([]);
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -83,8 +127,12 @@ export function TeamChatPage() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [showStarred, setShowStarred] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [showInChatSearch, setShowInChatSearch] = useState(false);
+  const [inChatSearch, setInChatSearch] = useState('');
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
 
   const msgEndRef = useRef<HTMLDivElement>(null);
+  const inChatSearchInputRef = useRef<HTMLInputElement>(null);
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const toastTimerRef = useRef<number | null>(null);
   const prevMsgCountRef = useRef<number>(0);
@@ -201,6 +249,11 @@ export function TeamChatPage() {
         setShowManageMembers(false);
         return;
       }
+      if (selectedThread && showInChatSearch) {
+        setShowInChatSearch(false);
+        setInChatSearch('');
+        return;
+      }
       if (selectedThread && replyingByThread[selectedThread.id]) {
         setReplyingForThread(selectedThread.id, null);
         return;
@@ -230,6 +283,7 @@ export function TeamChatPage() {
     showNewGroup,
     showManageMembers,
     selectedThread,
+    showInChatSearch,
     replyingByThread,
     setReplyingForThread,
     selectThread,
@@ -345,10 +399,60 @@ export function TeamChatPage() {
     [groups, search]
   );
 
+  // Notify backend immediately when user closes tab/window so status flips to Offline right away
+  useEffect(() => {
+    const onUnload = () => {
+      api.chatOffline().catch(() => {});
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, []);
+
+  // Reset in-chat search when switching threads
+  useEffect(() => {
+    setShowInChatSearch(false);
+    setInChatSearch('');
+    setActiveMatchIdx(0);
+  }, [selectedThread?.id]);
+
+  // Auto-focus in-chat search bar when opened
+  useEffect(() => {
+    if (showInChatSearch) {
+      window.setTimeout(() => inChatSearchInputRef.current?.focus(), 40);
+    }
+  }, [showInChatSearch]);
+
   const activeMessages = useMemo(
     () => (selectedThread ? messages.filter((m) => m.threadId === selectedThread.id) : []),
     [messages, selectedThread]
   );
+
+  // Real-time search matches inside the currently open conversation
+  const searchMatchedIds = useMemo(() => {
+    const q = inChatSearch.trim().toLowerCase();
+    if (!q) return [];
+    return activeMessages
+      .filter((m) => !m.deletedForEveryone && m.text.toLowerCase().includes(q))
+      .map((m) => m.id);
+  }, [activeMessages, inChatSearch]);
+
+  const activePeerPresence = useMemo(() => {
+    if (!selectedThread || !selectedThread.id.startsWith('dm_') || !user) return null;
+    const otherUid = selectedThread.id.slice(3).split('__').find((id) => id !== user.uid);
+    const peer = enabledMembers.find((u) => u.uid === otherUid);
+    if (!peer) return { online: false, lastSeenAt: null };
+    return { online: Boolean(peer.online), lastSeenAt: peer.lastSeenAt || null };
+  }, [selectedThread, user, enabledMembers]);
+
+  const activeGroupOnlineCount = useMemo(() => {
+    if (!selectedThread || selectedThread.id.startsWith('dm_')) return 0;
+    const grp = groups.find((g) => g.id === selectedThread.id);
+    if (!grp) return 0;
+    return grp.memberUids.filter((uid) => {
+      if (uid === user?.uid) return true;
+      return Boolean(enabledMembers.find((u) => u.uid === uid)?.online);
+    }).length;
+  }, [selectedThread, groups, enabledMembers, user?.uid]);
 
   const pinnedMessages = useMemo(
     () => activeMessages.filter((m) => Boolean(m.pinnedAt) && !m.deletedForEveryone),
@@ -381,6 +485,28 @@ export function TeamChatPage() {
     setHighlightedMsgId(msgId);
     window.setTimeout(() => setHighlightedMsgId((cur) => (cur === msgId ? null : cur)), 1800);
   }, []);
+
+  // Jump to the newest matching message while typing in real-time in-chat search
+  useEffect(() => {
+    if (searchMatchedIds.length === 0) {
+      setActiveMatchIdx(0);
+      return;
+    }
+    const lastIdx = searchMatchedIds.length - 1;
+    setActiveMatchIdx(lastIdx);
+    const targetId = searchMatchedIds[lastIdx];
+    msgRefs.current[targetId]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [searchMatchedIds.length, inChatSearch]);
+
+  const jumpToSearchMatch = (direction: 'prev' | 'next') => {
+    if (searchMatchedIds.length === 0) return;
+    const nextIdx =
+      direction === 'prev'
+        ? (activeMatchIdx - 1 + searchMatchedIds.length) % searchMatchedIds.length
+        : (activeMatchIdx + 1) % searchMatchedIds.length;
+    setActiveMatchIdx(nextIdx);
+    scrollToMessage(searchMatchedIds[nextIdx]);
+  };
 
   const openMessageMenu = (e: React.MouseEvent, msg: ChatMessage) => {
     e.preventDefault();
@@ -926,12 +1052,10 @@ export function TeamChatPage() {
                         <span className={`truncate text-[12.5px] font-bold ${unread > 0 ? 'text-[#0b1926]' : 'text-[#16232e]'}`}>
                           {c.displayName}
                         </span>
-                        {last ? (
+                        {last && (
                           <span className={`shrink-0 text-[10px] ${unread > 0 ? 'font-bold text-[#15803d]' : 'text-[#7c8c99]'}`}>
                             {new Date(last.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })}
                           </span>
-                        ) : (
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-[#249a62]" />
                         )}
                       </div>
                       <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-[#7c8c99]">
@@ -967,22 +1091,119 @@ export function TeamChatPage() {
 
         {/* Right chat pane */}
         <section className="flex flex-col bg-[#f8fafb] lg:col-span-9">
-          <div className="border-b border-[#e3e9ee] bg-white px-5 py-3.5">
+          <div className="border-b border-[#e3e9ee] bg-white px-5 py-3.5 dark:border-[#2a3b4c] dark:bg-[#16232e]">
             {selectedThread ? (
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-[13.5px] font-bold text-[#16232e]">{selectedThread.title}</div>
-                  <div className="text-[11px] text-[#738391]">{selectedThread.subtitle}</div>
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-[13.5px] font-bold text-[#16232e] dark:text-white">{selectedThread.title}</div>
+                    {activePeerPresence ? (
+                      activePeerPresence.online ? (
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                          <span>Online</span>
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 text-[11px] text-[#738391] dark:text-[#94a3b8]">
+                          {formatLastSeen(activePeerPresence.lastSeenAt)}
+                        </div>
+                      )
+                    ) : (
+                      <div className="mt-0.5 text-[11px] text-[#738391] dark:text-[#94a3b8]">
+                        {selectedThread.subtitle}
+                        {activeGroupOnlineCount > 0 && (
+                          <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                            {' '}· {activeGroupOnlineCount} online
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowInChatSearch((v) => {
+                          if (v) setInChatSearch('');
+                          return !v;
+                        });
+                      }}
+                      title="Search messages"
+                      aria-label="Search messages"
+                      className={`rounded-lg p-1.5 transition ${
+                        showInChatSearch
+                          ? 'bg-[#e8f0f6] text-[#2563eb] dark:bg-[#243442] dark:text-[#60a5fa]'
+                          : 'text-[#738391] hover:bg-[#f1f5f9] hover:text-[#16232e] dark:hover:bg-[#243442] dark:hover:text-white'
+                      }`}
+                    >
+                      <Search className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectThread(null)}
+                      title="Close chat (Esc)"
+                      aria-label="Close chat"
+                      className="rounded-lg p-1.5 text-[#738391] transition hover:bg-[#f1f5f9] hover:text-[#16232e] dark:hover:bg-[#243442] dark:hover:text-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => selectThread(null)}
-                  title="Close chat (Esc)"
-                  aria-label="Close chat"
-                  className="rounded-lg p-1.5 text-[#738391] transition hover:bg-[#f1f5f9] hover:text-[#16232e]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+
+                {/* Real-time WhatsApp-style in-chat Search bar */}
+                {showInChatSearch && (
+                  <div className="flex items-center gap-2 rounded-full border border-[#dce3e9] bg-[#f8fafb] px-3 py-1.5 dark:border-[#334a5e] dark:bg-[#111c26]">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-[#738391]" />
+                    <input
+                      ref={inChatSearchInputRef}
+                      type="text"
+                      value={inChatSearch}
+                      onChange={(e) => setInChatSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          jumpToSearchMatch(e.shiftKey ? 'next' : 'prev');
+                        }
+                      }}
+                      placeholder="Search in this chat..."
+                      className="min-w-0 flex-1 bg-transparent text-[12px] text-[#16232e] placeholder:text-[#8c9aa6] focus:outline-none dark:text-white"
+                    />
+                    {inChatSearch.trim() && (
+                      <span className="shrink-0 text-[10.5px] font-semibold tabular-nums text-[#738391]">
+                        {searchMatchedIds.length > 0 ? `${activeMatchIdx + 1}/${searchMatchedIds.length}` : '0 found'}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={searchMatchedIds.length === 0}
+                      onClick={() => jumpToSearchMatch('prev')}
+                      title="Previous match"
+                      className="rounded p-0.5 text-[#738391] hover:bg-[#e2e8ef] disabled:opacity-35 dark:hover:bg-[#243442]"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={searchMatchedIds.length === 0}
+                      onClick={() => jumpToSearchMatch('next')}
+                      title="Next match"
+                      className="rounded p-0.5 text-[#738391] hover:bg-[#e2e8ef] disabled:opacity-35 dark:hover:bg-[#243442]"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInChatSearch('');
+                        setShowInChatSearch(false);
+                      }}
+                      title="Close search"
+                      className="rounded p-0.5 text-[#738391] hover:bg-[#e2e8ef] dark:hover:bg-[#243442]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="text-[12.5px] text-[#738391]">Choose a colleague or a group to start messaging.</div>
@@ -1126,7 +1347,11 @@ export function TeamChatPage() {
                                 <span>This message was deleted</span>
                               </div>
                             ) : (
-                              <div className="whitespace-pre-wrap break-words pr-4">{m.text}</div>
+                              <div className="whitespace-pre-wrap break-words pr-4">
+                                {showInChatSearch && inChatSearch.trim()
+                                  ? renderHighlightedText(m.text, inChatSearch)
+                                  : m.text}
+                              </div>
                             )}
 
                             <div className={`mt-1 flex items-center justify-end gap-1 text-[9.5px] ${mine && !isDeleted ? 'text-white/75' : 'text-[#8c9aa6]'}`}>

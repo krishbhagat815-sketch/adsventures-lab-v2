@@ -3284,4 +3284,20 @@ test('Dynamic Dept 44: WhatsApp-style Chat actions (reply, react, pin, star, for
   assert.equal(delAll.status, 200);
   assert.equal(delAll.data.message.deletedForEveryone, true);
   assert.equal(delAll.data.message.text, '');
+
+  // 9. Live Online / Offline presence & Last Seen
+  const chatOnline = await req('/api/chat', { token: gdToken });
+  const veOnlineEntry = (chatOnline.data.enabledMembers as { uid: string; online: boolean; lastSeenAt: string | null }[])
+    .find((m) => m.uid === 'u_jr_ve');
+  assert.equal(veOnlineEntry?.online, true);
+  assert.ok(veOnlineEntry?.lastSeenAt);
+
+  const offRes = await req('/api/chat/offline', { method: 'POST', token: veToken });
+  assert.equal(offRes.status, 200);
+
+  const chatOffline = await req('/api/chat', { token: gdToken });
+  const veOfflineEntry = (chatOffline.data.enabledMembers as { uid: string; online: boolean; lastSeenAt: string | null }[])
+    .find((m) => m.uid === 'u_jr_ve');
+  assert.equal(veOfflineEntry?.online, false);
+  assert.ok(veOfflineEntry?.lastSeenAt);
 });

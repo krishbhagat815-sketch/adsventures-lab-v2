@@ -752,10 +752,14 @@ export const api = {
         role: Role;
         designation?: string;
         avatarUrl?: string | null;
+        online?: boolean;
+        lastSeenAt?: string | null;
       }[];
       groups: ChatGroup[];
       messages: ChatMessage[];
     }>(threadId ? `/api/chat?threadId=${encodeURIComponent(threadId)}` : '/api/chat'),
+  chatOffline: () =>
+    request<{ ok: boolean }>('/api/chat/offline', { method: 'POST' }),
   setChatMember: (uid: string, chatEnabled: boolean) =>
     request<{ user: UserProfile }>(`/api/chat/members/${uid}`, {
       method: 'PUT',
