@@ -433,6 +433,7 @@ export const api = {
     startDate?: string | null;
     dueDate: string;
     startTime?: string | null;
+    endTime?: string | null;
     color?: string | null;
     workflowId?: string | null;
     projectId?: string | null;
@@ -446,21 +447,21 @@ export const api = {
     additionalInstructions?: string | null;
   }) =>
     request<{ task: TaskItem }>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
-  rescheduleTask: (id: string, body: { startDate?: string | null; dueDate?: string; startTime?: string | null; color?: string | null }) =>
+  rescheduleTask: (id: string, body: { startDate?: string | null; dueDate?: string; startTime?: string | null; endTime?: string | null; color?: string | null }) =>
     request<{ ok: boolean; task: TaskItem }>(`/api/tasks/${encodeURIComponent(id)}/reschedule`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
   personalNotes: {
     list: () => request<{ notes: PersonalCalendarNote[] }>('/api/calendar/notes'),
-    create: (body: { title: string; content: string; startDate?: string | null; date: string; startTime?: string | null; color?: string | null }) =>
+    create: (body: { title: string; content: string; startDate?: string | null; date: string; startTime?: string | null; endTime?: string | null; color?: string | null }) =>
       request<{ note: PersonalCalendarNote }>('/api/calendar/notes', {
         method: 'POST',
         body: JSON.stringify(body),
       }),
     update: (
       id: string,
-      body: { title?: string; content?: string; startDate?: string | null; date?: string; startTime?: string | null; color?: string | null }
+      body: { title?: string; content?: string; startDate?: string | null; date?: string; startTime?: string | null; endTime?: string | null; color?: string | null }
     ) =>
       request<{ ok: boolean; note: PersonalCalendarNote }>(`/api/calendar/notes/${encodeURIComponent(id)}`, {
         method: 'PATCH',
@@ -559,7 +560,7 @@ export const api = {
       request<{ ok: boolean; updated: number }>('/api/notifications/read-all', { method: 'POST' }),
   },
   workflows: () => request<{ workflows: WorkflowItem[] }>('/api/workflows'),
-  rescheduleWorkflow: (id: string, body: { dueDate?: string; startTime?: string | null; color?: string | null }) =>
+  rescheduleWorkflow: (id: string, body: { dueDate?: string; startTime?: string | null; endTime?: string | null; color?: string | null }) =>
     request<{ ok: boolean; workflow: WorkflowItem }>(`/api/workflows/${encodeURIComponent(id)}/reschedule`, {
       method: 'PATCH',
       body: JSON.stringify(body),

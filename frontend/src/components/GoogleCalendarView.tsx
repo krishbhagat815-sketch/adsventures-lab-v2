@@ -50,6 +50,7 @@ interface CalEvent {
   startDate?: string | null;
   date: string; // YYYY-MM-DD (Deadline / Due Date)
   startTime?: string | null; // 24h HH:MM
+  endTime?: string | null;   // 24h HH:MM
   category: CalCategory;
   subtitle: string;
   ownerRole: Role;
@@ -207,7 +208,9 @@ export function GoogleCalendarView() {
   const [moveStartInput, setMoveStartInput] = useState<string>('');
   const [moveDateInput, setMoveDateInput] = useState<string>('');
   const [moveTimeInput, setMoveTimeInput] = useState<string>('');
+  const [moveEndTimeInput, setMoveEndTimeInput] = useState<string>('');
   const [createTime, setCreateTime] = useState<string>('');
+  const [createEndTime, setCreateEndTime] = useState<string>('');
   const [dragOverSlot, setDragOverSlot] = useState<string | null>(null);
   const [savingMove, setSavingMove] = useState(false);
   const [deletingEvent, setDeletingEvent] = useState(false);
@@ -221,6 +224,7 @@ export function GoogleCalendarView() {
     setMoveStartInput(selectedEvent?.startDate || '');
     setMoveDateInput(selectedEvent?.date || '');
     setMoveTimeInput(selectedEvent?.startTime || '');
+    setMoveEndTimeInput(selectedEvent?.endTime || '');
   }, [selectedEvent]);
 
   const loadData = useCallback(async () => {
@@ -315,6 +319,7 @@ export function GoogleCalendarView() {
         startDate: t.startDate || null,
         date: t.dueDate,
         startTime: t.startTime || null,
+        endTime: t.endTime || null,
         category: 'task',
         subtitle: `Task · ${ROLE_META[t.assigneeRole].short}`,
         ownerRole: t.assigneeRole,
@@ -333,6 +338,7 @@ export function GoogleCalendarView() {
         title: `${w.clientName}: ${w.title}`,
         date: w.dueDate,
         startTime: w.startTime || null,
+        endTime: w.endTime || null,
         category: isShoot ? 'shoot' : 'workflow',
         subtitle: `${w.contentType} · ${w.platform}`,
         ownerRole: w.currentOwnerRole,
@@ -351,6 +357,7 @@ export function GoogleCalendarView() {
         startDate: n.startDate || null,
         date: n.date,
         startTime: n.startTime || null,
+        endTime: n.endTime || null,
         category: 'note',
         subtitle: 'Private · Only you',
         ownerRole: user?.role || 'jr_gd',
@@ -369,6 +376,7 @@ export function GoogleCalendarView() {
         startDate: sn.startDate || null,
         date: sn.date,
         startTime: sn.startTime || null,
+        endTime: sn.endTime || null,
         category: 'shared',
         subtitle: `Shared by ${sn.ownerName} (Read-Only)`,
         ownerRole: sn.ownerRole,
@@ -534,6 +542,7 @@ export function GoogleCalendarView() {
     setCreateStartDate(baseDate);
     setCreateDate(baseDate);
     setCreateTime(defaultTime);
+    setCreateEndTime('');
     setCreateTitle('');
     setCreateDesc('');
     setCreateColor(kind === 'note' ? '#0f766e' : '#1a73e8');
@@ -548,6 +557,10 @@ export function GoogleCalendarView() {
       setCreateError('Deadline Date cannot be earlier than Start Date.');
       return;
     }
+    if (createTime && createEndTime && createDate === (createStartDate || createDate) && createEndTime < createTime) {
+      setCreateError('End Time cannot be earlier than Start Time.');
+      return;
+    }
     setCreating(true);
     setCreateError('');
     try {
@@ -558,6 +571,7 @@ export function GoogleCalendarView() {
           startDate: createStartDate || null,
           date: createDate,
           startTime: createTime || null,
+          endTime: createEndTime || null,
           color: createColor || '#0f766e',
         });
         setPersonalNotes((prev) => [...prev, res.note]);
@@ -572,6 +586,7 @@ export function GoogleCalendarView() {
           startDate: createStartDate || null,
           dueDate: createDate,
           startTime: createTime || null,
+          endTime: createEndTime || null,
           color: createColor || null,
           source: 'calendar',
         });
@@ -581,7 +596,12 @@ export function GoogleCalendarView() {
         const rangeText = createStartDate && createStartDate !== createDate
           ? `${createStartDate} → ${createDate}`
           : createDate;
-        showToast(`Task added (${rangeText}${createTime ? ` · ${formatTime12(createTime)}` : ''})`);
+        const timeText = createTime
+          ? ` · ${formatTime12(createTime)}${createEndTime ? ` – ${formatTime12(createEndTime)}` : ''}`
+          : createEndTime
+            ? ` · until ${formatTime12(createEndTime)}`
+            : '';
+        showToast(`Task added (${rangeText}${timeText})`);
       }
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Could not save.');
@@ -777,7 +797,8 @@ export function GoogleCalendarView() {
     payload: DragPayload,
     newDate: string,
     explicitStartDate?: string | null,
-    explicitStartTime?: string | null
+    explicitStartTime?: string | null,
+    explicitEndTime?: string | null
   ) => {
     if (payload.kind === 'note') {
       const existingNote = personalNotes.find((n) => n.id === payload.id);
@@ -794,31 +815,42 @@ export function GoogleCalendarView() {
         }
       }
       const nextTime = explicitStartTime !== undefined ? explicitStartTime : existingNote.startTime ?? null;
+      const nextEndTime = explicitEndTime !== undefined ? explicitEndTime : existingNote.endTime ?? null;
       if (nextStart && newDate < nextStart) {
         showToast('Deadline Date cannot be earlier than Start Date.');
+        return;
+      }
+      if (nextTime && nextEndTime && (nextStart || newDate) === newDate && nextEndTime < nextTime) {
+        showToast('End Time cannot be earlier than Start Time.');
         return;
       }
       if (
         existingNote.date === newDate &&
         (existingNote.startDate ?? null) === (nextStart ?? null) &&
-        (existingNote.startTime ?? null) === (nextTime ?? null)
+        (existingNote.startTime ?? null) === (nextTime ?? null) &&
+        (existingNote.endTime ?? null) === (nextEndTime ?? null)
       ) {
         return;
       }
       setPersonalNotes((prev) =>
-        prev.map((n) => (n.id === payload.id ? { ...n, startDate: nextStart ?? null, date: newDate, startTime: nextTime } : n))
+        prev.map((n) =>
+          n.id === payload.id
+            ? { ...n, startDate: nextStart ?? null, date: newDate, startTime: nextTime, endTime: nextEndTime }
+            : n
+        )
       );
       try {
         await api.personalNotes.update(payload.id, {
           startDate: nextStart ?? null,
           date: newDate,
           startTime: nextTime,
+          endTime: nextEndTime,
         });
         const label = nextStart && nextStart !== newDate ? `${nextStart} → ${newDate}` : newDate;
-        showToast(`Moved note "${existingNote.title}" → ${label}${nextTime ? ` @ ${formatTime12(nextTime)}` : ''}`);
+        showToast(`Moved note "${existingNote.title}" → ${label}${nextTime ? ` @ ${formatTime12(nextTime)}${nextEndTime ? ` – ${formatTime12(nextEndTime)}` : ''}` : ''}`);
         setSelectedEvent((cur) =>
           cur && cur.noteId === payload.id
-            ? { ...cur, startDate: nextStart ?? null, date: newDate, startTime: nextTime }
+            ? { ...cur, startDate: nextStart ?? null, date: newDate, startTime: nextTime, endTime: nextEndTime }
             : cur
         );
       } catch (err) {
@@ -842,31 +874,42 @@ export function GoogleCalendarView() {
         }
       }
       const nextTime = explicitStartTime !== undefined ? explicitStartTime : existing.startTime ?? null;
+      const nextEndTime = explicitEndTime !== undefined ? explicitEndTime : existing.endTime ?? null;
       if (nextStart && newDate < nextStart) {
         showToast('Deadline Date cannot be earlier than Start Date.');
+        return;
+      }
+      if (nextTime && nextEndTime && (nextStart || newDate) === newDate && nextEndTime < nextTime) {
+        showToast('End Time cannot be earlier than Start Time.');
         return;
       }
       if (
         existing.dueDate === newDate &&
         (existing.startDate ?? null) === (nextStart ?? null) &&
-        (existing.startTime ?? null) === (nextTime ?? null)
+        (existing.startTime ?? null) === (nextTime ?? null) &&
+        (existing.endTime ?? null) === (nextEndTime ?? null)
       ) {
         return;
       }
       setTasks((prev) =>
-        prev.map((t) => (t.id === payload.id ? { ...t, startDate: nextStart ?? null, dueDate: newDate, startTime: nextTime } : t))
+        prev.map((t) =>
+          t.id === payload.id
+            ? { ...t, startDate: nextStart ?? null, dueDate: newDate, startTime: nextTime, endTime: nextEndTime }
+            : t
+        )
       );
       try {
         await api.rescheduleTask(payload.id, {
           startDate: nextStart ?? null,
           dueDate: newDate,
           startTime: nextTime,
+          endTime: nextEndTime,
         });
         const label = nextStart && nextStart !== newDate ? `${nextStart} → ${newDate}` : newDate;
-        showToast(`Moved "${existing.title}" → ${label}${nextTime ? ` @ ${formatTime12(nextTime)}` : ''}`);
+        showToast(`Moved "${existing.title}" → ${label}${nextTime ? ` @ ${formatTime12(nextTime)}${nextEndTime ? ` – ${formatTime12(nextEndTime)}` : ''}` : ''}`);
         setSelectedEvent((cur) =>
           cur && cur.taskId === payload.id
-            ? { ...cur, startDate: nextStart ?? null, date: newDate, startTime: nextTime }
+            ? { ...cur, startDate: nextStart ?? null, date: newDate, startTime: nextTime, endTime: nextEndTime }
             : cur
         );
       } catch (err) {
@@ -879,15 +922,26 @@ export function GoogleCalendarView() {
     const existingWf = workflows.find((w) => w.id === payload.id);
     if (!existingWf) return;
     const nextTime = explicitStartTime !== undefined ? explicitStartTime : existingWf.startTime ?? null;
-    if (existingWf.dueDate === newDate && (existingWf.startTime ?? null) === (nextTime ?? null)) return;
+    const nextEndTime = explicitEndTime !== undefined ? explicitEndTime : existingWf.endTime ?? null;
+    if (nextTime && nextEndTime && nextEndTime < nextTime) {
+      showToast('End Time cannot be earlier than Start Time.');
+      return;
+    }
+    if (
+      existingWf.dueDate === newDate &&
+      (existingWf.startTime ?? null) === (nextTime ?? null) &&
+      (existingWf.endTime ?? null) === (nextEndTime ?? null)
+    ) {
+      return;
+    }
     setWorkflows((prev) =>
-      prev.map((w) => (w.id === payload.id ? { ...w, dueDate: newDate, startTime: nextTime } : w))
+      prev.map((w) => (w.id === payload.id ? { ...w, dueDate: newDate, startTime: nextTime, endTime: nextEndTime } : w))
     );
     try {
-      await api.rescheduleWorkflow(payload.id, { dueDate: newDate, startTime: nextTime });
-      showToast(`Moved "${existingWf.clientName}: ${existingWf.title}" → ${newDate}${nextTime ? ` @ ${formatTime12(nextTime)}` : ''}`);
+      await api.rescheduleWorkflow(payload.id, { dueDate: newDate, startTime: nextTime, endTime: nextEndTime });
+      showToast(`Moved "${existingWf.clientName}: ${existingWf.title}" → ${newDate}${nextTime ? ` @ ${formatTime12(nextTime)}${nextEndTime ? ` – ${formatTime12(nextEndTime)}` : ''}` : ''}`);
       setSelectedEvent((cur) =>
-        cur && cur.workflowId === payload.id ? { ...cur, date: newDate, startTime: nextTime } : cur
+        cur && cur.workflowId === payload.id ? { ...cur, date: newDate, startTime: nextTime, endTime: nextEndTime } : cur
       );
     } catch (err) {
       setWorkflows((prev) => prev.map((w) => (w.id === payload.id ? existingWf : w)));
@@ -1218,7 +1272,7 @@ export function GoogleCalendarView() {
                             }
                             title={
                               isDraggable
-                                ? `${ev.startTime ? `${formatTime12(ev.startTime)} · ` : ''}${ev.title} — Drag to reschedule`
+                                ? `${ev.startTime ? `${formatTime12(ev.startTime)}${ev.endTime ? ` – ${formatTime12(ev.endTime)}` : ''} · ` : ''}${ev.title} — Drag to reschedule`
                                 : ev.title
                             }
                             className={`flex w-full items-center gap-1.5 truncate rounded-lg border border-l-[3px] px-2 py-1 text-left text-[11px] font-semibold transition hover:-translate-y-[0.5px] hover:shadow-sm ${
@@ -1365,7 +1419,7 @@ export function GoogleCalendarView() {
                             className={`h-1.5 w-1.5 shrink-0 rounded-full ${ev.color ? '' : st.dot}`}
                           />
                           <span className="truncate">
-                            {ev.startTime ? `${formatTime12(ev.startTime)} · ` : ''}{ev.title}
+                            {ev.startTime ? `${formatTime12(ev.startTime)}${ev.endTime ? `–${formatTime12(ev.endTime)}` : ''} · ` : ''}{ev.title}
                           </span>
                         </button>
                       );
@@ -1452,7 +1506,7 @@ export function GoogleCalendarView() {
                                 setSelectedEvent(ev);
                               }}
                               style={customStyle}
-                              title={`${formatTime12(ev.startTime)} · ${ev.title} — Drag to move date or time`}
+                              title={`${formatTime12(ev.startTime)}${ev.endTime ? ` – ${formatTime12(ev.endTime)}` : ''} · ${ev.title} — Drag to move date or time`}
                               className={`flex w-full items-center gap-1 truncate rounded-md border px-1.5 py-0.5 text-left text-[10.5px] font-semibold ${
                                 isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
                               } ${customStyle ? '' : st.pill}`}
@@ -1461,7 +1515,7 @@ export function GoogleCalendarView() {
                                 style={ev.color ? { backgroundColor: ev.color } : undefined}
                                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${ev.color ? '' : st.dot}`}
                               />
-                              <span className="shrink-0 opacity-85">{formatTime12(ev.startTime)}</span>
+                              <span className="shrink-0 opacity-85">{formatTime12(ev.startTime)}{ev.endTime ? `–${formatTime12(ev.endTime)}` : ''}</span>
                               <span className="truncate">{ev.title}</span>
                             </button>
                           );
@@ -1579,7 +1633,7 @@ export function GoogleCalendarView() {
                               <span className={`h-2 w-2 rounded-full ${st.dot}`} />
                               {ev.startTime && (
                                 <span className="rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-bold text-[#334155]">
-                                  {formatTime12(ev.startTime)}
+                                  {formatTime12(ev.startTime)}{ev.endTime ? ` – ${formatTime12(ev.endTime)}` : ''}
                                 </span>
                               )}
                               <span className="font-bold text-[#16232e]">{ev.title}</span>
@@ -1658,7 +1712,13 @@ export function GoogleCalendarView() {
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-[#70757a]">Time</span>
-                <strong>{selectedEvent.startTime ? formatTime12(selectedEvent.startTime) : 'All Day'}</strong>
+                <strong>
+                  {selectedEvent.startTime
+                    ? `${formatTime12(selectedEvent.startTime)}${selectedEvent.endTime ? ` – ${formatTime12(selectedEvent.endTime)}` : ''}`
+                    : selectedEvent.endTime
+                      ? `Until ${formatTime12(selectedEvent.endTime)}`
+                      : 'All Day'}
+                </strong>
               </div>
               <div className="flex items-center justify-between"><span className="text-[#70757a]">Status</span><strong className="capitalize">{selectedEvent.statusLabel}</strong></div>
               {selectedEvent.noteId && (
@@ -1743,22 +1803,39 @@ export function GoogleCalendarView() {
                         <div>
                           <div className="mb-0.5 flex items-center justify-between">
                             <span className="text-[10px] font-semibold text-[#70757a]">Time (Optional — blank = All Day)</span>
-                            {moveTimeInput && (
+                            {(moveTimeInput || moveEndTimeInput) && (
                               <button
                                 type="button"
-                                onClick={() => setMoveTimeInput('')}
+                                onClick={() => {
+                                  setMoveTimeInput('');
+                                  setMoveEndTimeInput('');
+                                }}
                                 className="text-[10px] font-semibold text-[#4e6c87] hover:underline"
                               >
                                 Make All Day
                               </button>
                             )}
                           </div>
-                          <input
-                            type="time"
-                            value={moveTimeInput}
-                            onChange={(e) => setMoveTimeInput(e.target.value)}
-                            className="field-input w-full py-1.5 text-xs"
-                          />
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <span className="mb-0.5 block text-[10px] text-[#70757a]">Start Time</span>
+                              <input
+                                type="time"
+                                value={moveTimeInput}
+                                onChange={(e) => setMoveTimeInput(e.target.value)}
+                                className="field-input w-full py-1.5 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <span className="mb-0.5 block text-[10px] text-[#70757a]">End Time</span>
+                              <input
+                                type="time"
+                                value={moveEndTimeInput}
+                                onChange={(e) => setMoveEndTimeInput(e.target.value)}
+                                className="field-input w-full py-1.5 text-xs"
+                              />
+                            </div>
+                          </div>
                         </div>
                         <button
                           type="button"
@@ -1767,7 +1844,8 @@ export function GoogleCalendarView() {
                             !moveDateInput ||
                             (moveDateInput === selectedEvent.date &&
                               (moveStartInput || '') === (selectedEvent.startDate || '') &&
-                              (moveTimeInput || '') === (selectedEvent.startTime || ''))
+                              (moveTimeInput || '') === (selectedEvent.startTime || '') &&
+                              (moveEndTimeInput || '') === (selectedEvent.endTime || ''))
                           }
                           onClick={async () => {
                             if (!moveDateInput) return;
@@ -1778,7 +1856,13 @@ export function GoogleCalendarView() {
                                 : null;
                             if (!payload) return;
                             setSavingMove(true);
-                            await handleRescheduleItem(payload, moveDateInput, moveStartInput || null, moveTimeInput || null);
+                            await handleRescheduleItem(
+                              payload,
+                              moveDateInput,
+                              moveStartInput || null,
+                              moveTimeInput || null,
+                              moveEndTimeInput || null
+                            );
                             setSavingMove(false);
                           }}
                           className="btn-primary w-full justify-center py-1.5 text-xs"
@@ -1788,7 +1872,7 @@ export function GoogleCalendarView() {
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-3 gap-2">
                           <input
                             type="date"
                             value={moveDateInput}
@@ -1798,7 +1882,15 @@ export function GoogleCalendarView() {
                           <input
                             type="time"
                             value={moveTimeInput}
+                            aria-label="Start Time"
                             onChange={(e) => setMoveTimeInput(e.target.value)}
+                            className="field-input w-full py-1.5 text-xs"
+                          />
+                          <input
+                            type="time"
+                            value={moveEndTimeInput}
+                            aria-label="End Time"
+                            onChange={(e) => setMoveEndTimeInput(e.target.value)}
                             className="field-input w-full py-1.5 text-xs"
                           />
                         </div>
@@ -1807,7 +1899,9 @@ export function GoogleCalendarView() {
                           disabled={
                             savingMove ||
                             !moveDateInput ||
-                            (moveDateInput === selectedEvent.date && (moveTimeInput || '') === (selectedEvent.startTime || ''))
+                            (moveDateInput === selectedEvent.date &&
+                              (moveTimeInput || '') === (selectedEvent.startTime || '') &&
+                              (moveEndTimeInput || '') === (selectedEvent.endTime || ''))
                           }
                           onClick={async () => {
                             if (!moveDateInput || !selectedEvent.workflowId) return;
@@ -1816,7 +1910,8 @@ export function GoogleCalendarView() {
                               { kind: 'workflow', id: selectedEvent.workflowId },
                               moveDateInput,
                               undefined,
-                              moveTimeInput || null
+                              moveTimeInput || null,
+                              moveEndTimeInput || null
                             );
                             setSavingMove(false);
                           }}
@@ -2136,49 +2231,61 @@ export function GoogleCalendarView() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Start Date *</label>
-                <input
-                  type="date"
+                <DateInputDMY
                   required
                   value={createStartDate}
-                  onChange={(e) => {
-                    const val = e.target.value;
+                  onChange={(val) => {
                     setCreateStartDate(val);
                     if (val && createDate < val) setCreateDate(val);
                   }}
-                  className="field-input text-xs"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#556776]">Deadline Date *</label>
-                <input
-                  type="date"
+                <DateInputDMY
                   required
                   min={createStartDate || undefined}
                   value={createDate}
-                  onChange={(e) => setCreateDate(e.target.value)}
-                  className="field-input text-xs"
+                  onChange={setCreateDate}
                 />
               </div>
             </div>
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="block text-xs font-semibold text-[#556776]">Start Time (Optional — blank = All Day)</label>
-                {createTime && (
+                <label className="block text-xs font-semibold text-[#556776]">Timing (Optional — blank = All Day)</label>
+                {(createTime || createEndTime) && (
                   <button
                     type="button"
-                    onClick={() => setCreateTime('')}
+                    onClick={() => {
+                      setCreateTime('');
+                      setCreateEndTime('');
+                    }}
                     className="text-[10.5px] font-semibold text-[#4e6c87] hover:underline"
                   >
                     Clear Time
                   </button>
                 )}
               </div>
-              <input
-                type="time"
-                value={createTime}
-                onChange={(e) => setCreateTime(e.target.value)}
-                className="field-input text-xs"
-              />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="mb-1 block text-[10.5px] font-semibold text-[#70757a]">Start Time</span>
+                  <input
+                    type="time"
+                    value={createTime}
+                    onChange={(e) => setCreateTime(e.target.value)}
+                    className="field-input text-xs"
+                  />
+                </div>
+                <div>
+                  <span className="mb-1 block text-[10.5px] font-semibold text-[#70757a]">End Time</span>
+                  <input
+                    type="time"
+                    value={createEndTime}
+                    onChange={(e) => setCreateEndTime(e.target.value)}
+                    className="field-input text-xs"
+                  />
+                </div>
+              </div>
             </div>
             {createKind === 'task' && (
               <>

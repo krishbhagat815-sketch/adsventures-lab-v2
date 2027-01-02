@@ -450,6 +450,8 @@ export interface TaskItem {
   dueDate: string;
   /** Optional scheduled time in 24h HH:MM format (e.g. '10:00'). */
   startTime?: string | null;
+  /** Optional 24h HH:MM end time (e.g. '11:30'). */
+  endTime?: string | null;
   /** Optional custom calendar display hex colour (e.g. '#e11d48'). */
   color?: string | null;
   workflowId?: string | null;
@@ -638,6 +640,8 @@ export interface WorkflowItem {
   dueDate: string;
   /** Optional scheduled time in 24h HH:MM format (e.g. '14:00'). */
   startTime?: string | null;
+  /** Optional end time in 24h HH:MM format (e.g. '15:30'). */
+  endTime?: string | null;
   color?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -1238,6 +1242,8 @@ export interface PersonalCalendarNote {
   date: string; // YYYY-MM-DD (Deadline / main date)
   /** Optional scheduled time in 24h HH:MM format (e.g. '11:30'). */
   startTime?: string | null;
+  /** Optional end time in 24h HH:MM format (e.g. '12:30'). */
+  endTime?: string | null;
   color?: string | null;
   createdAt: string;
   updatedAt: string;

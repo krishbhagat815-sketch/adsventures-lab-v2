@@ -1969,6 +1969,7 @@ app.post('/api/tasks', async (req, res) => {
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     dueDate: z.string().min(4),
     startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+    endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
     workflowId: z.string().nullable().optional(),
     projectId: z.string().nullable().optional(),
@@ -2052,6 +2053,7 @@ app.post('/api/tasks', async (req, res) => {
     startDate: parsed.data.startDate ?? null,
     dueDate: parsed.data.dueDate,
     startTime: parsed.data.startTime ?? null,
+    endTime: parsed.data.endTime ?? null,
     color: parsed.data.color ?? null,
     workflowId: parsed.data.workflowId ?? null,
     projectId: linkedProject?.id ?? null,
@@ -3033,6 +3035,7 @@ app.patch('/api/tasks/:id/reschedule', async (req, res) => {
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+    endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -3049,18 +3052,21 @@ app.patch('/api/tasks/:id/reschedule', async (req, res) => {
   const prevStart = task.startDate ?? null;
   const prevDate = task.dueDate;
   const prevTime = task.startTime ?? null;
+  const prevEndTime = task.endTime ?? null;
   if (parsed.data.startDate !== undefined) task.startDate = parsed.data.startDate;
   if (parsed.data.dueDate !== undefined) task.dueDate = parsed.data.dueDate;
   if (parsed.data.startTime !== undefined) task.startTime = parsed.data.startTime;
+  if (parsed.data.endTime !== undefined) task.endTime = parsed.data.endTime;
   if (parsed.data.color !== undefined) task.color = parsed.data.color;
   task.updatedAt = new Date().toISOString();
   if (
     (parsed.data.dueDate && parsed.data.dueDate !== prevDate) ||
     (parsed.data.startDate !== undefined && parsed.data.startDate !== prevStart) ||
-    (parsed.data.startTime !== undefined && parsed.data.startTime !== prevTime)
+    (parsed.data.startTime !== undefined && parsed.data.startTime !== prevTime) ||
+    (parsed.data.endTime !== undefined && parsed.data.endTime !== prevEndTime)
   ) {
     const rangeLabel = task.startDate ? `${task.startDate} → ${task.dueDate}` : task.dueDate;
-    const timeSuffix = task.startTime ? ` @ ${task.startTime}` : '';
+    const timeSuffix = task.startTime ? ` @ ${task.startTime}${task.endTime ? `–${task.endTime}` : ''}` : '';
     appendTaskHistory(task, actor, `Rescheduled on calendar: ${rangeLabel}${timeSuffix}`, task.status);
   }
   await store.saveTask(task);
@@ -3084,6 +3090,7 @@ app.post('/api/calendar/notes', async (req, res) => {
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+    endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -3104,6 +3111,7 @@ app.post('/api/calendar/notes', async (req, res) => {
     startDate: parsed.data.startDate ?? null,
     date: parsed.data.date,
     startTime: parsed.data.startTime ?? null,
+    endTime: parsed.data.endTime ?? null,
     color: parsed.data.color ?? '#0f766e',
     createdAt: now,
     updatedAt: now,
@@ -3129,6 +3137,7 @@ app.patch('/api/calendar/notes/:id', async (req, res) => {
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+    endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -3147,6 +3156,7 @@ app.patch('/api/calendar/notes/:id', async (req, res) => {
   if (parsed.data.startDate !== undefined) note.startDate = parsed.data.startDate;
   if (parsed.data.date !== undefined) note.date = parsed.data.date;
   if (parsed.data.startTime !== undefined) note.startTime = parsed.data.startTime;
+  if (parsed.data.endTime !== undefined) note.endTime = parsed.data.endTime;
   if (parsed.data.color !== undefined) note.color = parsed.data.color;
   note.updatedAt = new Date().toISOString();
   await store.savePersonalNote(note);
@@ -3448,6 +3458,7 @@ app.patch('/api/workflows/:id/reschedule', async (req, res) => {
   const schema = z.object({
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+    endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -3457,19 +3468,22 @@ app.patch('/api/workflows/:id/reschedule', async (req, res) => {
   }
   const prevDate = wf.dueDate;
   const prevTime = wf.startTime ?? null;
+  const prevEndTime = wf.endTime ?? null;
   if (parsed.data.dueDate !== undefined) wf.dueDate = parsed.data.dueDate;
   if (parsed.data.startTime !== undefined) wf.startTime = parsed.data.startTime;
+  if (parsed.data.endTime !== undefined) wf.endTime = parsed.data.endTime;
   if (parsed.data.color !== undefined) wf.color = parsed.data.color;
   const now = new Date().toISOString();
   wf.updatedAt = now;
   if (
     (parsed.data.dueDate && parsed.data.dueDate !== prevDate) ||
-    (parsed.data.startTime !== undefined && parsed.data.startTime !== prevTime)
+    (parsed.data.startTime !== undefined && parsed.data.startTime !== prevTime) ||
+    (parsed.data.endTime !== undefined && parsed.data.endTime !== prevEndTime)
   ) {
     wf.history.push({
       id: `we_${crypto.randomBytes(4).toString('hex')}`,
       stage: wf.stage,
-      action: `Rescheduled on calendar: ${wf.dueDate}${wf.startTime ? ` @ ${wf.startTime}` : ''}`,
+      action: `Rescheduled on calendar: ${wf.dueDate}${wf.startTime ? ` @ ${wf.startTime}${wf.endTime ? `–${wf.endTime}` : ''}` : ''}`,
       actorUid: actor.uid,
       actorRole: actor.role,
       timestamp: now,
