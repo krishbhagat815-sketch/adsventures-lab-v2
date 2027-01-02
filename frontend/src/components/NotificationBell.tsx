@@ -202,6 +202,47 @@ function isDeptTaskSectionNotif(n: NotificationRecord): boolean {
 }
 
 let latestNotificationItems: NotificationRecord[] = [];
+let latestActiveUserUid = '';
+let dismissedSectionIds = new Set<string>();
+let activeOpenSection: 'projects' | 'assign_task' | 'dept_tasks' | null = null;
+
+function dismissedStorageKey(uid: string): string {
+  return `avl_seen_sec_notifs_${uid}`;
+}
+
+function loadDismissedSectionIds(uid: string): Set<string> {
+  if (!uid || typeof window === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(dismissedStorageKey(uid));
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw) as unknown;
+    return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDismissedSectionIds(uid: string, set: Set<string>): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    const trimmed = Array.from(set).slice(-400);
+    localStorage.setItem(dismissedStorageKey(uid), JSON.stringify(trimmed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function setActiveBadgeSection(section: 'projects' | 'assign_task' | 'dept_tasks' | null): void {
+  activeOpenSection = section;
+  if (section) {
+    void markSectionNotificationsRead(section);
+  }
+}
+
+function isUnreadForSection(n: NotificationRecord, matcher: (x: NotificationRecord) => boolean): boolean {
+  if (dismissedSectionIds.has(n.id)) return false;
+  return matcher(n);
+}
 
 export async function markSectionNotificationsRead(section: 'projects' | 'assign_task' | 'dept_tasks'): Promise<void> {
   const matcher =
@@ -210,23 +251,23 @@ export async function markSectionNotificationsRead(section: 'projects' | 'assign
       : section === 'assign_task'
         ? isAssignTaskSectionNotif
         : isDeptTaskSectionNotif;
-  const targets = latestNotificationItems.filter(matcher);
+  const targets = latestNotificationItems.filter((n) => isUnreadForSection(n, matcher));
 
-  // Optimistically clear badge immediately (just like opening a WhatsApp chat!)
+  // Immediately clear badge to 0 AND persist dismissed IDs so 3s polling NEVER restores them!
   if (section === 'projects') broadcastProjectsUnreadCount(0);
   if (section === 'assign_task') broadcastAssignTaskUnreadCount(0);
   if (section === 'dept_tasks') broadcastDeptTasksUnreadCount(0);
 
   if (targets.length === 0) return;
   const targetIds = new Set(targets.map((t) => t.id));
+  for (const id of targetIds) dismissedSectionIds.add(id);
+  saveDismissedSectionIds(latestActiveUserUid, dismissedSectionIds);
   latestNotificationItems = latestNotificationItems.map((n) =>
     targetIds.has(n.id) ? { ...n, read: true } : n
   );
 
+  // Best-effort persist read state on backend too (never triggers badge restore)
   await Promise.all(targets.map((t) => api.notifications.markRead(t.id).catch(() => null)));
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event('avl:notifications-refresh'));
-  }
 }
 
 export function NotificationUnreadBadge({ compact = false }: { compact?: boolean }) {
@@ -477,9 +518,26 @@ export function NotificationBell({
 
       // Real-time unread counts for All Projects, Assign New Task & Department Tasks
       latestNotificationItems = next;
-      broadcastProjectsUnreadCount(next.filter(isProjectSectionNotif).length);
-      broadcastAssignTaskUnreadCount(next.filter(isAssignTaskSectionNotif).length);
-      broadcastDeptTasksUnreadCount(next.filter(isDeptTaskSectionNotif).length);
+      if (latestActiveUserUid !== activeUser.uid) {
+        latestActiveUserUid = activeUser.uid;
+        dismissedSectionIds = loadDismissedSectionIds(activeUser.uid);
+      }
+
+      if (activeOpenSection === 'projects') {
+        void markSectionNotificationsRead('projects');
+      } else {
+        broadcastProjectsUnreadCount(next.filter((n) => isUnreadForSection(n, isProjectSectionNotif)).length);
+      }
+      if (activeOpenSection === 'assign_task') {
+        void markSectionNotificationsRead('assign_task');
+      } else {
+        broadcastAssignTaskUnreadCount(next.filter((n) => isUnreadForSection(n, isAssignTaskSectionNotif)).length);
+      }
+      if (activeOpenSection === 'dept_tasks') {
+        void markSectionNotificationsRead('dept_tasks');
+      } else {
+        broadcastDeptTasksUnreadCount(next.filter((n) => isUnreadForSection(n, isDeptTaskSectionNotif)).length);
+      }
     } catch {
       // silent polling failure
     }
@@ -495,6 +553,8 @@ export function NotificationBell({
     broadcastAssignTaskUnreadCount(0);
     broadcastDeptTasksUnreadCount(0);
     latestNotificationItems = [];
+    latestActiveUserUid = activeUser?.uid || '';
+    dismissedSectionIds = activeUser?.uid ? loadDismissedSectionIds(activeUser.uid) : new Set();
   }, [activeUser?.uid]);
 
   useEffect(() => {

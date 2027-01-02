@@ -42,6 +42,7 @@ import {
   NotificationUnreadBadge,
   ProjectsUnreadBadge,
   markSectionNotificationsRead,
+  setActiveBadgeSection,
 } from '../components/NotificationBell';
 import { RefreshPageButton } from '../components/RefreshPageButton';
 import { RoleBadge } from '../components/RoleBadge';
@@ -121,6 +122,13 @@ export function DynamicDepartmentDashboard({
   useEffect(() => {
     loadWorkspace();
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (activeKey === 'projects_tracker') setActiveBadgeSection('projects');
+    else if (activeKey === 'projects_new') setActiveBadgeSection('assign_task');
+    else if (activeKey === 'tasks' || activeKey.startsWith('tasks')) setActiveBadgeSection('dept_tasks');
+    else setActiveBadgeSection(null);
+  }, [activeKey]);
 
   const handleStatusUpdate = async (taskId: string, status: TaskStatus) => {
     const res = await api.userPortal.updateMyTaskStatus(taskId, status);

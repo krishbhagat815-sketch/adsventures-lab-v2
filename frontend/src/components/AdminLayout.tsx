@@ -31,6 +31,7 @@ import {
   NotificationBell,
   ProjectsUnreadBadge,
   markSectionNotificationsRead,
+  setActiveBadgeSection,
 } from './NotificationBell';
 import { RefreshPageButton } from './RefreshPageButton';
 import { ThemeToggleButton } from './ThemeToggle';
@@ -85,6 +86,16 @@ export function AdminLayout({
   useEffect(() => {
     if (adminUser) loadAttendance();
   }, [adminUser, pathname, loadAttendance]);
+
+  useEffect(() => {
+    if (pathname === '/admin/projects') setActiveBadgeSection('projects');
+    else if (pathname === '/admin/projects/new') setActiveBadgeSection('assign_task');
+    else if (pathname === '/admin/projects/department-tasks' || pathname === '/admin/tasks') {
+      setActiveBadgeSection('dept_tasks');
+    } else {
+      setActiveBadgeSection(null);
+    }
+  }, [pathname]);
 
   if (!adminUser) return null;
 
