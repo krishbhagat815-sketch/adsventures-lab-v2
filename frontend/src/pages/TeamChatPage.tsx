@@ -36,6 +36,7 @@ export function TeamChatPage() {
 
   const msgEndRef = useRef<HTMLDivElement>(null);
   const prevMsgCountRef = useRef<number>(0);
+  const userDismissedThreadRef = useRef<boolean>(false);
 
   const lastChatStorageKey = user ? `avl_last_chat_thread_${user.uid}` : '';
   const draftsStorageKey = user ? `avl_chat_drafts_${user.uid}` : '';
@@ -82,10 +83,16 @@ export function TeamChatPage() {
 
   const selectThread = useCallback(
     (t: { id: string; title: string; subtitle: string } | null) => {
+      if (t) {
+        userDismissedThreadRef.current = false;
+      } else {
+        userDismissedThreadRef.current = true;
+      }
       setSelectedThread(t);
-      if (lastChatStorageKey && t) {
+      if (lastChatStorageKey) {
         try {
-          localStorage.setItem(lastChatStorageKey, JSON.stringify(t));
+          if (t) localStorage.setItem(lastChatStorageKey, JSON.stringify(t));
+          else localStorage.removeItem(lastChatStorageKey);
         } catch {
           // ignore storage errors
         }
@@ -93,6 +100,27 @@ export function TeamChatPage() {
     },
     [lastChatStorageKey]
   );
+
+  // Close open chat (or open modal) on Escape key — just like WhatsApp Web (keeps unsent draft safely saved!)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showNewGroup) {
+        setShowNewGroup(false);
+        return;
+      }
+      if (showManageMembers) {
+        setShowManageMembers(false);
+        return;
+      }
+      if (selectedThread) {
+        e.preventDefault();
+        selectThread(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showNewGroup, showManageMembers, selectedThread, selectThread]);
 
   // Silent real-time loader — NEVER flashes full-screen loading spinner on background updates!
   const loadChat = useCallback(async (opts: { initial?: boolean; manual?: boolean } = {}) => {
@@ -138,7 +166,7 @@ export function TeamChatPage() {
 
   // Restore last active conversation right after login so old chat is immediately visible!
   useEffect(() => {
-    if (!lastChatStorageKey || selectedThread) return;
+    if (!lastChatStorageKey || selectedThread || userDismissedThreadRef.current) return;
     try {
       const saved = localStorage.getItem(lastChatStorageKey);
       if (saved) {
@@ -219,7 +247,7 @@ export function TeamChatPage() {
 
   // If no thread is selected yet and there are previous messages, open the most recent thread automatically!
   useEffect(() => {
-    if (selectedThread || !user || !chatEnabled || messages.length === 0) return;
+    if (selectedThread || userDismissedThreadRef.current || !user || !chatEnabled || messages.length === 0) return;
     const latest = messages[messages.length - 1];
     if (!latest) return;
     if (latest.threadId.startsWith('dm_')) {
@@ -596,9 +624,20 @@ export function TeamChatPage() {
         <section className="flex flex-col bg-[#f8fafb] lg:col-span-9">
           <div className="border-b border-[#e3e9ee] bg-white px-5 py-3.5">
             {selectedThread ? (
-              <div>
-                <div className="text-[13.5px] font-bold text-[#16232e]">{selectedThread.title}</div>
-                <div className="text-[11px] text-[#738391]">{selectedThread.subtitle}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[13.5px] font-bold text-[#16232e]">{selectedThread.title}</div>
+                  <div className="text-[11px] text-[#738391]">{selectedThread.subtitle}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => selectThread(null)}
+                  title="Close chat (Esc)"
+                  aria-label="Close chat"
+                  className="rounded-lg p-1.5 text-[#738391] transition hover:bg-[#f1f5f9] hover:text-[#16232e]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
             ) : (
               <div className="text-[12.5px] text-[#738391]">Choose a colleague or a group to start messaging.</div>
