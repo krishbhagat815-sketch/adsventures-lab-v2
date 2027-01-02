@@ -69,6 +69,7 @@ export function DashboardPage({
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
+  const [attendanceHistory, setAttendanceHistory] = useState<AttendanceRecord[]>([]);
   const [activityTab, setActivityTab] = useState<(typeof ACTIVITY_TABS)[number]>('Time');
   const [punching, setPunching] = useState(false);
   const [error, setError] = useState('');
@@ -83,7 +84,10 @@ export function DashboardPage({
       ]);
       setAnalytics(an);
       setTasks(tk.tasks);
-      if (att) setAttendance(att.today);
+      if (att) {
+        setAttendance(att.today);
+        setAttendanceHistory(Array.isArray(att.history) ? att.history : []);
+      }
 
       if (user?.role !== 'hr_manager') {
         const wf = await api.workflows().catch(() => ({ workflows: [] }));
@@ -221,28 +225,63 @@ export function DashboardPage({
     return rows.slice(0, 6);
   }, [workflows, tasks, todayStr, isWorkflowMine, user?.role]);
 
-  // 7-day rolling labels ending today (like Sat..Fri in screenshot)
+  // Real 7-day rolling data ending today (uses real attendanceHistory, audit timestamps & asset timestamps!)
   const weeklyData = useMemo(() => {
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const now = new Date();
+    const toLocalKey = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const attByDate = new Map<string, number>();
+    for (const h of attendanceHistory) {
+      if (h?.date) attByDate.set(h.date, Math.max(0, h.loggedMinutes || 0));
+    }
+    if (attendance?.date) {
+      attByDate.set(attendance.date, Math.max(0, attendance.loggedMinutes || 0));
+    }
+
+    const toDatePart = (iso?: string | null) => {
+      if (!iso) return '';
+      const dt = new Date(iso);
+      return Number.isNaN(dt.getTime()) ? iso.slice(0, 10) : toLocalKey(dt);
+    };
+
     const out = [];
     for (let i = 6; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * 86400000);
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const dateKey = toLocalKey(d);
       const isToday = i === 0;
       let val = 0;
-      if (activityTab === 'Time') val = isToday ? attendance?.loggedMinutes || 0 : 0;
-      if (activityTab === 'Activity') val = isToday ? (analytics?.recentAudits.length || 0) : 0;
-      if (activityTab === 'Approved') val = isToday ? workflows.filter((w) => w.internalApproved || w.clientApproved).length : 0;
-      if (activityTab === 'Uploaded') val = isToday ? workflows.reduce((s, w) => s + w.assets.length, 0) : 0;
-      out.push({ day: days[d.getDay()], value: val, isToday });
+      if (activityTab === 'Time') {
+        val = attByDate.get(dateKey) || 0;
+      } else if (activityTab === 'Activity') {
+        val = (analytics?.recentAudits || []).filter((a) => toDatePart(a.timestamp) === dateKey).length;
+      } else if (activityTab === 'Approved') {
+        const wfApproved = workflows.filter(
+          (w) => (w.internalApproved || w.clientApproved) && toDatePart(w.updatedAt) === dateKey
+        ).length;
+        const tkApproved = tasks.filter(
+          (t) =>
+            (t.status === 'approved' || t.status === 'completed') &&
+            toDatePart(t.reviewedAt || t.completedAt || t.updatedAt) === dateKey
+        ).length;
+        val = wfApproved + tkApproved;
+      } else if (activityTab === 'Uploaded') {
+        val = workflows.reduce(
+          (s, w) => s + w.assets.filter((a) => toDatePart(a.createdAt) === dateKey).length,
+          0
+        );
+      }
+      out.push({ day: days[d.getDay()], dateKey, value: val, isToday });
     }
     return out;
-  }, [activityTab, attendance, analytics, workflows]);
+  }, [activityTab, attendance, attendanceHistory, analytics, workflows, tasks]);
 
   const weeklyTotalLabel = useMemo(() => {
-    if (activityTab === 'Time') return formatDuration(attendance?.loggedMinutes || 0);
-    return String(weeklyData.reduce((s, d) => s + d.value, 0));
-  }, [activityTab, attendance, weeklyData]);
+    const sum = weeklyData.reduce((s, d) => s + d.value, 0);
+    if (activityTab === 'Time') return formatDuration(sum);
+    return String(sum);
+  }, [activityTab, weeklyData]);
 
   const weeklySubLabel =
     activityTab === 'Time'
@@ -492,17 +531,17 @@ export function DashboardPage({
           </div>
 
           <div className="mt-3 flex items-baseline gap-2.5">
-            <span className="text-[30px] font-bold leading-none text-[#16232e]">{weeklyTotalLabel}</span>
+            <span className="text-[30px] font-bold leading-none tabular-nums text-[#16232e]">{weeklyTotalLabel}</span>
             <span className="whitespace-pre-line text-[11px] leading-tight text-[#738391]">{weeklySubLabel}</span>
           </div>
 
-          <div className="mt-3.5 flex flex-wrap items-center gap-1 rounded-xl bg-[#f4f7f9] p-1">
+          <div className="mt-3.5 grid grid-cols-4 gap-1 rounded-xl bg-[#f4f7f9] p-1">
             {ACTIVITY_TABS.map((tab) => (
               <button
                 key={tab}
                 type="button"
                 onClick={() => setActivityTab(tab)}
-                className={`flex-1 rounded-lg px-2 py-1 text-[10.5px] font-semibold transition ${
+                className={`rounded-lg px-1.5 py-1 text-[10.5px] font-semibold transition ${
                   activityTab === tab
                     ? 'bg-white text-[#16232e] shadow-sm'
                     : 'text-[#6c7d8c] hover:text-[#16232e]'
@@ -519,28 +558,42 @@ export function DashboardPage({
                 No logged {activityTab.toLowerCase()} recorded in the last 7 days.
               </p>
             )}
-            <div className="mt-2 h-28 w-full">
+            <div className="mt-2 h-32 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={weeklyData} margin={{ top: 8, right: 2, left: 2, bottom: 0 }}>
                   <XAxis
                     dataKey="day"
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fontSize: 10, fill: '#738391' }}
+                    tick={{ fontSize: 10, fill: '#94a3b8' }}
                   />
                   <Tooltip
-                    cursor={{ fill: '#f1f5f9' }}
+                    cursor={{ fill: 'rgba(148, 163, 184, 0.14)', radius: 6 }}
                     contentStyle={{
                       fontSize: 11,
                       borderRadius: 10,
-                      border: '1px solid #e3e9ee',
+                      border: '1px solid #334a5e',
+                      backgroundColor: '#1b2936',
+                      color: '#f1f5f9',
+                      boxShadow: '0 6px 18px rgba(0,0,0,0.28)',
+                    }}
+                    labelStyle={{ color: '#94a3b8', fontWeight: 600, marginBottom: 2 }}
+                    itemStyle={{ color: '#f8fafc', fontWeight: 700 }}
+                    labelFormatter={(_label, payload) => {
+                      const row = payload?.[0]?.payload as { day?: string; dateKey?: string } | undefined;
+                      return row?.dateKey ? `${row.day} · ${row.dateKey}` : String(_label || '');
+                    }}
+                    formatter={(value: number | string) => {
+                      const n = Number(value) || 0;
+                      if (activityTab === 'Time') return [formatDuration(n), 'Logged'];
+                      return [String(n), activityTab];
                     }}
                   />
                   <Bar
                     dataKey="value"
-                    fill="#4e6c87"
-                    radius={[4, 4, 0, 0]}
-                    minPointSize={4}
+                    fill="#5b82a6"
+                    radius={[5, 5, 2, 2]}
+                    minPointSize={3}
                   />
                 </BarChart>
               </ResponsiveContainer>
