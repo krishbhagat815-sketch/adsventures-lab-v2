@@ -30,6 +30,7 @@ import {
   DeptTasksUnreadBadge,
   NotificationBell,
   ProjectsUnreadBadge,
+  markSectionNotificationsRead,
 } from './NotificationBell';
 import { RefreshPageButton } from './RefreshPageButton';
 import { ThemeToggleButton } from './ThemeToggle';
@@ -185,6 +186,7 @@ export function AdminLayout({
                         onClick={() => {
                           onNavigate('/admin/projects');
                           setMobileOpen(false);
+                          void markSectionNotificationsRead('projects');
                         }}
                         className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
                           pathname === '/admin/projects'
@@ -202,6 +204,7 @@ export function AdminLayout({
                           onClick={() => {
                             onNavigate('/admin/projects/new');
                             setMobileOpen(false);
+                            void markSectionNotificationsRead('assign_task');
                           }}
                           className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
                             pathname === '/admin/projects/new'
@@ -221,6 +224,7 @@ export function AdminLayout({
                             onClick={() => {
                               onNavigate('/admin/projects/department-tasks');
                               setMobileOpen(false);
+                              void markSectionNotificationsRead('dept_tasks');
                             }}
                             className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition ${
                               pathname === '/admin/projects/department-tasks'

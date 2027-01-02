@@ -162,6 +162,73 @@ export const ProjectsUnreadBadge = makeLiveBadge('avl:projects-unread', () => la
 export const AssignTaskUnreadBadge = makeLiveBadge('avl:assign-task-unread', () => latestAssignTaskUnreadCount, 'bg-[#25D366]');
 export const DeptTasksUnreadBadge = makeLiveBadge('avl:dept-tasks-unread', () => latestDeptTasksUnreadCount, 'bg-[#25D366]');
 
+const PROJECT_NOTIF_TYPES = new Set<string>([
+  'project_created',
+  'reel_delay_alert',
+  'deadline_approaching',
+  'reel_completed',
+  'reel_uploaded_done',
+  'project_completed_auto',
+  'project_completed_manual',
+]);
+const ASSIGN_REVIEW_NOTIF_TYPES = new Set<string>([
+  'task_completed_pending_review',
+  'task_returned_for_review',
+  'task_accepted',
+  'task_approved',
+  'task_revision_required',
+  'task_rejected',
+]);
+const DEPT_TASK_NOTIF_TYPES = new Set<string>([
+  'task_assigned',
+  'task_forwarded',
+  'task_revision_required',
+  'task_returned_for_review',
+]);
+
+function isProjectSectionNotif(n: NotificationRecord): boolean {
+  if (n.read) return false;
+  if (/^Holiday Declared:/i.test(n.title || '')) return false;
+  if (!n.projectId) return false;
+  return PROJECT_NOTIF_TYPES.has(n.type) || Boolean(n.projectId);
+}
+
+function isAssignTaskSectionNotif(n: NotificationRecord): boolean {
+  return !n.read && Boolean(n.taskId) && ASSIGN_REVIEW_NOTIF_TYPES.has(n.type);
+}
+
+function isDeptTaskSectionNotif(n: NotificationRecord): boolean {
+  return !n.read && Boolean(n.taskId) && DEPT_TASK_NOTIF_TYPES.has(n.type);
+}
+
+let latestNotificationItems: NotificationRecord[] = [];
+
+export async function markSectionNotificationsRead(section: 'projects' | 'assign_task' | 'dept_tasks'): Promise<void> {
+  const matcher =
+    section === 'projects'
+      ? isProjectSectionNotif
+      : section === 'assign_task'
+        ? isAssignTaskSectionNotif
+        : isDeptTaskSectionNotif;
+  const targets = latestNotificationItems.filter(matcher);
+
+  // Optimistically clear badge immediately (just like opening a WhatsApp chat!)
+  if (section === 'projects') broadcastProjectsUnreadCount(0);
+  if (section === 'assign_task') broadcastAssignTaskUnreadCount(0);
+  if (section === 'dept_tasks') broadcastDeptTasksUnreadCount(0);
+
+  if (targets.length === 0) return;
+  const targetIds = new Set(targets.map((t) => t.id));
+  latestNotificationItems = latestNotificationItems.map((n) =>
+    targetIds.has(n.id) ? { ...n, read: true } : n
+  );
+
+  await Promise.all(targets.map((t) => api.notifications.markRead(t.id).catch(() => null)));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('avl:notifications-refresh'));
+  }
+}
+
 export function NotificationUnreadBadge({ compact = false }: { compact?: boolean }) {
   const [count, setCount] = useState<number>(latestNotificationUnreadCount);
   useEffect(() => {
@@ -409,38 +476,10 @@ export function NotificationBell({
       }
 
       // Real-time unread counts for All Projects, Assign New Task & Department Tasks
-      const PROJECT_TYPES = new Set<string>([
-        'project_created',
-        'reel_delay_alert',
-        'deadline_approaching',
-        'reel_completed',
-        'reel_uploaded_done',
-        'project_completed_auto',
-        'project_completed_manual',
-      ]);
-      const ASSIGN_REVIEW_TYPES = new Set<string>([
-        'task_completed_pending_review',
-        'task_returned_for_review',
-        'task_accepted',
-        'task_approved',
-        'task_revision_required',
-        'task_rejected',
-      ]);
-      const DEPT_TASK_TYPES = new Set<string>([
-        'task_assigned',
-        'task_forwarded',
-        'task_revision_required',
-        'task_returned_for_review',
-      ]);
-      broadcastProjectsUnreadCount(
-        next.filter((n) => !n.read && (PROJECT_TYPES.has(n.type) || Boolean(n.projectId))).length
-      );
-      broadcastAssignTaskUnreadCount(
-        next.filter((n) => !n.read && Boolean(n.taskId) && ASSIGN_REVIEW_TYPES.has(n.type)).length
-      );
-      broadcastDeptTasksUnreadCount(
-        next.filter((n) => !n.read && Boolean(n.taskId) && DEPT_TASK_TYPES.has(n.type)).length
-      );
+      latestNotificationItems = next;
+      broadcastProjectsUnreadCount(next.filter(isProjectSectionNotif).length);
+      broadcastAssignTaskUnreadCount(next.filter(isAssignTaskSectionNotif).length);
+      broadcastDeptTasksUnreadCount(next.filter(isDeptTaskSectionNotif).length);
     } catch {
       // silent polling failure
     }
@@ -455,6 +494,7 @@ export function NotificationBell({
     broadcastProjectsUnreadCount(0);
     broadcastAssignTaskUnreadCount(0);
     broadcastDeptTasksUnreadCount(0);
+    latestNotificationItems = [];
   }, [activeUser?.uid]);
 
   useEffect(() => {

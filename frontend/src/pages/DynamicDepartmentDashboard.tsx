@@ -41,6 +41,7 @@ import {
   NotificationsPanel,
   NotificationUnreadBadge,
   ProjectsUnreadBadge,
+  markSectionNotificationsRead,
 } from '../components/NotificationBell';
 import { RefreshPageButton } from '../components/RefreshPageButton';
 import { RoleBadge } from '../components/RoleBadge';
@@ -359,6 +360,7 @@ export function DynamicDepartmentDashboard({
                     onClick={() => {
                       setActiveKey('projects_tracker');
                       setMobileOpen(false);
+                      void markSectionNotificationsRead('projects');
                     }}
                     className={sideBtnCls(activeKey === 'projects_tracker')}
                   >
@@ -373,6 +375,7 @@ export function DynamicDepartmentDashboard({
                     onClick={() => {
                       setActiveKey('projects_new');
                       setMobileOpen(false);
+                      void markSectionNotificationsRead('assign_task');
                     }}
                     className={sideBtnCls(activeKey === 'projects_new')}
                   >
@@ -390,6 +393,7 @@ export function DynamicDepartmentDashboard({
                       onClick={() => {
                         setActiveKey(item.key);
                         setMobileOpen(false);
+                        if (item.section === 'tasks') void markSectionNotificationsRead('dept_tasks');
                       }}
                       className={sideBtnCls(item.key === activeKey)}
                     >
