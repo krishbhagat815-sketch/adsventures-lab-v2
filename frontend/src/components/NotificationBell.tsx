@@ -394,7 +394,17 @@ export function NotificationBell({
 
       // Real-time pending count for Approvals (Leave / Regularization / Comp-Off)
       if (hrRes && Array.isArray(hrRes.requests)) {
-        const pendingHr = hrRes.requests.filter((r) => r.status === 'pending').length;
+        const pendingHr = hrRes.requests.filter((r) => {
+          if (r.status !== 'pending') return false;
+          if (activeUser.role === 'admin') return true;
+          const needsAdmin =
+            Boolean(r.requiresAdminApproval) ||
+            r.role === 'hr_manager' ||
+            r.role === 'sr_pm' ||
+            r.role === 'jr_pm' ||
+            r.departmentSlug === 'hr';
+          return !needsAdmin && r.uid !== activeUser.uid;
+        }).length;
         broadcastApprovalsPendingCount(pendingHr);
       }
 

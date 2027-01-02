@@ -1084,6 +1084,8 @@ export interface HrRequestRecord {
   reviewedByName?: string | null;
   reviewNote?: string | null;
   reviewedAt?: string | null;
+  /** True when this request (from HR or Project Manager) can only be approved/rejected by Admin. */
+  requiresAdminApproval?: boolean;
   createdAt: string;
   updatedAt: string;
 }

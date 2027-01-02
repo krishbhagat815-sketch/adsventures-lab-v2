@@ -3074,3 +3074,86 @@ test('Dynamic Dept 42: Delete Project removes project and child reels cleanly (V
   const after = await req(`/api/projects/${pid}`, { token: adminToken });
   assert.equal(after.status, 404);
 });
+
+test('Dynamic Dept 43: HR & Project Manager Leave/Regularization requests require Admin approval ONLY', async () => {
+  const adminToken = (await req('/api/auth/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@adsventureslab.local', password: 'Admin@123' },
+  })).data.token as string;
+  const hrToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'hr@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const srPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'sr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+  const jrPmToken = (await req('/api/auth/user/login', {
+    method: 'POST',
+    body: { email: 'jr.pm@adsventureslab.local', password: 'User@123' },
+  })).data.token as string;
+
+  // 1. HR submits Leave -> cannot self-approve (403); only Admin can approve (200)
+  const hrLeave = await req('/api/hr-requests', {
+    method: 'POST',
+    token: hrToken,
+    body: { type: 'leave', date: '2027-02-10', endDate: '2027-02-10', subType: 'Casual Leave', reason: 'Family function' },
+  });
+  assert.equal(hrLeave.status, 201);
+  const hrLeaveId = hrLeave.data.request.id as string;
+
+  assert.equal(
+    (await req(`/api/hr-requests/${hrLeaveId}/decision`, { method: 'PATCH', token: hrToken, body: { status: 'approved' } })).status,
+    403
+  );
+  assert.equal(
+    (await req(`/api/hr-requests/${hrLeaveId}/decision`, { method: 'PATCH', token: adminToken, body: { status: 'approved' } })).status,
+    200
+  );
+
+  // 2. Sr. PM submits Regularization -> HR CANNOT approve (403); Admin approves (200)
+  const pmReg = await req('/api/hr-requests', {
+    method: 'POST',
+    token: srPmToken,
+    body: { type: 'regularization', date: '2027-02-11', requestedIn: '09:30', requestedOut: '18:30', reason: 'Biometric missed' },
+  });
+  assert.equal(pmReg.status, 201);
+  const pmRegId = pmReg.data.request.id as string;
+
+  assert.equal(
+    (await req(`/api/hr-requests/${pmRegId}/decision`, { method: 'PATCH', token: hrToken, body: { status: 'approved' } })).status,
+    403
+  );
+  assert.equal(
+    (await req(`/api/hr-requests/${pmRegId}/decision`, { method: 'PATCH', token: adminToken, body: { status: 'approved' } })).status,
+    200
+  );
+
+  // 3. Jr. PM submits Leave -> HR CANNOT see/approve it (403); Admin sees it & rejects with compulsory reason (200)
+  const jrPmLeave = await req('/api/hr-requests', {
+    method: 'POST',
+    token: jrPmToken,
+    body: { type: 'leave', date: '2027-02-12', endDate: '2027-02-12', subType: 'Casual Leave', reason: 'Personal errand' },
+  });
+  assert.equal(jrPmLeave.status, 201);
+  const jrPmLeaveId = jrPmLeave.data.request.id as string;
+
+  assert.equal(
+    (await req(`/api/hr-requests/${jrPmLeaveId}/decision`, { method: 'PATCH', token: hrToken, body: { status: 'approved' } })).status,
+    403
+  );
+  // Reject without reason -> 400
+  assert.equal(
+    (await req(`/api/hr-requests/${jrPmLeaveId}/decision`, { method: 'PATCH', token: adminToken, body: { status: 'rejected' } })).status,
+    400
+  );
+  // Reject with reason -> 200
+  assert.equal(
+    (await req(`/api/hr-requests/${jrPmLeaveId}/decision`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: { status: 'rejected', reviewNote: 'Shoot day overlap' },
+    })).status,
+    200
+  );
+});

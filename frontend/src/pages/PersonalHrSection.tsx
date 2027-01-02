@@ -4,6 +4,7 @@ import { api } from '../api';
 import { DateInputDMY } from '../components/DateInputDMY';
 import { broadcastTaskSync, subscribeTaskSync } from '../components/liveSync';
 import { RoleBadge } from '../components/RoleBadge';
+import { useAuth } from '../context/AuthContext';
 import type { HrRequestRecord, HrRequestType } from '../types';
 
 const STATUS_BADGE: Record<HrRequestRecord['status'], string> = {
@@ -219,6 +220,8 @@ export function HrRequestFormPage({ type }: { type: HrRequestType }) {
 }
 
 export function HrApprovalsPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [requests, setRequests] = useState<HrRequestRecord[]>([]);
   const [canApprove, setCanApprove] = useState(false);
   const [filter, setFilter] = useState<'all' | 'pending' | 'leave' | 'regularization' | 'comp_off'>('all');
@@ -395,44 +398,65 @@ export function HrApprovalsPage() {
                       </span>
                     </td>
                     <td className="px-5 py-3">
-                      {canApprove && r.status === 'pending' ? (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busyId === r.id}
-                            onClick={() => decide(r.id, 'approved')}
-                            className="inline-flex items-center gap-1 rounded-full bg-[#157547] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0f5d38] disabled:opacity-50"
-                          >
-                            <CheckCircle2 className="h-3 w-3" /> Approve
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === r.id}
-                            onClick={() => {
-                              setRejectingReq(r);
-                              setRejectReason('');
-                              setRejectErr('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-full bg-[#c95959] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#a93b3b] disabled:opacity-50"
-                          >
-                            <XCircle className="h-3 w-3" /> Reject
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="text-[11px] text-[#738391]">
-                          <div>{r.reviewedByName || (r.status === 'pending' ? 'Pending HR' : '—')}</div>
-                          {r.reviewNote && (
-                            <div
-                              className={`mt-0.5 max-w-[200px] text-[10.5px] font-semibold ${
-                                r.status === 'rejected' ? 'text-rose-700' : 'text-[#556776]'
-                              }`}
-                            >
-                              {r.status === 'rejected' ? 'Reason: ' : 'Note: '}
-                              {r.reviewNote}
+                      {(() => {
+                        const needsAdmin =
+                          Boolean(r.requiresAdminApproval) ||
+                          r.role === 'hr_manager' ||
+                          r.role === 'sr_pm' ||
+                          r.role === 'jr_pm' ||
+                          r.departmentSlug === 'hr';
+                        const isSelf = r.uid === user?.uid;
+                        const canActOnRow =
+                          canApprove && r.status === 'pending' && (isAdmin || (!needsAdmin && !isSelf));
+                        if (canActOnRow) {
+                          return (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busyId === r.id}
+                                onClick={() => decide(r.id, 'approved')}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#157547] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0f5d38] disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-3 w-3" /> Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === r.id}
+                                onClick={() => {
+                                  setRejectingReq(r);
+                                  setRejectReason('');
+                                  setRejectErr('');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#c95959] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#a93b3b] disabled:opacity-50"
+                              >
+                                <XCircle className="h-3 w-3" /> Reject
+                              </button>
                             </div>
-                          )}
-                        </div>
-                      )}
+                          );
+                        }
+                        if (r.status === 'pending' && (needsAdmin || isSelf) && !isAdmin) {
+                          return (
+                            <span className="inline-flex rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10.5px] font-bold text-indigo-700">
+                              Pending Admin Approval
+                            </span>
+                          );
+                        }
+                        return (
+                          <div className="text-[11px] text-[#738391]">
+                            <div>{r.reviewedByName || (r.status === 'pending' ? 'Pending HR' : '—')}</div>
+                            {r.reviewNote && (
+                              <div
+                                className={`mt-0.5 max-w-[200px] text-[10.5px] font-semibold ${
+                                  r.status === 'rejected' ? 'text-rose-700' : 'text-[#556776]'
+                                }`}
+                              >
+                                {r.status === 'rejected' ? 'Reason: ' : 'Note: '}
+                                {r.reviewNote}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}

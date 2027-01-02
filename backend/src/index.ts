@@ -5222,15 +5222,20 @@ app.post('/api/hr-requests', async (req, res) => {
         : 'Comp-Off Request';
   const dateRange =
     record.endDate && record.endDate !== record.date ? `${record.date} → ${record.endDate}` : record.date;
+  const isEscalatedToAdmin = requiresAdminHrApproval(record);
   const allUsers = await store.listUsers();
   for (const recipient of allUsers) {
     if (!recipient.active || recipient.uid === actor.uid) continue;
-    if (!isHrApprover(recipient)) continue;
+    if (isEscalatedToAdmin) {
+      if (recipient.role !== 'admin') continue;
+    } else if (!isHrApprover(recipient)) {
+      continue;
+    }
     await createNotificationSafe({
       recipientUid: recipient.uid,
       type: 'task_completed_pending_review',
-      title: `New ${label}`,
-      message: `${actor.displayName} submitted a ${label} for ${dateRange}: "${record.reason}". Open HR & Attendance → Approvals to review.`,
+      title: isEscalatedToAdmin ? `New ${label} (Admin Approval)` : `New ${label}`,
+      message: `${actor.displayName} submitted a ${label} for ${dateRange}: "${record.reason}".${isEscalatedToAdmin ? ' Requires Admin approval.' : ' Open HR & Attendance → Approvals to review.'}`,
       taskId: null,
       taskTitle: label,
       departmentSlug: record.departmentSlug,
@@ -5250,13 +5255,32 @@ app.post('/api/hr-requests', async (req, res) => {
   res.status(201).json({ request: record });
 });
 
+function requiresAdminHrApproval(rec: { role: Role; departmentSlug?: string | null }): boolean {
+  return (
+    rec.role === 'hr_manager' ||
+    rec.role === 'sr_pm' ||
+    rec.role === 'jr_pm' ||
+    rec.departmentSlug === 'hr'
+  );
+}
+
 app.get('/api/hr-requests/approvals', async (req, res) => {
   const actor = req.user!;
   const all = await store.listHrRequests();
+  const isAdmin = actor.role === 'admin';
   const canApproveAll = isHrApprover(actor);
+  const annotated = all.map((r) => ({
+    ...r,
+    requiresAdminApproval: requiresAdminHrApproval(r),
+  }));
+  const visible = isAdmin
+    ? annotated
+    : canApproveAll
+      ? annotated.filter((r) => !r.requiresAdminApproval || r.uid === actor.uid)
+      : annotated.filter((r) => r.uid === actor.uid);
   res.json({
     canApprove: canApproveAll,
-    requests: canApproveAll ? all : all.filter((r) => r.uid === actor.uid),
+    requests: visible,
   });
 });
 
@@ -5277,6 +5301,32 @@ app.patch('/api/hr-requests/:id/decision', async (req, res) => {
   const existing = await store.getHrRequest(String(req.params.id));
   if (!existing) {
     res.status(404).json({ error: 'HR request not found.' });
+    return;
+  }
+  if (actor.role !== 'admin' && existing.uid === actor.uid) {
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      targetUid: existing.uid,
+      message: `SELF-APPROVAL BLOCKED (403): ${actor.displayName} attempted to approve/reject their own ${existing.type} request.`,
+    });
+    res.status(403).json({
+      error: 'You cannot approve or reject your own request. It has been sent to Admin for approval.',
+    });
+    return;
+  }
+  if (actor.role !== 'admin' && requiresAdminHrApproval(existing)) {
+    await store.addAudit({
+      category: 'security',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      targetUid: existing.uid,
+      message: `ADMIN APPROVAL REQUIRED (403): ${actor.displayName} attempted to decide ${existing.displayName}'s (${existing.role}) ${existing.type} request.`,
+    });
+    res.status(403).json({
+      error: 'Project Manager and HR requests can only be approved or rejected by Admin.',
+    });
     return;
   }
   const schema = z.object({
